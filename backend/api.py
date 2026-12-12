@@ -228,6 +228,7 @@ def api_get_settings() -> dict[str, Any]:
     env = settings.validate_environment(cfg)
     conn = get_conn()
     try:
+        init_db(conn)
         cols = [
             {"name": r["name"], "map_count": int(r["map_count"] or 0), "is_coach_tag": bool(r["is_coach_tag"])}
             for r in conn.execute(

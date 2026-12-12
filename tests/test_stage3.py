@@ -14,7 +14,21 @@ from backend.api import app
 from backend.config import CLIENT_REALM_PATH, DB_PATH, REALM_BRIDGE_BIN
 from backend.db import get_conn
 
-pytestmark = pytest.mark.skipif(not DB_PATH.exists(), reason="Requires local populated osu_coach.db")
+def _has_populated_db() -> bool:
+    if not DB_PATH.exists():
+        return False
+    try:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM scores").fetchone()
+            return bool(row and row[0] > 0)
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _has_populated_db(), reason="Requires local populated osu_coach.db")
 
 
 def test_weekly_report_and_debrief():

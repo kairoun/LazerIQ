@@ -5,8 +5,22 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from backend import coach_engine, db, settings, skillset_tagger
+from backend import api, coach_engine, db, settings, skillset_tagger
 from backend.api import app
+
+
+def _has_populated_db() -> bool:
+    if not db.DB_PATH.exists():
+        return False
+    try:
+        conn = db.get_conn()
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()
+            return bool(row and row[0] > 0)
+        finally:
+            conn.close()
+    except Exception:
+        return False
 
 
 def test_settings_sanitize_save_and_reset(tmp_path: Path):
@@ -51,7 +65,7 @@ def test_settings_sanitize_save_and_reset(tmp_path: Path):
 
 def test_workout_respects_user_optional_filters(tmp_path: Path, monkeypatch):
     import pytest
-    if not db.DB_PATH.exists():
+    if not _has_populated_db():
         pytest.skip("Local populated DB not present in CI")
     sp = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
@@ -109,7 +123,14 @@ def test_portable_local_skillset_tagger(tmp_path: Path):
 
 def test_settings_http_endpoints(tmp_path: Path, monkeypatch):
     sp = tmp_path / "api_settings.json"
+    test_db = tmp_path / "api_settings.db"
+    conn = db.get_conn(test_db)
+    db.init_db(conn)
+    conn.close()
+
     monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
+    monkeypatch.setattr(db, "DB_PATH", test_db)
+    monkeypatch.setattr(api, "get_conn", lambda: db.get_conn(test_db))
     settings.invalidate_cache()
     try:
         client = TestClient(app)

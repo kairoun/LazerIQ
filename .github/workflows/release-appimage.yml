@@ -63,6 +63,7 @@ jobs:
 
       - name: Smoke-test AppImage startup & /api/health
         run: |
+          rm -rf /tmp/lazeriq_smoke_data
           APPIMG="dist/LAZERIQ-${{ steps.ver.outputs.version }}-x86_64.AppImage"
           OSU_COACH_PORT=18765 LAZERIQ_DATA_DIR=/tmp/lazeriq_smoke_data \
             "${APPIMG}" --appimage-extract-and-run --headless &
@@ -87,6 +88,7 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+          fail_on_unmatched_files: true
           files: |
             dist/LAZERIQ-${{ steps.ver.outputs.version }}-x86_64.AppImage
             dist/SHA256SUMS.txt
