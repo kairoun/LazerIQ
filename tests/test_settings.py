@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend import coach_engine, db, settings, skillset_tagger
+from backend.api import app
+
+
+def test_settings_sanitize_save_and_reset(tmp_path: Path):
+    sp = tmp_path / "settings.json"
+    cfg = settings.get_settings(sp)
+    assert sp.exists()
+    assert cfg["workout"]["ar_min"] is None
+    assert cfg["workout"]["export_collection_name"] == "*coach/today"
+
+    updated = settings.save_settings(
+        {
+            "profile": {"user_id": 123456, "username": "testplayer", "online_sync": False},
+            "workout": {
+                "ar_min": 9.2,
+                "ar_max": 10.0,
+                "cs_max": 4.5,
+                "sr_offset": -0.4,
+                "excluded_collections": ["*skillset/reading"],
+                "export_collection_name": "*my/train",
+            },
+            "live": {"session_gap_minutes": 45, "mindblock_retries": 6, "alert_fatigue": False},
+        },
+        path=sp,
+    )
+    assert updated["profile"]["user_id"] == 123456
+    assert updated["profile"]["online_sync"] is False
+    assert updated["workout"]["ar_min"] == 9.2
+    assert updated["workout"]["sr_offset"] == -0.4
+    assert updated["workout"]["export_collection_name"] == "*my/train"
+    assert updated["live"]["session_gap_minutes"] == 45
+    assert updated["live"]["alert_fatigue"] is False
+
+    # Reload from disk
+    reloaded = settings.get_settings(sp)
+    assert reloaded["workout"]["ar_min"] == 9.2
+
+    # Reset restores defaults
+    fresh = settings.reset_settings(sp)
+    assert fresh["workout"]["ar_min"] is None
+    assert fresh["live"]["session_gap_minutes"] == 35
+
+
+def test_workout_respects_user_optional_filters(tmp_path: Path, monkeypatch):
+    sp = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
+    settings.invalidate_cache()
+    settings.save_settings(
+        {
+            "workout": {
+                "ar_min": 9.3,
+                "ar_max": 9.8,
+                "cs_min": 3.8,
+                "cs_max": 4.4,
+                "bpm_min": 170,
+                "bpm_max": 210,
+            }
+        },
+        path=sp,
+    )
+    conn = db.get_conn()
+    try:
+        w = coach_engine.generate_workout(conn, goal="streams_push", duration_min=30, seed=11)
+        all_maps = [m for ph in w["phases"] for m in ph["maps"]]
+        assert len(all_maps) >= 4
+        for m in all_maps:
+            assert 9.3 <= m["ar"] <= 9.8
+            assert 3.8 <= m["cs"] <= 4.4
+            assert 170 <= m["bpm"] <= 210
+    finally:
+        conn.close()
+        settings.invalidate_cache()
+
+
+def test_portable_local_skillset_tagger(tmp_path: Path):
+    test_db = tmp_path / "tagger.db"
+    conn = db.get_conn(test_db)
+    db.init_db(conn)
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO beatmaps (md5, hash, online_id, artist, title, diff_name, star_rating, bpm, ar, cs, od, hp, length_ms, total_objects)
+            VALUES
+              ('m1', '', 1, 'A', 'Marathon Map', 'Extra', 6.2, 180, 9.2, 4.0, 8.5, 6.0, 300000, 1200),
+              ('m2', '', 2, 'B', 'Precision Low AR', 'Insane', 5.8, 175, 8.0, 5.5, 8.0, 5.0, 120000, 450)
+            """
+        )
+    res = skillset_tagger.tag_beatmaps_locally(conn, overwrite_existing=False)
+    assert res["ok"] is True
+    assert res["classified"] == 2
+    tags_m1 = {r[0] for r in conn.execute("SELECT collection_name FROM beatmap_collections WHERE md5='m1'").fetchall()}
+    tags_m2 = {r[0] for r in conn.execute("SELECT collection_name FROM beatmap_collections WHERE md5='m2'").fetchall()}
+    assert "*consistency/marathon" in tags_m1
+    assert "*precision/high cs" in tags_m2
+    assert "*skillset/reading" in tags_m2
+    conn.close()
+
+
+def test_settings_http_endpoints(tmp_path: Path, monkeypatch):
+    sp = tmp_path / "api_settings.json"
+    monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
+    settings.invalidate_cache()
+    try:
+        client = TestClient(app)
+        r_get = client.get("/api/settings")
+        assert r_get.status_code == 200
+        body = r_get.json()
+        assert "settings" in body and "env" in body and "collections" in body
+
+        r_auto = client.post("/api/settings/autodetect")
+        assert r_auto.status_code == 200
+        assert r_auto.json()["ok"] is True
+
+        r_put = client.put("/api/settings", json={"workout": {"warn_ar_below": 9.2, "fresh_days": 7}})
+        assert r_put.status_code == 200
+        assert r_put.json()["settings"]["workout"]["warn_ar_below"] == 9.2
+        assert r_put.json()["settings"]["workout"]["fresh_days"] == 7
+    finally:
+        settings.invalidate_cache()

@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend import coach_engine
+from backend.api import app
+from backend.config import CLIENT_REALM_PATH, REALM_BRIDGE_BIN
+from backend.db import get_conn
+
+
+def test_weekly_report_and_debrief():
+    conn = get_conn()
+    try:
+        wk = coach_engine.build_weekly_report(conn, days=7)
+        assert "metrics" in wk
+        assert 1 <= len(wk["priorities"]) <= 3
+        for p in wk["priorities"]:
+            assert p["title"] and p["text"]
+            assert p["goal"] in coach_engine.WORKOUT_GOALS
+
+        deb = coach_engine.build_session_debrief(conn)
+        assert deb is not None
+        assert deb["verdict"]
+        assert deb["best_play"] is not None
+        assert isinstance(deb["top_moments"], list)
+        assert len(deb["recent_sessions"]) >= 1
+    finally:
+        conn.close()
+
+
+def test_workout_generator_all_goals():
+    conn = get_conn()
+    try:
+        for goal in coach_engine.WORKOUT_GOALS:
+            w = coach_engine.generate_workout(conn, goal=goal, duration_min=45, seed=42)
+            assert w["goal"] == goal
+            assert len(w["phases"]) == 3
+            assert w["total_maps"] >= 6
+            # Every map in the workout must be unique
+            assert len(w["md5s"]) == len(set(w["md5s"]))
+            for ph in w["phases"]:
+                assert len(ph["maps"]) >= 2, f"Empty phase {ph['id']} for goal {goal}"
+                for m in ph["maps"]:
+                    assert "ar" in m and "cs" in m and "od" in m and "hp" in m
+    finally:
+        conn.close()
+
+
+def test_stage3_http_endpoints():
+    client = TestClient(app)
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["stage"] == 3
+
+    r_goals = client.get("/api/coach/goals")
+    assert r_goals.status_code == 200
+    assert len(r_goals.json()["goals"]) == len(coach_engine.WORKOUT_GOALS)
+
+    r_wk = client.get("/api/coach/weekly?days=7")
+    assert r_wk.status_code == 200
+    assert len(r_wk.json()["priorities"]) >= 1
+
+    r_deb = client.get("/api/coach/debrief")
+    assert r_deb.status_code == 200
+    assert "verdict" in r_deb.json()
+
+    r_wo = client.get("/api/coach/workout?goal=auto&duration_min=45&seed=123")
+    assert r_wo.status_code == 200
+    wo = r_wo.json()
+    assert wo["total_maps"] >= 6
+
+    # Safety check: export must refuse when osu!lazer is running
+    with patch.object(coach_engine, "is_osu_lazer_running", return_value=True):
+        r_exp = client.post("/api/coach/export-collection", json={"md5s": wo["md5s"], "collection_name": "*coach/today"})
+        assert r_exp.status_code == 200
+        body = r_exp.json()
+        assert body["ok"] is False
+        assert body["osu_running"] is True
+
+
+def test_realm_upsert_collection_on_temp_copy(tmp_path: Path):
+    """Verify RealmBridge upsert-collection creates & updates *coach/today preserving SchemaVersion 52."""
+    if not CLIENT_REALM_PATH.exists() or not REALM_BRIDGE_BIN.exists():
+        return
+
+    tmp_realm = tmp_path / "client.realm"
+    shutil.copy2(CLIENT_REALM_PATH, tmp_realm)
+
+    conn = get_conn()
+    try:
+        w = coach_engine.generate_workout(conn, goal="streams_push", duration_min=30, seed=7)
+        md5s_1 = w["md5s"][:6]
+        md5s_2 = w["md5s"][2:7]
+    finally:
+        conn.close()
+
+    with patch.object(coach_engine, "is_osu_lazer_running", return_value=False):
+        res1 = coach_engine.export_collection_to_realm(md5s_1, collection_name="*coach/today", realm_path=tmp_realm)
+        assert res1["ok"] is True, res1
+        assert "SchemaVersion=52" in res1["message"]
+        assert res1["maps_count"] == len(md5s_1)
+        assert (tmp_path / "client.realm.coach_bak").exists()
+
+        # Upsert again with different maps -> should cleanly update the same collection
+        res2 = coach_engine.export_collection_to_realm(md5s_2, collection_name="*coach/today", realm_path=tmp_realm)
+        assert res2["ok"] is True, res2
+        assert "SchemaVersion=52" in res2["message"]
+
+    # Confirm via export-snapshot on the temp copy that *coach/today has exact md5s_2
+    snap_dir = tmp_path / "snap"
+    proc = subprocess.run(
+        [str(REALM_BRIDGE_BIN), "export-snapshot", str(tmp_realm), str(snap_dir)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cols = json.loads((snap_dir / "collections.json").read_text(encoding="utf-8"))
+    found = [c for c in cols if c["name"] == "*coach/today"]
+    assert len(found) == 1
+    assert set(found[0]["md5s"]) == set(md5s_2)
+
+
+def test_workout_persistence_and_played_tracking(tmp_path: Path):
+    """Playing a map from today's workout must mark it played instead of reshuffling the list."""
+    from datetime import datetime, timedelta, timezone
+    from backend.db import init_db
+
+    # Use an isolated copy of the DB so we never pollute the live DB
+    live_conn = get_conn()
+    try:
+        w_src = coach_engine.generate_workout(live_conn, goal="auto", duration_min=45, seed=99)
+    finally:
+        live_conn.close()
+
+    from backend.config import DB_PATH
+
+    test_db = tmp_path / "wo_test.db"
+    shutil.copy2(DB_PATH, test_db)
+    conn = get_conn(test_db)
+    try:
+        init_db(conn)
+        with conn:
+            conn.execute("DELETE FROM active_workouts")
+        w1 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=False)
+        md5_first = w1["md5s"][0]
+        assert w1["completed_maps"] == 0
+
+        # Simulate user finishing the first map 5 seconds after workout creation
+        future_ts = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO scores (score_id, date_utc, md5, acc, grade, nmiss, source)
+                VALUES (?, ?, ?, ?, ?, ?, 'local')
+                """,
+                ("test-wo-score-1", future_ts, md5_first, 98.75, "A", 1),
+            )
+
+        # Reloading the workout MUST keep the exact same md5 list and mark the first map played!
+        w2 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=False)
+        assert w2["md5s"] == w1["md5s"]
+        assert w2["completed_maps"] == 1
+        played_map = [m for ph in w2["phases"] for m in ph["maps"] if m["md5"] == md5_first][0]
+        assert played_map["played"] is True
+        assert played_map["play_result"]["acc"] == 98.75
+
+        # Explicit refresh=True generates a new workout
+        w3 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=True)
+        assert w3["total_maps"] >= 6
+        assert w3["md5s"] != w1["md5s"]
+    finally:
+        conn.close()

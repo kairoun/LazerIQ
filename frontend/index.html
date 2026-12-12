@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>LAZERIQ — osu!lazer Coach</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg"/>
+  <link rel="stylesheet" href="/static/styles.css"/>
+</head>
+<body>
+  <header class="site-nav">
+    <div class="nav-inner">
+      <div class="nav-left">
+        <img src="/static/logo.svg" width="38" height="38" alt="LAZERIQ" class="brand-logo"/>
+        <div class="brand-stack">
+          <span class="brand-name">LAZERIQ</span>
+          <span class="brand-tag">OSU!LAZER COACH</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" id="navTabs">
+        <button class="nav-tab active" data-tab="overview">Обзор</button>
+        <button class="nav-tab" data-tab="live"><span class="live-dot" id="navLiveDot"></span>Live</button>
+        <button class="nav-tab" data-tab="coach">Коуч</button>
+        <button class="nav-tab" data-tab="trends">Динамика</button>
+        <button class="nav-tab" data-tab="sessions">Сессии</button>
+        <button class="nav-tab" data-tab="replays">Реплеи</button>
+      </nav>
+
+      <div class="nav-right">
+        <button id="syncBtn" class="btn-subtle">Обновить</button>
+        <button id="settingsBtn" class="btn-icon" title="Настройки" aria-label="Настройки">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="syncBanner" class="sync-banner hidden"></div>
+
+  <div class="page-sheet">
+    <!-- Friendly Profile & Period Strip -->
+    <section class="profile-strip">
+      <div class="profile-meta">
+        <div class="profile-line">
+          <span class="player-name" id="playerName">Игрок</span>
+          <span class="rank-pill" id="profileRankPill">—</span>
+          <span class="meta-val" id="profilePpText"></span>
+        </div>
+        <div class="profile-sub" id="activeWindowText">—</div>
+      </div>
+
+      <div class="period-controls">
+        <div class="seg-group" id="rangePresets">
+          <button class="seg-btn" data-days="7">7д</button>
+          <button class="seg-btn" data-days="30">30д</button>
+          <button class="seg-btn active" data-days="90">90д</button>
+          <button class="seg-btn" data-days="180">6м</button>
+          <button class="seg-btn" data-days="365">1г</button>
+          <button class="seg-btn" data-days="0">Всё</button>
+          <button class="seg-btn" data-days="custom" id="customRangeToggle">Календарь</button>
+        </div>
+
+        <div class="date-popover hidden" id="customDateBar">
+          <input type="date" id="dateFrom" class="date-input" aria-label="С"/>
+          <span class="date-dash">—</span>
+          <input type="date" id="dateTo" class="date-input" aria-label="По"/>
+          <button id="applyDateBtn" class="btn-accent">OK</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="content">
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel active">
+        <div class="hero-metrics" id="overviewKpis"></div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Техника и миссы</h2>
+            </div>
+            <div id="patternUrRow" class="ur-trio"></div>
+            <div id="missVisual" class="miss-visual"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Усталость в сессии</h2>
+              <span class="panel-pill" id="fatiguePeakBadge"></span>
+            </div>
+            <div id="fatigueChart" class="chart-area"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 id="formHeading">Форма по скиллсетам</h2>
+            <div class="head-actions">
+              <div id="neglectedPills" class="neglected-row"></div>
+              <button id="toggleAllFormBtn" class="btn-ghost hidden">Показать все</button>
+            </div>
+          </div>
+          <div id="formGrid" class="form-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIVE MONITOR & 1-CLICK TOSU SETUP -->
+      <section id="tab-live" class="tab-panel">
+        <!-- Guided Setup / Animated Progress Card -->
+        <div class="panel setup-card" id="tosuSetupCard"></div>
+
+        <!-- Live Alerts (Mindblock / Tilt / Fatigue) -->
+        <div id="liveAlertsBox" class="alerts-stack hidden"></div>
+
+        <!-- Live Active Beatmap Card (shown when tosu connected) -->
+        <div class="panel live-map-panel hidden" id="liveMapPanel"></div>
+
+        <!-- Live Session Phase & Counters -->
+        <div class="panel" id="liveSessionPanel">
+          <div class="panel-head">
+            <h2>Текущая сессия</h2>
+            <span class="panel-pill" id="livePhasePill">Ожидание игры</span>
+          </div>
+          <div class="phase-track-wrap">
+            <div class="phase-track">
+              <div class="phase-seg warmup" style="width:25%">Разминка 0–30м</div>
+              <div class="phase-seg peak" style="width:50%">Твой пик 30–90м</div>
+              <div class="phase-seg fatigue" style="width:25%">Усталость 90м+</div>
+              <div class="phase-marker hidden" id="livePhaseMarker"></div>
+            </div>
+          </div>
+          <div class="live-counters" id="liveCounters">
+            <div class="lc-box"><div class="v" id="cntPass">0</div><div class="l">Пассы</div></div>
+            <div class="lc-box"><div class="v" id="cntRetry">0</div><div class="l">Ретраи</div></div>
+            <div class="lc-box"><div class="v" id="cntQuit">0</div><div class="l">Квиты</div></div>
+            <div class="lc-box"><div class="v" id="cntFail">0</div><div class="l">Фейлы</div></div>
+          </div>
+        </div>
+
+        <!-- Live Attempts Feed -->
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Лента попыток (включая ретраи и квиты)</h2>
+            <div class="head-actions">
+              <span class="panel-pill" id="liveAttemptsCount">0</span>
+              <button class="btn-ghost" id="btnClearAttempts">Очистить</button>
+            </div>
+          </div>
+          <div id="liveAttemptsList" class="map-cards-list">
+            <div class="empty-msg">Как только начнёшь играть, здесь появятся все попытки в реальном времени — пассы, ретраи, квиты и фейлы.</div>
+          </div>
+        </div>
+
+        <!-- 1-Click System & Autostart Bar -->
+        <div class="panel sys-bar" id="liveSystemBar"></div>
+      </section>
+
+      <!-- TAB 3: PERSONAL COACH -->
+      <section id="tab-coach" class="tab-panel">
+        <!-- 1. Weekly Summary & Priorities -->
+        <div class="hero-metrics" id="coachWeeklyKpis"></div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Приоритеты на неделю</h2>
+              <div class="panel-sub" id="coachWeeklySub">Сравнение последних 7 дней с базой профиля</div>
+            </div>
+            <div id="coachFormChips" class="neglected-row"></div>
+          </div>
+          <div id="coachPrioritiesGrid" class="coach-priorities"></div>
+        </div>
+
+        <!-- 2. Session Debrief -->
+        <div class="panel" id="coachDebriefPanel">
+          <div class="panel-head">
+            <div>
+              <h2>Разбор сессии</h2>
+              <div class="panel-sub" id="debriefSub">Выжимка и ключевые моменты</div>
+            </div>
+            <select id="debriefSessionSelect" class="osu-select"></select>
+          </div>
+          <div id="debriefContent"></div>
+        </div>
+
+        <!-- 3. Smart 3-Phase Workout & *coach/today Exporter -->
+        <div class="panel" id="coachWorkoutPanel">
+          <div class="panel-head workout-head">
+            <div>
+              <h2>Тренировка на сегодня</h2>
+              <div class="panel-sub" id="workoutReason">Умный подбор из твоих коллекций</div>
+            </div>
+            <div class="head-actions">
+              <div class="seg-group" id="workoutDurGroup">
+                <button class="seg-btn" data-dur="30">30м</button>
+                <button class="seg-btn active" data-dur="45">45м</button>
+                <button class="seg-btn" data-dur="60">60м</button>
+              </div>
+              <button class="btn-subtle" id="btnShuffleWorkout">↻ Пересобрать</button>
+              <button class="btn-accent" id="btnExportWorkout">★ Сохранить в *coach/today</button>
+            </div>
+          </div>
+
+          <div class="goal-chips" id="workoutGoalChips"></div>
+          <div id="workoutProgressBar" class="wo-prog-wrap hidden"></div>
+          <div id="coachExportBanner" class="coach-banner hidden"></div>
+          <div id="workoutPhases" class="workout-phases"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: TRENDS -->
+      <section id="tab-trends" class="tab-panel">
+        <div class="filter-bar">
+          <select id="trendCollection" class="osu-select">
+            <option value="">Все коллекции</option>
+          </select>
+          <select id="trendMetric" class="osu-select">
+            <option value="avg_ur" selected>Средний UR</option>
+            <option value="avg_acc">Точность (%)</option>
+            <option value="avg_sr">Сложность (★)</option>
+            <option value="avg_offset_ms">Тайминг (мс)</option>
+            <option value="plays">Число игр</option>
+          </select>
+          <select id="trendGroup" class="osu-select">
+            <option value="day">По дням</option>
+            <option value="week" selected>По неделям</option>
+            <option value="month">По месяцам</option>
+          </select>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2 id="trendChartTitle">Динамика</h2>
+          </div>
+          <div id="trendMainChart" class="chart-area tall"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Смена интересов</h2>
+            <div class="legend-inline">
+              <span><i class="swatch" style="background:#e866a0"></i>Jumps</span>
+              <span><i class="swatch" style="background:#5ea9e6"></i>Streams</span>
+              <span><i class="swatch" style="background:#d9ad48"></i>Marathon</span>
+              <span><i class="swatch" style="background:#9d85d6"></i>Tech</span>
+              <span><i class="swatch" style="background:#7ea88c"></i>Alt</span>
+              <span><i class="swatch" style="background:#8a8599"></i>Reading</span>
+            </div>
+          </div>
+          <div id="driftChart" class="chart-area tall"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SESSIONS -->
+      <section id="tab-sessions" class="tab-panel">
+        <div class="split-view">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Сессии</h2>
+              <span class="panel-pill" id="sessionsCountNote">0</span>
+            </div>
+            <div id="sessionsList" class="scroll-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 id="sessionDetailTitle">Выберите сессию</h2>
+                <div class="panel-sub" id="sessionDetailSub"></div>
+              </div>
+              <div class="seg-group" id="sessionMetricGroup">
+                <button class="seg-btn active" data-smetric="acc">Точность %</button>
+                <button class="seg-btn" data-smetric="ur">UR</button>
+                <button class="seg-btn" data-smetric="sr">SR ★</button>
+                <button class="seg-btn" data-smetric="nmiss">Миссы</button>
+              </div>
+            </div>
+            <div id="sessionTimelineChart" class="chart-area short"></div>
+            <div id="sessionPlaysCards" class="map-cards-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: REPLAYS -->
+      <section id="tab-replays" class="tab-panel">
+        <div class="filter-bar">
+          <select id="scoreCollection" class="osu-select">
+            <option value="">Все коллекции</option>
+          </select>
+          <select id="scoreSort" class="osu-select">
+            <option value="date" selected>Сначала новые</option>
+            <option value="pp">По PP</option>
+            <option value="sr">По SR</option>
+            <option value="ur_asc">Лучший UR</option>
+            <option value="ur_desc">Худший UR</option>
+            <option value="misses">Больше миссов</option>
+          </select>
+          <input type="text" id="scoreSearch" class="osu-input grow" placeholder="Найти карту…"/>
+        </div>
+
+        <div class="split-view replays-split">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Карты и скоры</h2>
+              <span class="panel-pill" id="scoresCountNote">0</span>
+            </div>
+            <div id="scoresList" class="scroll-list"></div>
+          </div>
+
+          <div class="panel inspector-panel" id="replayInspector">
+            <div class="empty-msg">Выберите карту слева для разбора реплея.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- REPLAY MOMENT PLAYER MODAL -->
+  <div id="playerModal" class="modal-overlay pl-overlay hidden" role="dialog" aria-modal="true">
+    <div class="player-card">
+      <div class="pl-head">
+        <div class="pl-title-wrap">
+          <div class="pl-title" id="plTitle">Плеер момента</div>
+          <div class="pl-sub" id="plSub"></div>
+        </div>
+        <div class="head-actions">
+          <span id="plErrBadge" class="pl-err-badge hidden"></span>
+          <button id="plOpenSkinSettings" class="btn-subtle" title="Настроить скин, BG Dim и эффекты">⚙ Скин</button>
+          <button id="plOpenInGame" class="btn-ghost" title="Открыть этот результат в osu!lazer">▶ В игру</button>
+          <button id="plCloseBtn" class="btn-icon" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+
+      <div class="pl-stage">
+        <canvas id="replayCanvas"></canvas>
+      </div>
+
+      <div class="pl-scrub-wrap">
+        <div class="pl-scrub-track" id="plScrubTrack">
+          <div class="pl-scrub-fill" id="plScrubFill"></div>
+          <div class="pl-error-ticks" id="plErrorTicks"></div>
+        </div>
+        <span class="pl-time" id="plTimeText">00:00:000 / 00:00:000</span>
+      </div>
+
+      <div class="pl-controls">
+        <div class="pl-ctrl-group">
+          <button id="plPlayBtn" class="btn-accent">▶ Старт</button>
+          <button id="plStepBack" class="btn-subtle" title="Назад 10 мс (←)">−10мс</button>
+          <button id="plStepFwd" class="btn-subtle" title="Вперёд 10 мс (→)">+10мс</button>
+          <button id="plReplayMoment" class="btn-subtle" title="Повторить с -1.8 сек до мисса">↺ Повтор</button>
+        </div>
+
+        <div class="pl-ctrl-group">
+          <button id="plPrevErr" class="btn-ghost">⏮ Пред. мисс</button>
+          <button id="plNextErr" class="btn-ghost">След. мисс ⏭</button>
+        </div>
+
+        <div class="pl-ctrl-group">
+          <div class="seg-group" id="plSpeedGroup">
+            <button class="seg-btn" data-speed="0.25">0.25×</button>
+            <button class="seg-btn active" data-speed="0.5">0.5×</button>
+            <button class="seg-btn" data-speed="0.75">0.75×</button>
+            <button class="seg-btn" data-speed="1">1×</button>
+          </div>
+          <button id="plToggleCoach" class="btn-ghost pl-toggle active" title="Траектория, вектор мисса и K1/K2">Коуч</button>
+          <button id="plToggleMute" class="btn-ghost pl-toggle active">🔊 Звук</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settingsModal" class="modal-overlay settings-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="settingsModalTitle">Настройки LAZERIQ</h2>
+          <div class="modal-sub">Профиль, пути osu!lazer, тренировки, плеер со скинами и сервис</div>
+        </div>
+        <button id="closeSettingsBtn" class="btn-icon" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="modal-tabs" id="settingsTabs">
+        <button class="mtab active" data-stab="profile">Профиль</button>
+        <button class="mtab" data-stab="paths">Игра и пути</button>
+        <button class="mtab" data-stab="workout">Тренировки</button>
+        <button class="mtab" data-stab="player">Плеер и скин</button>
+        <button class="mtab" data-stab="service">Live и сервис</button>
+      </div>
+
+      <div class="modal-body" id="settingsBody"></div>
+
+      <div class="modal-foot">
+        <button id="resetSettingsBtn" class="btn-ghost">Сбросить</button>
+        <div class="head-actions">
+          <button id="cancelSettingsBtn" class="btn-subtle">Отмена</button>
+          <button id="saveSettingsBtn" class="btn-accent">Сохранить настройки</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/replay_player.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

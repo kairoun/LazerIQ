@@ -1,0 +1,473 @@
+from __future__ import annotations
+
+import copy
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+SETTINGS_PATH = Path(os.environ.get("OSU_COACH_SETTINGS", str(DATA_DIR / "settings.json")))
+DB_PATH = Path(os.environ.get("OSU_COACH_DB", str(DATA_DIR / "osu_coach.db")))
+
+_LOCK = threading.Lock()
+_CACHE: dict[str, Any] | None = None
+
+
+def detect_osu_dir() -> str:
+    """Auto-detect osu!lazer data directory across standard Linux / Flatpak / macOS / Windows locations."""
+    candidates: list[Path] = []
+    env_dir = os.environ.get("OSU_LAZER_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir).expanduser())
+    home = Path.home()
+    candidates.extend([
+        home / ".local" / "share" / "osu",
+        home / ".var" / "app" / "sh.ppy.osu" / "data" / "osu",
+        home / "Library" / "Application Support" / "osu",
+    ])
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.append(Path(appdata) / "osu")
+
+    for p in candidates:
+        if (p / "client.realm").exists():
+            return str(p)
+    for p in candidates:
+        if p.exists():
+            return str(p)
+    return str(home / ".local" / "share" / "osu")
+
+
+def detect_osu_launcher() -> str:
+    """Auto-detect command or executable used to open osu!lazer."""
+    for name in ("osu-lazer", "osu!"):
+        found = shutil.which(name)
+        if found:
+            return found
+
+    home = Path.home()
+    for p in (
+        Path("/usr/bin/osu-lazer"),
+        home / ".local" / "bin" / "osu.AppImage",
+        home / "Applications" / "osu.AppImage",
+        home / "Downloads" / "osu.AppImage",
+    ):
+        if p.exists():
+            return str(p)
+
+    # Flatpak check
+    if shutil.which("flatpak"):
+        for fp_root in (Path("/var/lib/flatpak/app/sh.ppy.osu"), home / ".local/share/flatpak/app/sh.ppy.osu"):
+            if fp_root.exists():
+                return "flatpak run sh.ppy.osu"
+    return "osu-lazer"
+
+
+def _detect_profile_from_existing_db() -> tuple[int, str]:
+    """If upgrading an existing installation, recover user_id & username from SQLite."""
+    env_uid = os.environ.get("OSU_USER_ID")
+    if env_uid and env_uid.isdigit():
+        return int(env_uid), ""
+    if DB_PATH.exists():
+        try:
+            conn = sqlite3.connect(str(DB_PATH))
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT user_id, username FROM profile_snapshots ORDER BY fetched_at DESC LIMIT 1"
+            ).fetchone()
+            conn.close()
+            if row and row["user_id"]:
+                return int(row["user_id"]), str(row["username"] or "")
+        except Exception:
+            pass
+    return 0, ""
+
+
+def default_settings() -> dict[str, Any]:
+    uid, uname = _detect_profile_from_existing_db()
+    return {
+        "profile": {
+            "user_id": uid,
+            "username": uname,
+            "online_sync": True,
+        },
+        "paths": {
+            "osu_dir": detect_osu_dir(),
+            "osu_launcher": detect_osu_launcher(),
+        },
+        "workout": {
+            "ar_min": None,
+            "ar_max": None,
+            "cs_min": None,
+            "cs_max": None,
+            "bpm_min": None,
+            "bpm_max": None,
+            "len_min_sec": None,
+            "len_max_sec": None,
+            "sr_offset": 0.0,
+            "fresh_days": 5,
+            "excluded_collections": [],
+            "export_collection_name": "*coach/today",
+            "warn_ar_below": 9.0,
+            "warn_cs_above": 5.0,
+            "warn_cs_below": 3.0,
+        },
+        "live": {
+            "session_gap_minutes": 35,
+            "mindblock_retries": 4,
+            "fatigue_mode": "auto",  # "auto" | "manual"
+            "fatigue_minutes": 90,
+            "alert_mindblock": True,
+            "alert_tilt": True,
+            "alert_fatigue": True,
+        },
+        "service": {
+            "web_port": int(os.environ.get("OSU_COACH_PORT", "8765")),
+            "tosu_port": int(os.environ.get("TOSU_PORT", "24050")),
+            "tosu_autostart": True,
+        },
+        "player": {
+            "skin_id": "builtin",
+            "bg_dim": 82,
+            "cursor_size": 1.0,
+            "cursor_trail": True,
+            "cursor_expand": True,
+            "follow_points": True,
+            "snaking_sliders": True,
+            "hit_lighting": True,
+            "coach_overlay": True,
+            "default_speed": 0.5,
+            "music_volume": 45,
+            "hitsound_volume": 65,
+            "audio_offset_ms": 0,
+        },
+    }
+
+
+def _opt_float(val: Any, lo: float, hi: float) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        v = float(val)
+        return round(max(lo, min(hi, v)), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _opt_int(val: Any, lo: int, hi: int) -> int | None:
+    if val is None or val == "":
+        return None
+    try:
+        v = int(round(float(val)))
+        return max(lo, min(hi, v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_float(val: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        return round(max(lo, min(hi, float(val))), 2)
+    except (TypeError, ValueError):
+        return default
+
+
+def sanitize_settings(raw: dict[str, Any], base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Deep-merge & validate settings against defaults."""
+    out = copy.deepcopy(base if base is not None else default_settings())
+    if not isinstance(raw, dict):
+        return out
+
+    p = raw.get("profile")
+    if isinstance(p, dict):
+        if "user_id" in p:
+            out["profile"]["user_id"] = _clamp_int(p["user_id"], out["profile"]["user_id"], 0, 999_999_999)
+        if "username" in p:
+            out["profile"]["username"] = str(p["username"] or "").strip()[:64]
+        if "online_sync" in p:
+            out["profile"]["online_sync"] = bool(p["online_sync"])
+
+    pa = raw.get("paths")
+    if isinstance(pa, dict):
+        if "osu_dir" in pa and str(pa["osu_dir"] or "").strip():
+            out["paths"]["osu_dir"] = str(Path(str(pa["osu_dir"]).strip()).expanduser())
+        if "osu_launcher" in pa:
+            out["paths"]["osu_launcher"] = str(pa["osu_launcher"] or "").strip() or detect_osu_launcher()
+
+    w = raw.get("workout")
+    if isinstance(w, dict):
+        if "ar_min" in w:
+            out["workout"]["ar_min"] = _opt_float(w["ar_min"], 0.0, 11.0)
+        if "ar_max" in w:
+            out["workout"]["ar_max"] = _opt_float(w["ar_max"], 0.0, 11.0)
+        if "cs_min" in w:
+            out["workout"]["cs_min"] = _opt_float(w["cs_min"], 0.0, 10.0)
+        if "cs_max" in w:
+            out["workout"]["cs_max"] = _opt_float(w["cs_max"], 0.0, 10.0)
+        if "bpm_min" in w:
+            out["workout"]["bpm_min"] = _opt_int(w["bpm_min"], 40, 400)
+        if "bpm_max" in w:
+            out["workout"]["bpm_max"] = _opt_int(w["bpm_max"], 40, 400)
+        if "len_min_sec" in w:
+            out["workout"]["len_min_sec"] = _opt_int(w["len_min_sec"], 15, 1800)
+        if "len_max_sec" in w:
+            out["workout"]["len_max_sec"] = _opt_int(w["len_max_sec"], 30, 3600)
+        if "sr_offset" in w:
+            out["workout"]["sr_offset"] = _clamp_float(w["sr_offset"], 0.0, -2.0, 2.0)
+        if "fresh_days" in w:
+            out["workout"]["fresh_days"] = _clamp_int(w["fresh_days"], 5, 0, 90)
+        if "excluded_collections" in w and isinstance(w["excluded_collections"], list):
+            out["workout"]["excluded_collections"] = [str(x) for x in w["excluded_collections"] if x]
+        if "export_collection_name" in w:
+            name = str(w["export_collection_name"] or "").strip()
+            out["workout"]["export_collection_name"] = name[:64] if name else "*coach/today"
+        if "warn_ar_below" in w:
+            out["workout"]["warn_ar_below"] = _opt_float(w["warn_ar_below"], 0.0, 11.0)
+        if "warn_cs_above" in w:
+            out["workout"]["warn_cs_above"] = _opt_float(w["warn_cs_above"], 0.0, 10.0)
+        if "warn_cs_below" in w:
+            out["workout"]["warn_cs_below"] = _opt_float(w["warn_cs_below"], 0.0, 10.0)
+
+    lv = raw.get("live")
+    if isinstance(lv, dict):
+        if "session_gap_minutes" in lv:
+            out["live"]["session_gap_minutes"] = _clamp_int(lv["session_gap_minutes"], 35, 10, 180)
+        if "mindblock_retries" in lv:
+            out["live"]["mindblock_retries"] = _clamp_int(lv["mindblock_retries"], 4, 2, 20)
+        if "fatigue_mode" in lv and lv["fatigue_mode"] in ("auto", "manual"):
+            out["live"]["fatigue_mode"] = lv["fatigue_mode"]
+        if "fatigue_minutes" in lv:
+            out["live"]["fatigue_minutes"] = _clamp_int(lv["fatigue_minutes"], 90, 20, 300)
+        for flag in ("alert_mindblock", "alert_tilt", "alert_fatigue"):
+            if flag in lv:
+                out["live"][flag] = bool(lv[flag])
+
+    sv = raw.get("service")
+    if isinstance(sv, dict):
+        if "web_port" in sv:
+            out["service"]["web_port"] = _clamp_int(sv["web_port"], 8765, 1024, 65535)
+        if "tosu_port" in sv:
+            out["service"]["tosu_port"] = _clamp_int(sv["tosu_port"], 24050, 1024, 65535)
+        if "tosu_autostart" in sv:
+            out["service"]["tosu_autostart"] = bool(sv["tosu_autostart"])
+
+    pl = raw.get("player")
+    if isinstance(pl, dict):
+        if "skin_id" in pl:
+            out["player"]["skin_id"] = str(pl["skin_id"] or "builtin").strip()[:120] or "builtin"
+        if "bg_dim" in pl:
+            out["player"]["bg_dim"] = _clamp_int(pl["bg_dim"], 82, 0, 100)
+        if "cursor_size" in pl:
+            out["player"]["cursor_size"] = _clamp_float(pl["cursor_size"], 1.0, 0.4, 2.2)
+        if "default_speed" in pl:
+            sp = _clamp_float(pl["default_speed"], 0.5, 0.25, 1.5)
+            out["player"]["default_speed"] = sp
+        if "music_volume" in pl:
+            out["player"]["music_volume"] = _clamp_int(pl["music_volume"], 45, 0, 100)
+        if "hitsound_volume" in pl:
+            out["player"]["hitsound_volume"] = _clamp_int(pl["hitsound_volume"], 65, 0, 100)
+        if "audio_offset_ms" in pl:
+            out["player"]["audio_offset_ms"] = _clamp_int(pl["audio_offset_ms"], 0, -250, 250)
+        for flag in ("cursor_trail", "cursor_expand", "follow_points", "snaking_sliders", "hit_lighting", "coach_overlay"):
+            if flag in pl:
+                out["player"][flag] = bool(pl[flag])
+
+    return out
+
+
+def _write_settings_file(data: dict[str, Any], path: Path | None = None) -> None:
+    p = path if path is not None else SETTINGS_PATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def get_settings(path: Path | None = None) -> dict[str, Any]:
+    global _CACHE
+    p = path if path is not None else SETTINGS_PATH
+    with _LOCK:
+        if p == SETTINGS_PATH and _CACHE is not None:
+            return copy.deepcopy(_CACHE)
+        if p.exists():
+            try:
+                loaded = json.loads(p.read_text(encoding="utf-8"))
+                cfg = sanitize_settings(loaded)
+            except Exception:
+                cfg = default_settings()
+        else:
+            cfg = default_settings()
+            try:
+                _write_settings_file(cfg, p)
+            except Exception:
+                pass
+        if p == SETTINGS_PATH:
+            _CACHE = copy.deepcopy(cfg)
+        return copy.deepcopy(cfg)
+
+
+def save_settings(patch: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    global _CACHE
+    p = path if path is not None else SETTINGS_PATH
+    current = get_settings(p)
+    merged = sanitize_settings(patch, base=current)
+    with _LOCK:
+        _write_settings_file(merged, p)
+        if p == SETTINGS_PATH:
+            _CACHE = copy.deepcopy(merged)
+    return copy.deepcopy(merged)
+
+
+def reset_settings(path: Path | None = None) -> dict[str, Any]:
+    global _CACHE
+    p = path if path is not None else SETTINGS_PATH
+    fresh = default_settings()
+    with _LOCK:
+        _write_settings_file(fresh, p)
+        if p == SETTINGS_PATH:
+            _CACHE = copy.deepcopy(fresh)
+    return copy.deepcopy(fresh)
+
+
+def invalidate_cache() -> None:
+    global _CACHE
+    with _LOCK:
+        _CACHE = None
+
+
+# ---------- DYNAMIC ACCESSORS ----------
+def get_osu_dir() -> Path:
+    return Path(get_settings()["paths"]["osu_dir"]).expanduser()
+
+
+def get_osu_files_dir() -> Path:
+    return get_osu_dir() / "files"
+
+
+def get_client_realm_path() -> Path:
+    return get_osu_dir() / "client.realm"
+
+
+def get_osu_launcher() -> str:
+    return str(get_settings()["paths"]["osu_launcher"] or detect_osu_launcher())
+
+
+def get_user_id() -> int:
+    return int(get_settings()["profile"]["user_id"] or 0)
+
+
+def get_username() -> str:
+    return str(get_settings()["profile"]["username"] or "")
+
+
+def get_online_sync_enabled() -> bool:
+    return bool(get_settings()["profile"]["online_sync"])
+
+
+def get_session_gap_minutes() -> int:
+    return int(get_settings()["live"]["session_gap_minutes"])
+
+
+def get_tosu_port() -> int:
+    return int(get_settings()["service"]["tosu_port"])
+
+
+def get_web_port() -> int:
+    return int(get_settings()["service"]["web_port"])
+
+
+def validate_environment(settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return live status of osu!lazer directory, client.realm, and launcher binary."""
+    cfg = settings or get_settings()
+    osu_dir = Path(cfg["paths"]["osu_dir"]).expanduser()
+    realm_path = osu_dir / "client.realm"
+    files_dir = osu_dir / "files"
+
+    launcher_cmd = str(cfg["paths"]["osu_launcher"] or "").strip()
+    launcher_bin = launcher_cmd.split()[0] if launcher_cmd else ""
+    launcher_ok = bool(launcher_bin and (Path(launcher_bin).exists() or shutil.which(launcher_bin)))
+
+    return {
+        "osu_dir_exists": osu_dir.exists(),
+        "realm_exists": realm_path.exists(),
+        "realm_size_mb": round(realm_path.stat().st_size / (1024 * 1024), 1) if realm_path.exists() else 0.0,
+        "files_dir_exists": files_dir.exists(),
+        "launcher_ok": launcher_ok,
+        "launcher_cmd": launcher_cmd,
+    }
+
+
+def resolve_osu_profile(raw_input: str, timeout: int = 10) -> dict[str, Any]:
+    """Resolve an osu! user ID, username, or profile URL via osu.ppy.sh without requiring API OAuth."""
+    s = (raw_input or "").strip()
+    if not s:
+        return {"ok": False, "error": "Введите User ID, никнейм или ссылку на профиль osu!"}
+
+    # Extract identifier from URL like https://osu.ppy.sh/users/8874346/osu
+    m = re.search(r"osu\.ppy\.sh/users/([^/?#]+)", s, re.IGNORECASE)
+    token = m.group(1) if m else s
+    token = urllib.parse.quote(token, safe="")
+
+    url = f"https://osu.ppy.sh/users/{token}/osu"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) osu-coach/3.0",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+    except Exception as exc:
+        return {"ok": False, "error": f"Не удалось получить профиль с osu.ppy.sh: {exc}"}
+
+    u: dict[str, Any] | None = None
+    dm = re.search(r'data-initial-data="([^"]+)"', body)
+    if dm:
+        try:
+            raw = json.loads(html.unescape(dm.group(1)))
+            cand = raw.get("user", raw) if isinstance(raw, dict) else None
+            if isinstance(cand, dict) and cand.get("id"):
+                u = cand
+        except Exception:
+            u = None
+
+    if not u:
+        um = re.search(r'<script id="json-user" type="application/json">\s*(.*?)\s*</script>', body, re.S)
+        if um:
+            try:
+                cand = json.loads(html.unescape(um.group(1)))
+                if isinstance(cand, dict) and cand.get("id"):
+                    u = cand
+            except Exception:
+                u = None
+
+    if not u:
+        return {"ok": False, "error": "Игрок не найден на osu.ppy.sh"}
+
+    stats = u.get("statistics") or {}
+    return {
+        "ok": True,
+        "user_id": int(u.get("id", 0)),
+        "username": str(u.get("username", "")),
+        "country_code": str(u.get("country_code", "")),
+        "pp": round(float(stats.get("pp") or 0.0), 1),
+        "global_rank": int(stats.get("global_rank") or 0),
+        "country_rank": int(stats.get("country_rank") or 0),
+    }

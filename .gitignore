@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# .NET build outputs
+realm_bridge/bin/
+realm_bridge/obj/
+
+# Local user data, DB, settings, caches, and downloaded binaries
+data/
+bin/
+
+# OS / editor artifacts
+.DS_Store
+*.swp
+.vscode/
+.idea/
