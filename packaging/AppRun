@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "$0")")"
+APP_ROOT="${HERE}/usr/share/lazeriq"
+PY_BIN="${HERE}/usr/python/bin/python3"
+
+export PYTHONHOME="${HERE}/usr/python"
+export PYTHONPATH="${APP_ROOT}"
+export PYTHONDONTWRITEBYTECODE=1
+export LAZERIQ_REALM_BRIDGE="${HERE}/usr/lib/realm_bridge/RealmBridge"
+export LAZERIQ_DATA_DIR="${LAZERIQ_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lazeriq/data}"
+export LAZERIQ_BIN_DIR="${LAZERIQ_BIN_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/lazeriq/bin}"
+
+mkdir -p "${LAZERIQ_DATA_DIR}" "${LAZERIQ_BIN_DIR}"
+
+HEADLESS=0
+for arg in "$@"; do
+  if [[ "$arg" == "--headless" || "$arg" == "--no-browser" ]]; then
+    HEADLESS=1
+  fi
+done
+
+cd "${APP_ROOT}"
+PORT="$("${PY_BIN}" -c "from backend.settings import get_web_port; print(get_web_port())" 2>/dev/null || echo 8765)"
+URL="http://127.0.0.1:${PORT}"
+
+# If LAZERIQ is already running on this port, simply open it in the browser
+if "${PY_BIN}" -c "import socket, sys; s=socket.socket(); s.settimeout(0.25); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "${PORT}"; then
+  if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "${URL}" >/dev/null 2>&1 &
+  fi
+  echo "LAZERIQ is already running at ${URL}"
+  exit 0
+fi
+
+# Open browser automatically once the local server responds (unless --headless)
+if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
+  (
+    for _ in $(seq 1 40); do
+      if "${PY_BIN}" -c "import urllib.request, sys; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "${URL}/api/health" >/dev/null 2>&1; then
+        xdg-open "${URL}" >/dev/null 2>&1 &
+        break
+      fi
+      sleep 0.25
+    done
+  ) &
+fi
+
+echo "Starting LAZERIQ on ${URL} ..."
+exec "${PY_BIN}" -m uvicorn backend.api:app --host 127.0.0.1 --port "${PORT}"

@@ -14,7 +14,20 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
+
+
+def resolve_data_dir() -> Path:
+    """Use writable XDG data dir when running inside a read-only AppImage, or ./data in source mode."""
+    env_data = os.environ.get("OSU_COACH_DATA_DIR") or os.environ.get("LAZERIQ_DATA_DIR")
+    if env_data:
+        return Path(env_data).expanduser()
+    if os.environ.get("APPIMAGE"):
+        xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        return xdg_data / "lazeriq" / "data"
+    return PROJECT_ROOT / "data"
+
+
+DATA_DIR = resolve_data_dir()
 SETTINGS_PATH = Path(os.environ.get("OSU_COACH_SETTINGS", str(DATA_DIR / "settings.json")))
 DB_PATH = Path(os.environ.get("OSU_COACH_DB", str(DATA_DIR / "osu_coach.db")))
 

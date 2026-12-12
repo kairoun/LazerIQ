@@ -7,11 +7,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+import pytest
 
 from backend import coach_engine
 from backend.api import app
-from backend.config import CLIENT_REALM_PATH, REALM_BRIDGE_BIN
+from backend.config import CLIENT_REALM_PATH, DB_PATH, REALM_BRIDGE_BIN
 from backend.db import get_conn
+
+pytestmark = pytest.mark.skipif(not DB_PATH.exists(), reason="Requires local populated osu_coach.db")
 
 
 def test_weekly_report_and_debrief():

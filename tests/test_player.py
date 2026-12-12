@@ -61,6 +61,9 @@ def test_skin_ini_and_osk_import(tmp_path: Path, monkeypatch):
 
 
 def test_player_scene_audio_and_skins_http_endpoints(tmp_path: Path, monkeypatch):
+    import pytest
+    if not db.DB_PATH.exists():
+        pytest.skip("Local populated DB not present in CI")
     sp = tmp_path / "pl_settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
     settings.invalidate_cache()

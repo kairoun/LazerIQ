@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LAZERIQ
+GenericName=osu!lazer Coach
+Comment=Local coach, replay anatomy analyzer, and real-time monitor for osu!lazer
+Exec=AppRun
+Icon=lazeriq
+Terminal=false
+Categories=Game;Utility;
+StartupNotify=false

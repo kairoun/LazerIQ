@@ -9,7 +9,21 @@ PROJECT_ROOT = _settings.PROJECT_ROOT
 DATA_DIR = _settings.DATA_DIR
 DB_PATH = _settings.DB_PATH
 
-REALM_BRIDGE_BIN = PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / "RealmBridge"
+def _resolve_realm_bridge() -> Path:
+    env_bin = os.environ.get("OSU_COACH_REALM_BRIDGE") or os.environ.get("LAZERIQ_REALM_BRIDGE")
+    if env_bin:
+        return Path(env_bin).expanduser()
+    for cand in (
+        PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / "RealmBridge",
+        PROJECT_ROOT / "realm_bridge" / "publish" / "RealmBridge",
+        PROJECT_ROOT / "bin" / "RealmBridge",
+    ):
+        if cand.exists():
+            return cand
+    return PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / "RealmBridge"
+
+
+REALM_BRIDGE_BIN = _resolve_realm_bridge()
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
 HOST = os.environ.get("OSU_COACH_HOST", "127.0.0.1")

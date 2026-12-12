@@ -12,6 +12,8 @@ realm_bridge/obj/
 # Local user data, DB, settings, caches, and downloaded binaries
 data/
 bin/
+build/
+dist/
 
 # OS / editor artifacts
 .DS_Store

@@ -88,18 +88,34 @@
 
 ## Быстрый старт (Linux)
 
-### Требования
-- **Linux** с установленным **osu!lazer**
-- **Python 3.11+**
-- **.NET SDK 10** (для сборки лёгкой утилиты `RealmBridge`, читающей `client.realm`)
+### Вариант 1: Готовый AppImage (рекомендуется)
+Не требует установленных Python или .NET SDK — всё уже внутри одного файла.
 
-### Установка и запуск
+1. Скачай последний `LAZERIQ-*-x86_64.AppImage` из раздела [**Releases**](https://github.com/kairoun/LazerIQ/releases).
+2. Сделай файл исполняемым и запусти:
+
+```bash
+chmod +x LAZERIQ-*-x86_64.AppImage
+./LAZERIQ-*-x86_64.AppImage
+```
+
+LAZERIQ запустит локальный сервер и сам откроет интерфейс в браузере (для фонового запуска без открытия браузера передай флаг `--headless`). Все данные и настройки сохраняются в `~/.local/share/lazeriq/`.
+
+### Вариант 2: Из исходников
+
+**Требования:** Linux с `osu!lazer`, Python 3.11+, .NET SDK 10.
 
 ```bash
 git clone https://github.com/kairoun/LazerIQ.git
 cd LazerIQ
 ./install.sh
 ./run.sh
+```
+
+Собрать свой локальный AppImage из исходников:
+
+```bash
+./packaging/build_appimage.sh v1.0.0
 ```
 
 После запуска открой в браузере: **http://127.0.0.1:8765**

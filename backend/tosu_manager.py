@@ -16,7 +16,17 @@ from typing import Any, Callable
 from .config import PROJECT_ROOT
 from .settings import get_tosu_port, get_web_port
 
-TOSU_DIR = PROJECT_ROOT / "bin" / "tosu"
+def _resolve_tosu_dir() -> Path:
+    env_dir = os.environ.get("OSU_COACH_BIN_DIR") or os.environ.get("LAZERIQ_BIN_DIR")
+    if env_dir:
+        return Path(env_dir).expanduser() / "tosu"
+    if os.environ.get("APPIMAGE"):
+        xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        return xdg_data / "lazeriq" / "bin" / "tosu"
+    return PROJECT_ROOT / "bin" / "tosu"
+
+
+TOSU_DIR = _resolve_tosu_dir()
 TOSU_PORT = get_tosu_port()
 TOSU_WS_URL = f"ws://127.0.0.1:{TOSU_PORT}/websocket/v2"
 TOSU_WS_PRECISE_URL = f"ws://127.0.0.1:{TOSU_PORT}/websocket/v2/precise"
@@ -420,14 +430,21 @@ class TosuManager:
 
         if enable:
             port = get_web_port()
+            appimage_path = os.environ.get("APPIMAGE")
+            if appimage_path:
+                work_dir = str(Path(appimage_path).resolve().parent)
+                exec_start = f'"{appimage_path}" --headless'
+            else:
+                work_dir = str(PROJECT_ROOT)
+                exec_start = f"{PROJECT_ROOT / '.venv' / 'bin' / 'uvicorn'} backend.api:app --host 127.0.0.1 --port {port}"
             unit = (
                 "[Unit]\n"
                 "Description=LAZERIQ — osu!lazer Coach & Real-Time Analytics\n"
                 "After=network-online.target graphical-session.target\n\n"
                 "[Service]\n"
                 "Type=simple\n"
-                f"WorkingDirectory={PROJECT_ROOT}\n"
-                f"ExecStart={PROJECT_ROOT / '.venv' / 'bin' / 'uvicorn'} backend.api:app --host 127.0.0.1 --port {port}\n"
+                f"WorkingDirectory={work_dir}\n"
+                f"ExecStart={exec_start}\n"
                 "Restart=on-failure\n"
                 "RestartSec=4\n\n"
                 "[Install]\n"

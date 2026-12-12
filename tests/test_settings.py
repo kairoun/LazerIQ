@@ -50,6 +50,9 @@ def test_settings_sanitize_save_and_reset(tmp_path: Path):
 
 
 def test_workout_respects_user_optional_filters(tmp_path: Path, monkeypatch):
+    import pytest
+    if not db.DB_PATH.exists():
+        pytest.skip("Local populated DB not present in CI")
     sp = tmp_path / "settings.json"
     monkeypatch.setattr(settings, "SETTINGS_PATH", sp)
     settings.invalidate_cache()
@@ -125,3 +128,12 @@ def test_settings_http_endpoints(tmp_path: Path, monkeypatch):
         assert r_put.json()["settings"]["workout"]["fresh_days"] == 7
     finally:
         settings.invalidate_cache()
+
+
+def test_appimage_writable_data_dir_resolution(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("OSU_COACH_DATA_DIR", raising=False)
+    monkeypatch.delenv("LAZERIQ_DATA_DIR", raising=False)
+    monkeypatch.setenv("APPIMAGE", "/tmp/LAZERIQ-v1.0.0-x86_64.AppImage")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+    resolved = settings.resolve_data_dir()
+    assert resolved == tmp_path / "xdg_data" / "lazeriq" / "data"
