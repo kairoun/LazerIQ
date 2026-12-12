@@ -106,6 +106,46 @@ def test_mod_flags_and_dt_scaling():
     assert abs(rate2 - 1.25) < 1e-6
 
 
+def test_slider_end_negative_stacking_matches_osu_lazer(tmp_path: Path):
+    """A circle placed on a preceding slider's tail must get negative stack height (shifted down-right)."""
+    from backend import replay_scene
+
+    osu_file = tmp_path / "slider_stack.osu"
+    osu_file.write_text(
+        "\n".join([
+            "osu file format v14",
+            "[General]",
+            "StackLeniency: 0.7",
+            "[Difficulty]",
+            "CircleSize:3.8",
+            "OverallDifficulty:9.2",
+            "ApproachRate:9.7",
+            "SliderMultiplier:2.0",
+            "[TimingPoints]",
+            "0,300,4,1,0,100,1,0",
+            "[HitObjects]",
+            # Slider from (100, 100) linearly to (200, 100), pixel_length=100, 1 slide -> end_pos=(200, 100)
+            "100,100,1000,2,0,L|200:100,1,100",
+            # Circle sitting directly on the slider's tail (200, 100) 200ms later -> must shift DOWN-RIGHT!
+            "200,100,1200,1,0",
+        ]),
+        encoding="utf-8",
+    )
+
+    bm = replay_analyzer.parse_osu_hitobjects(osu_file)
+    sc = replay_scene.parse_osu_scene(osu_file)
+
+    scale = (1.0 - 0.7 * (3.8 - 5.0) / 5.0) / 2.0
+    expected_shift = 6.4 * scale  # +3.7376 px (StackHeight = -1)
+
+    c_analyzer = bm["objects"][1]
+    c_scene = sc["objects"][1]
+    assert abs(c_analyzer["x"] - (200.0 + expected_shift)) < 0.05
+    assert abs(c_analyzer["y"] - (100.0 + expected_shift)) < 0.05
+    assert abs(c_scene["x"] - (200.0 + expected_shift)) < 0.15
+    assert abs(c_scene["y"] - (100.0 + expected_shift)) < 0.15
+
+
 def test_session_segmentation_and_analytics_endpoints(tmp_path: Path, monkeypatch):
     test_db = tmp_path / "test_coach.db"
     conn = db.get_conn(test_db)

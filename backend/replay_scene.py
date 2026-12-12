@@ -6,169 +6,9 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .osu_geometry import apply_osu_stacking, compute_slider_curve
 from .replay_analyzer import extract_mod_flags, parse_osr_frames
 from .settings import get_osu_files_dir
-
-
-def _de_casteljau(pts: list[tuple[float, float]], t: float) -> tuple[float, float]:
-    cur = list(pts)
-    while len(cur) > 1:
-        cur = [
-            (cur[i][0] + (cur[i + 1][0] - cur[i][0]) * t, cur[i][1] + (cur[i + 1][1] - cur[i][1]) * t)
-            for i in range(len(cur) - 1)
-        ]
-    return cur[0]
-
-
-def _sample_bezier(ctrl: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Split on red anchors (consecutive duplicate points) and sample smooth polyline."""
-    if len(ctrl) <= 2:
-        return list(ctrl)
-    segments: list[list[tuple[float, float]]] = []
-    cur: list[tuple[float, float]] = [ctrl[0]]
-    for pt in ctrl[1:]:
-        if abs(pt[0] - cur[-1][0]) < 1e-4 and abs(pt[1] - cur[-1][1]) < 1e-4:
-            if len(cur) >= 2:
-                segments.append(cur)
-            cur = [pt]
-        else:
-            cur.append(pt)
-    if len(cur) >= 2:
-        segments.append(cur)
-    if not segments:
-        return [ctrl[0], ctrl[-1]]
-
-    out: list[tuple[float, float]] = []
-    for seg in segments:
-        if len(seg) == 2:
-            if not out:
-                out.append(seg[0])
-            out.append(seg[1])
-            continue
-        approx_len = sum(math.hypot(seg[i + 1][0] - seg[i][0], seg[i + 1][1] - seg[i][1]) for i in range(len(seg) - 1))
-        steps = max(8, min(48, int(approx_len / 10.0)))
-        for k in range(steps + 1):
-            if k == 0 and out:
-                continue
-            out.append(_de_casteljau(seg, k / steps))
-    return out
-
-
-def _sample_perfect(ctrl: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """3-point circumcircle arc (falls back to Bezier if collinear)."""
-    if len(ctrl) != 3:
-        return _sample_bezier(ctrl)
-    (x1, y1), (x2, y2), (x3, y3) = ctrl
-    d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
-    if abs(d) < 1e-3:
-        return _sample_bezier(ctrl)
-
-    sq1 = x1 * x1 + y1 * y1
-    sq2 = x2 * x2 + y2 * y2
-    sq3 = x3 * x3 + y3 * y3
-    cx = (sq1 * (y2 - y3) + sq2 * (y3 - y1) + sq3 * (y1 - y2)) / d
-    cy = (sq1 * (x3 - x2) + sq2 * (x1 - x3) + sq3 * (x2 - x1)) / d
-    r = math.hypot(x1 - cx, y1 - cy)
-    if r < 1.0 or r > 20000.0:
-        return _sample_bezier(ctrl)
-
-    a1 = math.atan2(y1 - cy, x1 - cx)
-    a2 = math.atan2(y2 - cy, x2 - cx)
-    a3 = math.atan2(y3 - cy, x3 - cx)
-
-    def norm_pos(ang: float) -> float:
-        while ang < 0.0:
-            ang += 2.0 * math.pi
-        while ang >= 2.0 * math.pi:
-            ang -= 2.0 * math.pi
-        return ang
-
-    # Determine direction (CW vs CCW) passing through a2
-    ccw_12 = norm_pos(a2 - a1)
-    ccw_13 = norm_pos(a3 - a1)
-    if ccw_12 < ccw_13:
-        sweep = ccw_13
-    else:
-        sweep = -(2.0 * math.pi - ccw_13)
-
-    arc_len = abs(sweep) * r
-    steps = max(10, min(56, int(arc_len / 9.0)))
-    return [
-        (cx + r * math.cos(a1 + sweep * (k / steps)), cy + r * math.sin(a1 + sweep * (k / steps)))
-        for k in range(steps + 1)
-    ]
-
-
-def _sample_catmull(ctrl: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    if len(ctrl) <= 2:
-        return list(ctrl)
-    out: list[tuple[float, float]] = []
-    n = len(ctrl)
-    for i in range(n - 1):
-        p0 = ctrl[max(0, i - 1)]
-        p1 = ctrl[i]
-        p2 = ctrl[i + 1]
-        p3 = ctrl[min(n - 1, i + 2)]
-        steps = 10
-        for k in range(steps + 1):
-            if k == 0 and out:
-                continue
-            t = k / steps
-            t2 = t * t
-            t3 = t2 * t
-            x = 0.5 * (
-                (2 * p1[0])
-                + (-p0[0] + p2[0]) * t
-                + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
-                + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3
-            )
-            y = 0.5 * (
-                (2 * p1[1])
-                + (-p0[1] + p2[1]) * t
-                + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
-                + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3
-            )
-            out.append((x, y))
-    return out
-
-
-def _truncate_polyline(pts: list[tuple[float, float]], target_len: float) -> list[list[float]]:
-    """Truncate polyline to exact osu! pixel_length and round coordinates for compact JSON."""
-    if not pts:
-        return []
-    if len(pts) == 1 or target_len <= 0:
-        return [[round(pts[0][0], 1), round(pts[0][1], 1)]]
-
-    out: list[list[float]] = [[round(pts[0][0], 1), round(pts[0][1], 1)]]
-    acc = 0.0
-    for i in range(1, len(pts)):
-        x0, y0 = pts[i - 1]
-        x1, y1 = pts[i]
-        seg = math.hypot(x1 - x0, y1 - y0)
-        if seg < 1e-5:
-            continue
-        if acc + seg >= target_len:
-            rem = target_len - acc
-            frac = max(0.0, min(1.0, rem / seg))
-            ex = x0 + (x1 - x0) * frac
-            ey = y0 + (y1 - y0) * frac
-            out.append([round(ex, 1), round(ey, 1)])
-            return out
-        acc += seg
-        out.append([round(x1, 1), round(y1, 1)])
-    return out
-
-
-def compute_slider_curve(curve_type: str, ctrl: list[tuple[float, float]], pixel_length: float) -> list[list[float]]:
-    if curve_type == "L":
-        raw = ctrl
-    elif curve_type == "P":
-        raw = _sample_perfect(ctrl)
-    elif curve_type == "C":
-        raw = _sample_catmull(ctrl)
-    else:
-        raw = _sample_bezier(ctrl)
-    return _truncate_polyline(raw, pixel_length)
 
 
 def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) -> dict[str, Any]:
@@ -251,6 +91,8 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
                     "end_t": t,
                     "x": x,
                     "y": y,
+                    "end_x": x,
+                    "end_y": y,
                     "kind": "spinner" if is_spinner else ("slider" if is_slider else "circle"),
                     "new_combo": new_combo,
                     "color_skip": color_skip,
@@ -279,7 +121,11 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
                         pix_len = max(1.0, float(p[7]))
                         obj["slides"] = slides
                         obj["pixel_len"] = pix_len
-                        obj["curve"] = compute_slider_curve(ctype, ctrl, pix_len)
+                        curve = compute_slider_curve(ctype, ctrl, pix_len)
+                        obj["curve"] = curve
+                        if slides % 2 == 1 and curve:
+                            obj["end_x"] = float(curve[-1][0])
+                            obj["end_y"] = float(curve[-1][1])
                     except Exception:
                         obj["kind"] = "circle"
                 raw_objects.append(obj)
@@ -328,33 +174,8 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
             dur_one = (pix_len / max(1.0, 100.0 * slider_mult * sv)) * bl
             o["end_t"] = o["t"] + dur_one * o["slides"]
 
-    # Apply circle stacking (same exact formula as replay_analyzer)
-    n = len(raw_objects)
-    if stack_leniency > 0.0 and n >= 2:
-        stack_thr = preempt * stack_leniency
-        scale = (1.0 - 0.7 * (cs - 5.0) / 5.0) / 2.0
-        off_x = scale * -6.4
-        off_y = scale * (6.4 if is_hr else -6.4)
-        heights = [0] * n
-        for i in range(n - 1, 0, -1):
-            if heights[i] != 0 or raw_objects[i]["kind"] == "spinner":
-                continue
-            cur = i
-            oi = raw_objects[i]
-            for j in range(i - 1, -1, -1):
-                oj = raw_objects[j]
-                if oj["kind"] == "spinner":
-                    continue
-                if oi["t"] - oj["t"] > stack_thr:
-                    break
-                if oj["kind"] == "circle" and math.hypot(oi["x"] - oj["x"], oi["y"] - oj["y"]) < 3.0:
-                    heights[j] = heights[cur] + 1
-                    oi = oj
-                    cur = j
-        for i, h in enumerate(heights):
-            if h > 0:
-                raw_objects[i]["x"] += h * off_x
-                raw_objects[i]["y"] += h * off_y
+    # Apply exact osu!lazer stacking (including negative stack heights on slider tails & shifting slider curves)
+    apply_osu_stacking(raw_objects, cs=cs, ar=ar, stack_leniency=stack_leniency, is_hr=is_hr)
 
     # Assign combo numbers & color indices + compact output
     combo_num = 0

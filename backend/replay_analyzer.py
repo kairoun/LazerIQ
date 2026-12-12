@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from .osu_geometry import apply_osu_stacking, compute_slider_curve
 from .settings import get_osu_files_dir
 
 
@@ -148,11 +149,14 @@ def extract_mod_flags(mods_str: str, mods_raw: str = "") -> tuple[bool, bool, fl
 
 
 def parse_osu_hitobjects(osu_path: Path, is_hr: bool = False, is_ez: bool = False) -> dict[str, Any]:
-    """Parse circles/sliders from .osu, apply HR/EZ transforms, and tag pattern contexts."""
+    """Parse circles/sliders from .osu, apply HR/EZ transforms, exact osu! stacking, and tag pattern contexts."""
     cs = 4.0
     od = 8.0
     ar = 9.0
+    slider_mult = 1.4
     stack_leniency = 0.7
+    timing_uninherited: list[tuple[float, float]] = []
+    timing_sv: list[tuple[float, float]] = []
     objs: list[dict[str, Any]] = []
     section = ""
 
@@ -176,6 +180,23 @@ def parse_osu_hitobjects(osu_path: Path, is_hr: bool = False, is_ez: bool = Fals
                     od = float(s.split(":", 1)[1].strip())
                 elif s.startswith("ApproachRate:"):
                     ar = float(s.split(":", 1)[1].strip())
+                elif s.startswith("SliderMultiplier:"):
+                    slider_mult = float(s.split(":", 1)[1].strip())
+            elif section == "[TimingPoints]":
+                p = s.split(",")
+                if len(p) >= 2:
+                    try:
+                        tt = float(p[0])
+                        bl = float(p[1])
+                        uninh = int(p[6]) == 1 if len(p) >= 7 else (bl > 0)
+                        if uninh and bl > 0:
+                            timing_uninherited.append((tt, bl))
+                            timing_sv.append((tt, 1.0))
+                        elif bl < 0:
+                            sv = max(0.1, min(10.0, -100.0 / bl))
+                            timing_sv.append((tt, sv))
+                    except ValueError:
+                        pass
             elif section == "[HitObjects]":
                 p = s.split(",")
                 if len(p) < 5:
@@ -187,18 +208,50 @@ def parse_osu_hitobjects(osu_path: Path, is_hr: bool = False, is_ez: bool = Fals
                     ot = int(p[3])
                 except ValueError:
                     continue
-                # Skip spinners
-                if (ot & 8) != 0:
-                    continue
+                is_spinner = (ot & 8) != 0
+                is_slider = (ot & 2) != 0
                 if is_hr:
                     y = 384.0 - y
-                objs.append({
+                obj: dict[str, Any] = {
                     "t": t,
+                    "end_t": t,
                     "x": x,
                     "y": y,
-                    "is_slider": (ot & 2) != 0,
+                    "end_x": x,
+                    "end_y": y,
+                    "is_slider": is_slider,
+                    "is_spinner": is_spinner,
                     "pattern": "other",
-                })
+                }
+                if is_spinner and len(p) >= 6:
+                    try:
+                        obj["end_t"] = max(t, float(p[5]))
+                    except ValueError:
+                        pass
+                elif is_slider and len(p) >= 8:
+                    try:
+                        curve_parts = p[5].split("|")
+                        ctype = curve_parts[0].strip().upper() if curve_parts else "B"
+                        ctrl: list[tuple[float, float]] = [(x, y)]
+                        for cp in curve_parts[1:]:
+                            if ":" in cp:
+                                cx_s, cy_s = cp.split(":", 1)
+                                cx_v, cy_v = float(cx_s), float(cy_s)
+                                if is_hr:
+                                    cy_v = 384.0 - cy_v
+                                ctrl.append((cx_v, cy_v))
+                        slides = max(1, int(p[6]))
+                        pix_len = max(1.0, float(p[7]))
+                        obj["_slides"] = slides
+                        obj["_pix_len"] = pix_len
+                        if slides % 2 == 1:
+                            curve = compute_slider_curve(ctype, ctrl, pix_len)
+                            if curve:
+                                obj["end_x"] = float(curve[-1][0])
+                                obj["end_y"] = float(curve[-1][1])
+                    except Exception:
+                        pass
+                objs.append(obj)
 
     if is_hr:
         cs = min(10.0, cs * 1.3)
@@ -209,35 +262,43 @@ def parse_osu_hitobjects(osu_path: Path, is_hr: bool = False, is_ez: bool = Fals
         od = max(0.0, od * 0.5)
         ar = max(0.0, ar * 0.5)
 
-    radius = max(10.0, 54.4 - 4.48 * cs)
+    timing_uninherited.sort(key=lambda item: item[0])
+    timing_sv.sort(key=lambda item: item[0])
     objs.sort(key=lambda o: o["t"])
 
-    # Apply standard osu! circle stacking (StackLeniency) so stacked circles have exact playfield coordinates
+    def _beat_len_at(tm: float) -> float:
+        bl = timing_uninherited[0][1] if timing_uninherited else 333.33
+        for tt, v in timing_uninherited:
+            if tt <= tm + 1.0:
+                bl = v
+            else:
+                break
+        return bl
+
+    def _sv_at(tm: float) -> float:
+        sv = 1.0
+        for tt, v in timing_sv:
+            if tt <= tm + 1.0:
+                sv = v
+            else:
+                break
+        return sv
+
+    for o in objs:
+        if o["is_slider"] and "_pix_len" in o:
+            dur_one = (o["_pix_len"] / max(1.0, 100.0 * slider_mult * _sv_at(o["t"]))) * _beat_len_at(o["t"])
+            o["end_t"] = o["t"] + dur_one * o["_slides"]
+        o.pop("_slides", None)
+        o.pop("_pix_len", None)
+
+    radius = max(10.0, 54.4 - 4.48 * cs)
+
+    # Apply exact osu!lazer stacking (including negative stack heights on slider tails)
+    apply_osu_stacking(objs, cs=cs, ar=ar, stack_leniency=stack_leniency, is_hr=is_hr)
+
+    # Filter spinners out for hit/miss matching & pattern tagging
+    objs = [o for o in objs if not o["is_spinner"]]
     n = len(objs)
-    if stack_leniency > 0.0 and n >= 2:
-        preempt = 1200.0 + 600.0 * (5.0 - ar) / 5.0 if ar < 5.0 else 1200.0 - 750.0 * (ar - 5.0) / 5.0
-        stack_thr = preempt * stack_leniency
-        scale = (1.0 - 0.7 * (cs - 5.0) / 5.0) / 2.0
-        stack_off_x = scale * -6.4
-        stack_off_y = scale * (6.4 if is_hr else -6.4)
-        heights = [0] * n
-        for i in range(n - 1, 0, -1):
-            if heights[i] != 0:
-                continue
-            cur = i
-            obj_i = objs[i]
-            for j in range(i - 1, -1, -1):
-                obj_j = objs[j]
-                if obj_i["t"] - obj_j["t"] > stack_thr:
-                    break
-                if not obj_j["is_slider"] and math.hypot(obj_i["x"] - obj_j["x"], obj_i["y"] - obj_j["y"]) < 3.0:
-                    heights[j] = heights[cur] + 1
-                    obj_i = obj_j
-                    cur = j
-        for i, h in enumerate(heights):
-            if h > 0:
-                objs[i]["x"] += h * stack_off_x
-                objs[i]["y"] += h * stack_off_y
 
     # Tag pattern context (stream >=8 fast notes, burst 3..7 fast notes, jump >=2.2R)
     if n >= 2:
