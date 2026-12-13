@@ -115,8 +115,24 @@ def parse_launcher_command(cmd_str: str) -> tuple[dict[str, str], list[str], str
     return extra_env, [resolved or exe_raw, *args], resolved
 
 
+_NON_LAZER_TOKENS = (
+    "osu-coach",
+    "lazeriq",
+    "realmbridge",
+    "wine",
+    "winello",
+    "stable",
+    "osu!.exe",
+    "start.exe",
+    "osu-handler",
+    "proton",
+    "lutris",
+    "bottles",
+)
+
+
 def _detect_launcher_from_proc() -> str | None:
-    """If osu!lazer is currently running, recover its exact executable / AppImage path from /proc."""
+    """If native osu!lazer is currently running, recover its exact executable / AppImage path from /proc."""
     proc_root = Path("/proc")
     if not proc_root.exists():
         return None
@@ -131,9 +147,9 @@ def _detect_launcher_from_proc() -> str | None:
             if not parts:
                 continue
             joined = " ".join(parts).lower()
-            if "osu-coach" in joined or "lazeriq" in joined or "realmbridge" in joined:
+            if any(bad in joined for bad in _NON_LAZER_TOKENS):
                 continue
-            if "osu.appimage" in joined or "/osu!" in joined or os.path.basename(parts[0]).lower() in ("osu!", "osu-lazer"):
+            if "osu.appimage" in joined or "osu-lazer" in joined or "/osu!" in joined or os.path.basename(parts[0]).lower() in ("osu!", "osu-lazer"):
                 # Prefer APPIMAGE env var for mounted AppImages so we don't capture temporary /tmp/.mount_... paths
                 try:
                     env_bytes = (entry / "environ").read_bytes()
@@ -153,55 +169,82 @@ def _detect_launcher_from_proc() -> str | None:
 
 
 def _detect_launcher_from_desktop_files() -> str | None:
-    """Scan user and system .desktop entries for an osu!lazer launcher (preserving env vars like PIPEWIRE_LATENCY)."""
+    """Scan user and system .desktop entries strictly for osu!lazer (ignoring osu!stable/wine/handlers)."""
     home = Path.home()
     dirs = (
-        home / ".local" / "share" / "applications",
-        Path("/usr/local/share/applications"),
-        Path("/usr/share/applications"),
+        (home / ".local" / "share" / "applications", True),
+        (Path("/usr/local/share/applications"), False),
+        (Path("/usr/share/applications"), False),
     )
-    for d in dirs:
+    candidates: list[tuple[int, str]] = []
+    for d, is_user in dirs:
         if not d.exists():
             continue
         try:
             for fp in sorted(d.glob("*.desktop")):
                 fname = fp.name.lower()
-                if "lazeriq" in fname or "osu-coach" in fname:
-                    continue
                 if "osu" not in fname:
                     continue
+                if any(bad in fname for bad in _NON_LAZER_TOKENS) or "handler" in fname:
+                    continue
                 text = fp.read_text(encoding="utf-8", errors="ignore")
+                name_val = ""
+                exec_val = ""
                 for line in text.splitlines():
-                    if line.startswith("Exec="):
+                    if line.startswith("Name=") and not name_val:
+                        name_val = line.split("=", 1)[1].strip()
+                    elif line.startswith("Exec=") and not exec_val:
                         exec_val = line.split("=", 1)[1].strip()
-                        # Remove desktop placeholders like %u / %U / %f
-                        clean_tokens = [t for t in shlex.split(exec_val) if t not in _DESKTOP_PLACEHOLDERS]
-                        clean_cmd = shlex.join(clean_tokens)
-                        _, _, resolved = parse_launcher_command(clean_cmd)
-                        if resolved:
-                            return clean_cmd
+                if not exec_val:
+                    continue
+                combined = f"{fname} {name_val} {exec_val}".lower()
+                if any(bad in combined for bad in _NON_LAZER_TOKENS):
+                    continue
+                try:
+                    clean_tokens = [t for t in shlex.split(exec_val) if t not in _DESKTOP_PLACEHOLDERS]
+                except ValueError:
+                    clean_tokens = [t for t in exec_val.split() if t not in _DESKTOP_PLACEHOLDERS]
+                clean_cmd = shlex.join(clean_tokens)
+                _, _, resolved = parse_launcher_command(clean_cmd)
+                if not resolved:
+                    continue
+                # Score: strongly prefer explicit osu!lazer / osu.AppImage / sh.ppy.osu entries; user overrides system
+                score = 0
+                if "lazer" in combined or "osu.appimage" in combined or "sh.ppy.osu" in combined:
+                    score += 100
+                elif ".appimage" in combined:
+                    score += 60
+                else:
+                    # Unknown generic "osu" desktop entry without lazer/AppImage signal -> skip to avoid stable
+                    continue
+                if is_user:
+                    score += 20
+                candidates.append((score, clean_cmd))
         except Exception:
             continue
-    return None
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return candidates[0][1]
 
 
 def detect_osu_launcher() -> str:
-    """Auto-detect command or executable used to open osu!lazer."""
-    # 1. Running osu!lazer process (exact AppImage / binary path)
+    """Auto-detect command or executable used to open native osu!lazer (never osu!stable/wine)."""
+    # 1. Running native osu!lazer process (exact AppImage / binary path)
     from_proc = _detect_launcher_from_proc()
     if from_proc:
         return from_proc
 
-    # 2. User/system .desktop entry (preserves custom env vars like PIPEWIRE_LATENCY=32/44100!)
+    # 2. Explicit osu!lazer / osu.AppImage .desktop entry (preserves custom env vars like PIPEWIRE_LATENCY=...)
     from_desktop = _detect_launcher_from_desktop_files()
     if from_desktop:
         return from_desktop
 
-    # 3. Direct PATH binaries
-    for name in ("osu-lazer", "osu!"):
-        found = shutil.which(name)
-        if found:
-            return found
+    # 3. Direct PATH binary (`osu-lazer`)
+    found = shutil.which("osu-lazer")
+    if found:
+        return found
 
     # 4. Common AppImage locations
     home = Path.home()
