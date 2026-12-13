@@ -856,9 +856,12 @@ body {
 
 .debrief-grid {
   display: grid;
-  grid-template-columns: 1fr 1.25fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 20px;
   align-items: start;
+}
+.debrief-grid > * {
+  min-width: 0;
 }
 .debrief-subhead {
   font-size: 13px; font-weight: 700; color: var(--text-muted);
@@ -1885,7 +1888,7 @@ body.ob-open {
 }
 .ob-dialog {
   display: grid;
-  grid-template-columns: 180px 1fr;
+  grid-template-columns: 220px 1fr;
   gap: 20px;
   align-items: end;
   background: linear-gradient(180deg, #272130 0%, #1d1824 100%);
@@ -1898,15 +1901,15 @@ body.ob-open {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  min-height: 150px;
+  min-height: 170px;
   position: relative;
 }
 .ob-iris-img {
-  width: 195px;
-  max-height: 280px;
+  width: 230px;
+  max-height: 330px;
   object-fit: contain;
   object-position: bottom center;
-  margin-top: -90px;
+  margin-top: -100px;
   margin-bottom: -20px;
   filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
   pointer-events: none;
