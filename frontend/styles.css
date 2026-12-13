@@ -174,7 +174,13 @@ body {
   padding: 2px 10px; border-radius: 6px;
 }
 
-.period-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.period-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 .seg-group {
   display: inline-flex;
   background: var(--bg-inset);
@@ -197,13 +203,19 @@ body {
 .seg-btn.active { background: var(--accent); color: #19141b; font-weight: 700; }
 
 .date-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 45;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: var(--bg-inset);
+  background: #282433;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 4px 8px;
+  border-radius: 9px;
+  padding: 8px 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  white-space: nowrap;
 }
 .date-input {
   background: transparent;
@@ -1444,7 +1456,7 @@ body {
   gap: 2px;
 }
 .btn-with-ic {
-  display: inline-flex !important;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;

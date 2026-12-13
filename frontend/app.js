@@ -1035,7 +1035,7 @@ async function loadSessions() {
 
   const targetSid = state.selectedSessionId && data.sessions.some(s => s.session_id === state.selectedSessionId)
     ? state.selectedSessionId
-    : (state.selectedSessionId || data.sessions[0].session_id);
+    : data.sessions[0].session_id;
   selectSession(targetSid);
 }
 
@@ -1193,8 +1193,9 @@ async function loadScores() {
     });
   });
 
-  // Never overwrite an already selected replay when switching tabs!
-  if (!state.selectedScoreId && data.scores.length) {
+  // Keep pinned replay when switching tabs; auto-select first matching replay if current one fell out of filter
+  const inList = state.selectedScoreId && data.scores.some(s => s.score_id === state.selectedScoreId);
+  if (data.scores.length && (!state.selectedScoreId || (!inList && state.selectedScoreId !== state.pinnedScoreId))) {
     selectReplay(data.scores[0].score_id);
   }
 }
@@ -2987,6 +2988,31 @@ async function saveSettingsModal() {
 }
 
 // ---------------- NAVIGATION, PERIOD & SYNC ----------------
+const PERIOD_TABS = new Set(["overview", "trends", "sessions", "replays"]);
+
+function syncPeriodBarVisibility() {
+  const showPeriod = PERIOD_TABS.has(state.tab);
+  document.querySelector(".period-controls")?.classList.toggle("hidden", !showPeriod);
+  document.getElementById("activeWindowText")?.classList.toggle("hidden", !showPeriod);
+  if (!showPeriod) {
+    document.getElementById("customDateBar")?.classList.add("hidden");
+  }
+}
+
+async function refreshPeriodHeaderChips() {
+  try {
+    const data = await apiGet(`/api/overview?${rangeQueryParams()}`);
+    const win = data.window || {};
+    const rangeLabel = win.start && win.end && win.start !== "1970-01-01"
+      ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
+      : "Вся история";
+    const el = document.getElementById("activeWindowText");
+    if (el) {
+      el.innerHTML = `<span class="win-chip">${esc(rangeLabel)}</span> <span class="win-chip">${(data.range_scores || 0).toLocaleString()} игр</span>`;
+    }
+  } catch {}
+}
+
 function reloadCurrentTab() {
   if (state.tab === "overview") loadOverview();
   if (state.tab === "live") pollLiveOnce();
@@ -3000,6 +3026,7 @@ function switchTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + tab));
+  syncPeriodBarVisibility();
   reloadCurrentTab();
 }
 
@@ -3007,11 +3034,13 @@ function setPresetRange(days) {
   state.rangeMode = "preset";
   state.rangeDays = days;
   state.userChoseGroup = false;
+  state.pinnedScoreId = null;
   document.getElementById("customDateBar").classList.add("hidden");
   document.querySelectorAll("#rangePresets .seg-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.days === String(days))
   );
   reloadCurrentTab();
+  if (state.tab !== "overview") refreshPeriodHeaderChips();
 }
 
 function applyCustomRange() {
@@ -3025,10 +3054,13 @@ function applyCustomRange() {
   state.dateFrom = fromVal;
   state.dateTo = toVal;
   state.userChoseGroup = false;
+  state.pinnedScoreId = null;
+  document.getElementById("customDateBar").classList.add("hidden");
   document.querySelectorAll("#rangePresets .seg-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.days === "custom")
   );
   reloadCurrentTab();
+  if (state.tab !== "overview") refreshPeriodHeaderChips();
 }
 
 async function triggerSync() {
@@ -3059,7 +3091,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
 
   document.querySelectorAll("#rangePresets .seg-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
       if (btn.dataset.days === "custom") {
         document.getElementById("customDateBar").classList.toggle("hidden");
         document.querySelectorAll("#rangePresets .seg-btn").forEach(b =>
@@ -3072,6 +3105,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("applyDateBtn").addEventListener("click", applyCustomRange);
+  document.addEventListener("click", ev => {
+    const bar = document.getElementById("customDateBar");
+    if (bar && !bar.classList.contains("hidden") && !ev.target.closest?.(".period-controls")) {
+      bar.classList.add("hidden");
+    }
+  });
 
   document.querySelectorAll("#fatigueModeGroup .seg-btn").forEach(btn => {
     btn.addEventListener("click", () => {

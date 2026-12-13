@@ -420,6 +420,21 @@
     return out;
   }
 
+  // Reusable offscreen canvas for artifact-free, flash-free osu!lazer slider body compositing
+  let sliderLayerCanvas = null;
+  let sliderLayerCtx = null;
+  function getSliderLayer(w, h) {
+    if (!sliderLayerCanvas) {
+      sliderLayerCanvas = document.createElement("canvas");
+      sliderLayerCtx = sliderLayerCanvas.getContext("2d");
+    }
+    if (sliderLayerCanvas.width !== w || sliderLayerCanvas.height !== h) {
+      sliderLayerCanvas.width = w;
+      sliderLayerCanvas.height = h;
+    }
+    return { canvas: sliderLayerCanvas, ctx: sliderLayerCtx };
+  }
+
   // ---------- AUTHENTIC OSU! PLAYFIELD RENDERER ----------
   function drawSceneFrame(ctx, w, h, scene, skinEntry, playerCfg, curTimeMs, bgImg, activeErr, modOpts = {}) {
     const hdActive = !!(scene.score?.has_hd && !modOpts.disableHd);
@@ -461,7 +476,7 @@
     const osuScale = (1.0 - 0.7 * (cs - 5.0) / 5.0) / 2.0;
     const preempt = meta.preempt || 550;
     const fadeIn = meta.fade_in || 360;
-    const fadeOut = 210;
+    const fadeOut = 240;
 
     const ini = skinEntry?.cfg?.ini || {};
     const overlayAboveNum = ini.hitcircle_overlay_above_number !== false;
@@ -606,29 +621,51 @@
       ctx.save();
       ctx.globalAlpha = sliderBodyAlpha;
 
-      // 3a. Slider body (authentic sleek osu! border thickness & skin colours)
+      // 3a. Slider body — composited on offscreen canvas at alpha=1.0 so fade-in/fade-out is 100% smooth (zero white flashes!)
       if (o.k === 1 && sliderBodyAlpha > 0.01 && o.pts && o.pts.length >= 2) {
         const snakeFrac = (playerCfg.snaking_sliders !== false && curTimeMs < o.t)
           ? clamp((curTimeMs - (o.t - preempt)) / Math.max(1, fadeIn * 0.85), 0.05, 1)
           : 1.0;
         const drawPts = slicePolyline(o.pts, snakeFrac);
+        const { canvas: sCanvas, ctx: sctx } = getSliderLayer(w, h);
 
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.beginPath();
-        ctx.moveTo(drawPts[0][0], drawPts[0][1]);
-        for (let p = 1; p < drawPts.length; p++) ctx.lineTo(drawPts[p][0], drawPts[p][1]);
+        sctx.save();
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, w, h);
+        sctx.setTransform(scale, 0, 0, scale, offX + PF_X * scale, offY + PF_Y * scale);
+        sctx.lineCap = "round";
+        sctx.lineJoin = "round";
 
-        // Sleek osu! slider border (~7.5% of radius)
-        ctx.strokeStyle = `rgba(${sliderBorder[0]},${sliderBorder[1]},${sliderBorder[2]},0.92)`;
-        ctx.lineWidth = R * 1.90;
-        ctx.stroke();
+        sctx.beginPath();
+        sctx.moveTo(drawPts[0][0], drawPts[0][1]);
+        for (let p = 1; p < drawPts.length; p++) sctx.lineTo(drawPts[p][0], drawPts[p][1]);
 
-        // Slider inner track
+        // 1. Solid outer border silhouette
+        sctx.globalCompositeOperation = "source-over";
+        sctx.strokeStyle = `rgb(${sliderBorder[0]},${sliderBorder[1]},${sliderBorder[2]})`;
+        sctx.lineWidth = R * 1.90;
+        sctx.stroke();
+
+        // 2. Punch out interior so border never bleeds through semi-transparent track or self-intersections
+        sctx.globalCompositeOperation = "destination-out";
+        sctx.strokeStyle = "#000000";
+        sctx.lineWidth = R * 1.74;
+        sctx.stroke();
+
+        // 3. Fill clean translucent inner track (matches osu!lazer slider shader)
         const tr = sliderTrack || [Math.round(rgb[0] * 0.22), Math.round(rgb[1] * 0.22), Math.round(rgb[2] * 0.22)];
-        ctx.strokeStyle = `rgba(${tr[0]},${tr[1]},${tr[2]},0.82)`;
-        ctx.lineWidth = R * 1.74;
-        ctx.stroke();
+        sctx.globalCompositeOperation = "source-over";
+        sctx.strokeStyle = `rgba(${tr[0]},${tr[1]},${tr[2]},0.78)`;
+        sctx.lineWidth = R * 1.74;
+        sctx.stroke();
+        sctx.restore();
+
+        // Composite finished slider onto main canvas with smooth uniform alpha
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = sliderBodyAlpha * 0.94;
+        ctx.drawImage(sCanvas, 0, 0);
+        ctx.restore();
 
         // Reverse arrow if multi-slide
         if (o.sl > 1 && drawPts.length >= 2) {
@@ -678,8 +715,11 @@
           ctx.fill();
         }
 
-        const hcKey = (o.k === 1 && isRealSprite(skinEntry?.images?.sliderstartcircle)) ? "sliderstartcircle" : "hitcircle";
-        const ovKey = (o.k === 1 && isRealSprite(skinEntry?.images?.sliderstartcircleoverlay)) ? "sliderstartcircleoverlay" : "hitcircleoverlay";
+        // Authentic osu!lazer rule: sliderstartcircleoverlay is ONLY used when sliderstartcircle exists!
+        // Otherwise slider head uses exact hitcircle + hitcircleoverlay from the skin.
+        const hasSliderStart = o.k === 1 && isRealSprite(skinEntry?.images?.sliderstartcircle);
+        const hcKey = hasSliderStart ? "sliderstartcircle" : "hitcircle";
+        const ovKey = hasSliderStart ? "sliderstartcircleoverlay" : "hitcircleoverlay";
         const tintedHc = skinEntry ? getTintedSprite(skinEntry, hcKey, rgb) : null;
         const ovRec = skinEntry?.images?.[ovKey];
         const hasOverlay = isRealSprite(ovRec);
@@ -1230,6 +1270,8 @@
 
       document.getElementById("plTitle").textContent = "Загружаю сцену и аудио…";
       document.getElementById("plSub").textContent = "";
+      document.getElementById("plToggleHd")?.classList.add("hidden");
+      document.getElementById("plToggleFl")?.classList.add("hidden");
 
       await this.loadPlayerSettings();
       this.speed = Number(this.playerCfg.default_speed || 0.5);
