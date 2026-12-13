@@ -1554,6 +1554,10 @@ body {
   width: 11px;
   height: 11px;
 }
+.wo-sub-row .mod-badges {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
 .mod-spd {
   font-size: 10px;
   opacity: 0.9;
@@ -1689,7 +1693,372 @@ body {
   box-shadow: 0 0 0 1px rgba(232, 102, 160, 0.35);
 }
 
+/* ---------- MOD CUSTOMIZATION PICKER (Coach & Farm PP) ---------- */
+.mod-picker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 6px;
+}
+.mod-pick-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.mod-pick-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(18, 15, 25, 0.58);
+  border: 1px solid var(--border);
+}
+.mod-pick-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0 2px;
+}
+.mod-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
+}
+.mod-pick-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-1px);
+}
+.mod-pick-btn.active {
+  background: var(--mb-bg, #2e293b);
+  border-color: var(--mb-bd, var(--accent));
+  color: var(--mb-fg, #ffffff);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+.mod-pick-btn.mod-pick-nm.active {
+  background: rgba(255, 102, 171, 0.16);
+  border-color: rgba(255, 102, 171, 0.55);
+  color: #ffc2de;
+}
+
+/* ---------- PP FARM TAB ---------- */
+.farm-summary-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.6fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+.farm-stat-box {
+  background: rgba(18, 15, 25, 0.48);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.farm-stat-box .fs-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.farm-stat-box .fs-val {
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.2;
+}
+.farm-stat-box .fs-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.farm-hot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.farm-hot-tag {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.farm-section-panel {
+  margin-bottom: 14px;
+}
+.farm-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.farm-pp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffe3f0;
+  background: rgba(255, 102, 171, 0.20);
+  border: 1px solid rgba(255, 102, 171, 0.45);
+  white-space: nowrap;
+  cursor: help;
+}
+.farm-gain-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #c2f299;
+  background: rgba(130, 196, 76, 0.22);
+  border: 1px solid rgba(130, 196, 76, 0.5);
+  white-space: nowrap;
+}
+.farm-reason-txt {
+  font-size: 12px;
+  color: rgba(242, 238, 250, 0.86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+/* ---------- IRIS ONBOARDING TUTORIAL OVERLAY ---------- */
+body.ob-open {
+  overflow: hidden;
+}
+.ob-root {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  pointer-events: auto;
+}
+.ob-root.hidden {
+  display: none;
+}
+.ob-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 8, 15, 0.78);
+  backdrop-filter: blur(3px);
+  transition: background 0.2s;
+}
+.ob-backdrop.with-spot {
+  background: transparent;
+  backdrop-filter: none;
+}
+.ob-spotlight {
+  position: fixed;
+  border-radius: 12px;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 9999px rgba(10, 8, 15, 0.74), 0 0 28px rgba(255, 102, 171, 0.35);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+  z-index: 4001;
+}
+.ob-dialog-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  width: min(860px, calc(100vw - 32px));
+  z-index: 4005;
+}
+.ob-dialog {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 20px;
+  align-items: end;
+  background: linear-gradient(180deg, #272130 0%, #1d1824 100%);
+  border: 1px solid rgba(255, 102, 171, 0.42);
+  border-radius: 18px;
+  padding: 20px 24px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+.ob-mascot-col {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 150px;
+  position: relative;
+}
+.ob-iris-img {
+  width: 195px;
+  max-height: 280px;
+  object-fit: contain;
+  object-position: bottom center;
+  margin-top: -90px;
+  margin-bottom: -20px;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+  user-select: none;
+}
+.ob-iris-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ob-body-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ob-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ob-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ob-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffc2de;
+  background: rgba(255, 102, 171, 0.18);
+  border: 1px solid rgba(255, 102, 171, 0.42);
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+.ob-role {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.ob-step-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.ob-close-btn {
+  width: 28px;
+  height: 28px;
+}
+.ob-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.ob-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff66ab, #8a7aff);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.ob-title {
+  margin: 2px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+}
+.ob-text {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: rgba(244, 240, 250, 0.92);
+}
+.ob-tip {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #c8d9f0;
+  background: rgba(94, 169, 230, 0.11);
+  border: 1px solid rgba(94, 169, 230, 0.28);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+.ob-interactive {
+  margin-top: 2px;
+}
+.ob-setup-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ob-setup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: rgba(15, 12, 22, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.ob-setup-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ob-setup-lbl {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.ob-setup-path {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+.ob-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.ob-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ob-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  transition: transform 0.15s, background 0.15s;
+}
+.ob-dot.done {
+  background: rgba(255, 102, 171, 0.55);
+}
+.ob-dot.active {
+  background: var(--accent);
+  transform: scale(1.35);
+}
+
 @media (max-width: 1080px) {
+  .farm-summary-grid { grid-template-columns: 1fr; }
+  .ob-dialog { grid-template-columns: 1fr; padding: 16px; }
+  .ob-mascot-col { min-height: 0; }
+  .ob-iris-img { width: 120px; margin-top: -50px; margin-bottom: 0; }
   .setup-card { grid-template-columns: 1fr; text-align: center; }
   .live-metrics-row { grid-template-columns: repeat(2, 1fr); }
   .coach-priorities, .debrief-grid, .wp-cards { grid-template-columns: 1fr; }

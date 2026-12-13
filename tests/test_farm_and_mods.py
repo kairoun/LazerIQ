@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import coach_engine, farm_engine, pp_mods, settings
+from backend.api import app
+from backend.db import init_db
+
+
+def _make_synthetic_db(tmp_path: Path) -> sqlite3.Connection:
+    db_path = tmp_path / "test_farm.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    init_db(conn)
+
+    now = datetime.now(timezone.utc)
+    # Seed Ranked (status=1), Approved (status=2), Loved (status=4), Graveyard (status=-2) maps
+    beatmaps = [
+        # Ranked NM/HR/DT candidates across 4.2 - 7.4 SR
+        ("m_rank_1", "h1", 1001, 101, 1, "ArtistA", "Ranked Flow One", "Extra", "Mapper1", 5.8, 185.0, 9.2, 4.0, 8.5, 5.0, 140000.0, 620, "bg1"),
+        ("m_rank_2", "h2", 1002, 102, 1, "ArtistB", "Ranked Jump Two", "Insane", "Mapper2", 6.1, 190.0, 9.3, 4.0, 8.7, 5.0, 130000.0, 580, "bg2"),
+        ("m_rank_3", "h3", 1003, 103, 1, "ArtistC", "Ranked Push Three", "Expert", "Mapper3", 6.9, 195.0, 9.5, 4.0, 9.0, 5.5, 145000.0, 710, "bg3"),
+        ("m_rank_4", "h4", 1004, 104, 2, "ArtistD", "Approved Choke Four", "Another", "Mapper4", 6.4, 188.0, 9.3, 4.0, 8.8, 5.0, 135000.0, 650, "bg4"),
+        ("m_rank_5", "h5", 1005, 105, 1, "ArtistE", "DT Base Five", "Insane", "Mapper5", 4.5, 130.0, 8.4, 4.0, 8.0, 5.0, 175000.0, 510, "bg5"),
+        ("m_rank_6", "h6", 1006, 106, 1, "ArtistF", "DT Base Six", "Hyper", "Mapper6", 4.8, 135.0, 8.6, 4.0, 8.2, 5.0, 165000.0, 540, "bg6"),
+        ("m_rank_7", "h7", 1007, 107, 1, "ArtistG", "DT Push Seven", "Extra", "Mapper7", 5.1, 140.0, 8.8, 4.0, 8.4, 5.0, 155000.0, 560, "bg7"),
+        ("m_rank_8", "h8", 1008, 108, 1, "ArtistH", "HR Base Eight", "Expert", "Mapper8", 5.6, 185.0, 8.8, 3.8, 8.2, 5.0, 140000.0, 600, "bg8"),
+        ("m_rank_9", "h9", 1009, 109, 1, "ArtistI", "Ranked Farm Nine", "Extra", "Mapper9", 6.3, 186.0, 9.3, 4.0, 8.8, 5.0, 132000.0, 610, "bg9"),
+        ("m_rank_10", "h10", 1010, 110, 1, "ArtistJ", "Ranked Farm Ten", "Extra", "Mapper10", 6.6, 192.0, 9.4, 4.0, 8.9, 5.0, 138000.0, 640, "bg10"),
+        # Unranked / Loved maps that MUST NEVER appear in Farm PP!
+        ("m_loved_1", "h11", 1011, 111, 4, "ArtistK", "Loved Trap Map", "Extra", "Mapper11", 6.3, 188.0, 9.3, 4.0, 8.8, 5.0, 130000.0, 600, "bg11"),
+        ("m_grave_1", "h12", 1012, 112, -2, "ArtistL", "Graveyard Trap Map", "Extra", "Mapper12", 6.3, 188.0, 9.3, 4.0, 8.8, 5.0, 130000.0, 600, "bg12"),
+    ]
+    conn.executemany(
+        """
+        INSERT INTO beatmaps
+        (md5, hash, online_id, set_online_id, status, artist, title, diff_name, creator,
+         star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, bg_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        beatmaps,
+    )
+
+    cols = [
+        "*streams/flow aim",
+        "*jumps/wide & geometric",
+        "*streams/bursts",
+        "*tech/aim control",
+        "*streams/spaced streams",
+    ]
+    for c in cols:
+        conn.execute("INSERT INTO collections (name, is_coach_tag, map_count) VALUES (?, 1, 10)", (c,))
+    for b in beatmaps:
+        for c in cols[:3]:
+            conn.execute("INSERT INTO beatmap_collections (md5, collection_name) VALUES (?, ?)", (b[0], c))
+
+    # Recent scores establishing sweet spot ~6.0 SR, 188 BPM, 98.5% acc, plus one choke on m_rank_4
+    for i in range(8):
+        dt = (now - timedelta(days=1, hours=i)).isoformat()
+        conn.execute(
+            """
+            INSERT INTO scores
+            (score_id, source, md5, date_utc, acc, max_combo, total_score, pp, rank_int, grade,
+             mods, n300, n100, n50, nmiss, online_top_rank)
+            VALUES (?, 'local', ?, ?, ?, 600, 900000, ?, 4, 'S', 'NM', 590, 8, 0, 0, ?)
+            """,
+            (f"sc_top_{i}", "m_rank_1", dt, 98.6, 290.0 + i * 12.0, i + 1),
+        )
+
+    # Choke score (2 misses, high acc) on Approved map m_rank_4
+    conn.execute(
+        """
+        INSERT INTO scores
+        (score_id, source, md5, date_utc, acc, max_combo, total_score, pp, rank_int, grade,
+         mods, n300, n100, n50, nmiss, online_top_rank)
+        VALUES ('sc_choke_4', 'local', 'm_rank_4', ?, 98.2, 420, 810000, 250.0, 3, 'A', 'NM', 630, 12, 0, 2, NULL)
+        """,
+        ((now - timedelta(hours=3)).isoformat(),),
+    )
+    conn.commit()
+    return conn
+
+
+def test_normalize_mods_and_exclusivity():
+    assert pp_mods.normalize_mods(None) == ("NM", [])
+    assert pp_mods.normalize_mods("NM") == ("NM", [])
+    assert pp_mods.normalize_mods("dt,hd") == ("HDDT", ["HD", "DT"])
+    assert pp_mods.normalize_mods("NC") == ("DT", ["DT"])
+    # HR and EZ mutually exclusive: last one wins
+    assert pp_mods.normalize_mods(["HR", "EZ"]) == ("EZ", ["EZ"])
+    assert pp_mods.normalize_mods(["EZ", "HR", "HD"]) == ("HDHR", ["HD", "HR"])
+    assert pp_mods.score_matches_mods("HDDT", "DT") is True
+    assert pp_mods.score_matches_mods("NC", "DT") is True
+    assert pp_mods.score_matches_mods("NM", "DT") is False
+    assert pp_mods.score_matches_mods("CL", "NM") is True
+
+
+def test_effective_stats_and_pp_gain():
+    dt_stats = pp_mods.effective_map_stats(9.0, 4.0, 8.0, 5.0, 160.0, 150000.0, ["DT"])
+    assert dt_stats["bpm"] == 240.0
+    assert dt_stats["length_ms"] == 100000.0
+    assert dt_stats["ar"] > 10.2
+    assert dt_stats["cs"] == 4.0
+
+    hr_stats = pp_mods.effective_map_stats(9.0, 4.0, 8.0, 5.0, 180.0, 120000.0, ["HR"])
+    assert hr_stats["ar"] == 10.0
+    assert hr_stats["cs"] == 5.2
+    assert hr_stats["od"] == 10.0
+
+    ez_stats = pp_mods.effective_map_stats(9.0, 4.0, 8.0, 5.0, 180.0, 120000.0, ["EZ"])
+    assert ez_stats["ar"] == 4.5
+    assert ez_stats["cs"] == 2.0
+
+    # Profile PP weighting check
+    top_100 = [500.0 - i * 0.5 for i in range(100)]
+    gain_big = pp_mods.compute_profile_pp_gain(top_100, 550.0)
+    gain_below_floor = pp_mods.compute_profile_pp_gain(top_100, 400.0)
+    assert gain_big > 20.0
+    assert gain_below_floor == 0.0
+
+
+def test_coach_workout_with_mods_and_separate_keys(tmp_path: Path):
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        w_nm = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30, mods="NM")
+        w_dt = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30, mods="DT")
+        assert w_nm["mods"] == "NM"
+        assert w_dt["mods"] == "DT"
+        dt_maps = [m for ph in w_dt["phases"] for m in ph["maps"]]
+        assert len(dt_maps) > 0
+        for m in dt_maps:
+            assert m["mods"] == "DT"
+            assert "base_stats" in m
+            # Effective DT BPM should be 1.5x base BPM
+            assert m["bpm"] > m["base_stats"]["bpm"]
+
+        # Verify NM and DT playlists are stored under distinct keys
+        keys = [r[0] for r in conn.execute("SELECT workout_key FROM active_workouts").fetchall()]
+        assert any(k.endswith(":DT") for k in keys)
+        assert any(not k.endswith(":DT") for k in keys)
+    finally:
+        conn.close()
+
+
+def test_farm_engine_only_ranked_and_sections(tmp_path: Path):
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        farm_nm = farm_engine.get_or_create_farm(conn, mods="NM")
+        all_maps = [m for s in farm_nm["sections"] for m in s["maps"]]
+        assert len(all_maps) > 0
+        md5s = {m["md5"] for m in all_maps}
+        # Loved and Graveyard trap maps must NEVER be recommended for PP farm
+        assert "m_loved_1" not in md5s
+        assert "m_grave_1" not in md5s
+
+        # Choke map m_rank_4 should appear in chokes section
+        chokes_sec = next(s for s in farm_nm["sections"] if s["id"] == "chokes")
+        assert any(m["md5"] == "m_rank_4" for m in chokes_sec["maps"])
+
+        # Dislike removes a map immediately
+        target_md5 = all_maps[0]["md5"]
+        fb_res = farm_engine.record_farm_feedback(conn, md5=target_md5, vote=-1, mods="NM")
+        assert fb_res["ok"] is True
+        assert fb_res["removed"] is True
+        after_md5s = {m["md5"] for s in fb_res["farm"]["sections"] for m in s["maps"]}
+        assert target_md5 not in after_md5s
+
+        # DT farm uses modded stats
+        farm_dt = farm_engine.get_or_create_farm(conn, mods="DT")
+        assert farm_dt["mods"] == "DT"
+        dt_maps = [m for s in farm_dt["sections"] for m in s["maps"]]
+        for m in dt_maps:
+            assert m["mods"] == "DT"
+            assert m["expected_pp"] > 0
+    finally:
+        conn.close()
+
+
+def test_onboarding_and_farm_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Isolate settings file so live user settings are untouched
+    tmp_settings = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_settings)
+    monkeypatch.setattr(settings, "_CACHE", None)
+
+    client = TestClient(app)
+
+    r_st = client.get("/api/onboarding/status")
+    assert r_st.status_code == 200
+    assert r_st.json()["completed"] is False
+
+    r_comp = client.post("/api/onboarding/complete")
+    assert r_comp.status_code == 200
+    assert r_comp.json()["onboarding"]["completed"] is True
+
+    r_st2 = client.get("/api/onboarding/status")
+    assert r_st2.json()["completed"] is True
+
+    r_rst = client.post("/api/onboarding/reset")
+    assert r_rst.status_code == 200
+    assert r_rst.json()["onboarding"]["completed"] is False
+
+    r_mascot = client.get("/api/mascot/assets")
+    assert r_mascot.status_code == 200
+    assert r_mascot.json()["name"] == "Айрис"
+    assert set(r_mascot.json()["assets"].keys()) == {"welcome", "guide", "excited", "focus"}
+
+    r_farm = client.get("/api/farm/recommendations?mods=NM")
+    assert r_farm.status_code == 200
+    body = r_farm.json()
+    assert body["mods"] == "NM"
+    assert len(body["sections"]) == 3

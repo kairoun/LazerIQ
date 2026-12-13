@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS beatmaps (
     slider_mult REAL DEFAULT 1.4,
     length_ms REAL DEFAULT 0.0,
     total_objects INTEGER DEFAULT 0,
-    user_tags_json TEXT DEFAULT '[]'
+    user_tags_json TEXT DEFAULT '[]',
+    status INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS collections (
@@ -178,6 +179,24 @@ CREATE TABLE IF NOT EXISTS workout_feedback (
     PRIMARY KEY (md5, goal)
 );
 
+CREATE TABLE IF NOT EXISTS beatmap_mod_cache (
+    md5 TEXT NOT NULL,
+    mods_key TEXT NOT NULL,
+    sr REAL DEFAULT 0.0,
+    ar REAL DEFAULT 0.0,
+    cs REAL DEFAULT 0.0,
+    od REAL DEFAULT 0.0,
+    hp REAL DEFAULT 0.0,
+    bpm REAL DEFAULT 0.0,
+    length_ms REAL DEFAULT 0.0,
+    pp_95 REAL DEFAULT 0.0,
+    pp_98 REAL DEFAULT 0.0,
+    pp_99 REAL DEFAULT 0.0,
+    pp_100 REAL DEFAULT 0.0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (md5, mods_key)
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_date ON scores(date_utc);
 CREATE INDEX IF NOT EXISTS idx_scores_md5 ON scores(md5);
 CREATE INDEX IF NOT EXISTS idx_scores_session ON scores(session_id);
@@ -207,6 +226,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE beatmaps ADD COLUMN bg_hash TEXT DEFAULT ''")
     if "audio_hash" not in bm_cols:
         conn.execute("ALTER TABLE beatmaps ADD COLUMN audio_hash TEXT DEFAULT ''")
+    if "status" not in bm_cols:
+        conn.execute("ALTER TABLE beatmaps ADD COLUMN status INTEGER DEFAULT 0")
 
     la_cols = {r["name"] for r in conn.execute("PRAGMA table_info(live_attempts)").fetchall()}
     if "diff_name" not in la_cols:

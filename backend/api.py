@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import urllib.parse
 
-from . import analytics, coach_engine, replay_scene, settings, skillset_tagger, skin_manager
+from . import analytics, coach_engine, farm_engine, replay_scene, settings, skillset_tagger, skin_manager
 from .config import FRONTEND_DIR
 from .db import get_conn, init_db
 from .live_monitor import LiveMonitor
@@ -151,12 +151,27 @@ class WorkoutFeedbackRequest(BaseModel):
     duration_min: int = 45
     vote: int  # 1 = like, -1 = dislike, 0 = clear
     collection: str = ""
+    mods: str = "NM"
 
 
 class WorkoutExpandRequest(BaseModel):
     goal: str = "auto"
     duration_min: int = 45
     phase_id: str | None = None
+    count: int = 2
+    mods: str = "NM"
+
+
+class FarmFeedbackRequest(BaseModel):
+    md5: str
+    vote: int  # 1 = like, -1 = dislike, 0 = clear
+    collection: str = ""
+    mods: str = "NM"
+
+
+class FarmExpandRequest(BaseModel):
+    mods: str = "NM"
+    section_id: str | None = None
     count: int = 2
 
 
@@ -206,6 +221,7 @@ def api_coach_debrief(session_id: int | None = Query(None)) -> dict[str, Any]:
 def api_coach_workout(
     goal: str = Query("auto"),
     duration_min: int = Query(45, ge=20, le=120),
+    mods: str = Query("NM"),
     refresh: bool = Query(False),
     seed: int | None = Query(None),
 ) -> dict[str, Any]:
@@ -217,6 +233,7 @@ def api_coach_workout(
             duration_min=duration_min,
             refresh=refresh,
             seed=seed,
+            mods=mods,
         )
     finally:
         conn.close()
@@ -239,6 +256,7 @@ def api_coach_workout_feedback(req: WorkoutFeedbackRequest) -> dict[str, Any]:
             duration_min=req.duration_min,
             vote=req.vote,
             collection=req.collection,
+            mods=req.mods,
         )
     finally:
         conn.close()
@@ -254,9 +272,107 @@ def api_coach_workout_expand(req: WorkoutExpandRequest) -> dict[str, Any]:
             duration_min=req.duration_min,
             phase_id=req.phase_id,
             count=req.count,
+            mods=req.mods,
         )
     finally:
         conn.close()
+
+
+# ---------- PP FARM RECOMMENDATIONS ----------
+@app.get("/api/farm/recommendations")
+def api_farm_recommendations(
+    mods: str = Query("NM"),
+    refresh: bool = Query(False),
+    seed: int | None = Query(None),
+) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return farm_engine.get_or_create_farm(conn, mods=mods, refresh=refresh, seed=seed)
+    finally:
+        conn.close()
+
+
+@app.post("/api/farm/feedback")
+def api_farm_feedback(req: FarmFeedbackRequest) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return farm_engine.record_farm_feedback(
+            conn,
+            md5=req.md5,
+            vote=req.vote,
+            collection=req.collection,
+            mods=req.mods,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/farm/expand")
+def api_farm_expand(req: FarmExpandRequest) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return farm_engine.expand_farm_pool(
+            conn,
+            mods=req.mods,
+            section_id=req.section_id,
+            count=req.count,
+        )
+    finally:
+        conn.close()
+
+
+# ---------- ONBOARDING & MASCOT ASSETS ----------
+@app.get("/api/onboarding/status")
+def api_onboarding_status() -> dict[str, Any]:
+    cfg = settings.get_settings()
+    ob = cfg.get("onboarding") or {"completed": False, "version": 1}
+    env = settings.validate_environment(cfg)
+    conn = get_conn()
+    try:
+        init_db(conn)
+        bm_cnt = int(conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()[0] or 0)
+        sc_cnt = int(conn.execute("SELECT COUNT(*) FROM scores WHERE source = 'local'").fetchone()[0] or 0)
+        tag_cnt = int(conn.execute("SELECT COUNT(*) FROM collections WHERE name LIKE '*%'").fetchone()[0] or 0)
+    finally:
+        conn.close()
+    return {
+        "completed": bool(ob.get("completed", False)),
+        "version": int(ob.get("version", 1)),
+        "profile": cfg.get("profile") or {},
+        "paths": cfg.get("paths") or {},
+        "env": env,
+        "stats": {"beatmaps": bm_cnt, "scores": sc_cnt, "skillset_tags": tag_cnt},
+    }
+
+
+@app.post("/api/onboarding/complete")
+def api_onboarding_complete() -> dict[str, Any]:
+    updated = settings.save_settings({"onboarding": {"completed": True, "version": 1}})
+    return {"ok": True, "onboarding": updated["onboarding"]}
+
+
+@app.post("/api/onboarding/reset")
+def api_onboarding_reset() -> dict[str, Any]:
+    updated = settings.save_settings({"onboarding": {"completed": False, "version": 1}})
+    return {"ok": True, "onboarding": updated["onboarding"]}
+
+
+@app.get("/api/mascot/assets")
+def api_mascot_assets() -> dict[str, Any]:
+    """Detect user-provided Iris mascot sprites in frontend/assets/mascot/ (.webp/.png)."""
+    mascot_dir = FRONTEND_DIR / "assets" / "mascot"
+    poses = ("welcome", "guide", "excited", "focus")
+    assets: dict[str, str | None] = {}
+    for pose in poses:
+        found: str | None = None
+        if mascot_dir.exists():
+            for ext in ("webp", "png", "jpg", "jpeg"):
+                cand = mascot_dir / f"{pose}.{ext}"
+                if cand.exists() and cand.stat().st_size > 100:
+                    found = f"/static/assets/mascot/{pose}.{ext}?v={int(cand.stat().st_mtime)}"
+                    break
+        assets[pose] = found
+    return {"name": "Айрис", "assets": assets}
 
 
 # ---------- SETTINGS & PORTABILITY MAINTENANCE ----------

@@ -164,6 +164,10 @@ def default_settings() -> dict[str, Any]:
             "hitsound_volume": 65,
             "audio_offset_ms": 0,
         },
+        "onboarding": {
+            "completed": False,
+            "version": 1,
+        },
     }
 
 
@@ -302,6 +306,13 @@ def sanitize_settings(raw: dict[str, Any], base: dict[str, Any] | None = None) -
         for flag in ("cursor_trail", "cursor_expand", "follow_points", "snaking_sliders", "hit_lighting", "coach_overlay"):
             if flag in pl:
                 out["player"][flag] = bool(pl[flag])
+
+    ob = raw.get("onboarding")
+    if isinstance(ob, dict):
+        if "completed" in ob:
+            out["onboarding"]["completed"] = bool(ob["completed"])
+        if "version" in ob:
+            out["onboarding"]["version"] = _clamp_int(ob["version"], 1, 1, 100)
 
     return out
 

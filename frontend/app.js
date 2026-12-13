@@ -23,10 +23,13 @@ const state = {
   warnThresholds: { warn_ar_below: 9.0, warn_cs_above: 5.0, warn_cs_below: 3.0 },
   coachGoal: "auto",
   coachDur: 30,
+  coachMods: "NM",
   coachSeed: null,
   coachWorkout: null,
   coachGoals: [],
   coachDebriefSid: null,
+  farmMods: "NM",
+  farmData: null,
   previewMusicVol: 45,
 };
 
@@ -2013,6 +2016,23 @@ async function loadCoachDebrief(sessionId = null) {
   });
 }
 
+function mountModPicker(containerEl, activeMods, onChange, label = "Моды") {
+  if (!containerEl || typeof window.renderModPickerHtml !== "function") return;
+  containerEl.innerHTML = window.renderModPickerHtml(activeMods, label);
+  containerEl.querySelectorAll("[data-pick-mod]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const next = window.toggleModInString(activeMods, btn.dataset.pickMod);
+      if (next !== activeMods) onChange(next);
+    });
+  });
+}
+
+function baseStatsTooltip(m) {
+  const b = m && m.base_stats;
+  if (!b) return "";
+  return `Базовые (NM): ${Number(b.sr || 0).toFixed(2)}★, ${Math.round(Number(b.bpm || 0))} BPM, AR ${Number(b.ar || 0).toFixed(1)}, CS ${Number(b.cs || 0).toFixed(1)}, OD ${Number(b.od || 0).toFixed(1)}`;
+}
+
 async function submitWorkoutFeedback(md5, collection, vote) {
   try {
     const r = await fetch("/api/coach/workout/feedback", {
@@ -2024,6 +2044,7 @@ async function submitWorkoutFeedback(md5, collection, vote) {
         duration_min: state.coachDur,
         vote,
         collection,
+        mods: state.coachMods,
       }),
     });
     const d = await r.json();
@@ -2054,6 +2075,7 @@ async function expandWorkoutPool(phaseId = null) {
         duration_min: state.coachDur,
         phase_id: phaseId,
         count: phaseId ? 2 : 1,
+        mods: state.coachMods,
       }),
     });
     const d = await r.json();
@@ -2074,7 +2096,16 @@ async function expandWorkoutPool(phaseId = null) {
 }
 
 async function loadCoachWorkout(refresh = false) {
-  const url = `/api/coach/workout?goal=${encodeURIComponent(state.coachGoal)}&duration_min=${state.coachDur}&refresh=${refresh ? "true" : "false"}`;
+  const pickerEl = document.getElementById("coachModPicker");
+  mountModPicker(pickerEl, state.coachMods, nextMods => {
+    state.coachMods = nextMods;
+    loadCoachWorkout(false);
+  });
+  const phasesEl = document.getElementById("workoutPhases");
+  if (phasesEl && refresh) {
+    phasesEl.innerHTML = `<div class="empty-msg">Подбираю карты${state.coachMods !== "NM" ? ` под +${esc(state.coachMods)}` : ""}…</div>`;
+  }
+  const url = `/api/coach/workout?goal=${encodeURIComponent(state.coachGoal)}&duration_min=${state.coachDur}&mods=${encodeURIComponent(state.coachMods)}&refresh=${refresh ? "true" : "false"}`;
   const w = await apiGet(url);
   renderCoachWorkout(w);
 }
@@ -2160,6 +2191,8 @@ function renderCoachWorkout(w) {
           }
 
           const likedCls = Number(m.vote || 0) === 1 ? "active" : "";
+          const mapModHtml = m.mods && m.mods !== "NM" ? modBadgesHtml(m.mods, null, { compact: true }) : "";
+          const baseTip = baseStatsTooltip(m);
 
           return `
           <div class="map-card wo-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
@@ -2172,6 +2205,7 @@ function renderCoachWorkout(w) {
                     <div class="mc-sub wo-sub-row">
                       <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
                       ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                      ${mapModHtml}
                     </div>
                   </div>
                 </div>
@@ -2183,7 +2217,7 @@ function renderCoachWorkout(w) {
                   <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">${uiIcon("external", 12)}<span>В игру</span></button>
                 </div>
               </div>
-              <div class="wo-mid">
+              <div class="wo-mid" ${baseTip ? `title="${esc(baseTip)}"` : ""}>
                 ${renderStatChips(m, { highlight: hl })}
               </div>
               <div class="wo-foot">
@@ -2303,6 +2337,280 @@ async function exportWorkoutToRealm() {
   }
 }
 
+// ---------------- PP FARM RECOMMENDATIONS ----------------
+async function loadFarm(refresh = false) {
+  const pickerEl = document.getElementById("farmModPicker");
+  mountModPicker(pickerEl, state.farmMods, nextMods => {
+    state.farmMods = nextMods;
+    loadFarm(false);
+  });
+  const secEl = document.getElementById("farmSections");
+  if (secEl && (refresh || !state.farmData || state.farmData.mods !== state.farmMods)) {
+    secEl.innerHTML = `<div class="panel"><div class="empty-msg">Считаю комфортные Ranked карты и ожидаемый PP${state.farmMods !== "NM" ? ` для +${esc(state.farmMods)}` : ""}…</div></div>`;
+  }
+  try {
+    const url = `/api/farm/recommendations?mods=${encodeURIComponent(state.farmMods)}&refresh=${refresh ? "true" : "false"}`;
+    const data = await apiGet(url);
+    renderFarm(data);
+  } catch {
+    if (secEl) secEl.innerHTML = `<div class="panel"><div class="empty-msg">Не удалось загрузить подборку для фарма PP.</div></div>`;
+  }
+}
+
+async function submitFarmFeedback(md5, collection, vote) {
+  try {
+    const r = await fetch("/api/farm/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ md5, vote, collection, mods: state.farmMods }),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      showToast(d.error || "Не удалось сохранить оценку");
+      return;
+    }
+    if (d.farm) renderFarm(d.farm);
+    if (d.vote === -1) showToast("Карта убрана из фарма и исключена на будущее");
+    else if (d.vote === 1) showToast("Учту — похожих фарм-карт будет больше");
+    else showToast("Лайк снят");
+  } catch {
+    showToast("Ошибка связи с сервером");
+  }
+}
+
+async function expandFarmPool(sectionId = null) {
+  try {
+    const r = await fetch("/api/farm/expand", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mods: state.farmMods, section_id: sectionId, count: sectionId ? 2 : 1 }),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      showToast(d.error || "Не удалось расширить список");
+      return;
+    }
+    if (d.farm) renderFarm(d.farm);
+    const added = Number(d.added || 0);
+    showToast(added > 0 ? `Добавлено карт: ${added}` : "Новых подходящих Ranked карт под эти моды больше нет");
+  } catch {
+    showToast("Ошибка связи с сервером");
+  }
+}
+
+async function exportFarmToRealm() {
+  const f = state.farmData;
+  const banner = document.getElementById("farmExportBanner");
+  if (!f || !(f.md5s || []).length) {
+    showToast("Список карт пуст");
+    return;
+  }
+  const btn = document.getElementById("btnExportFarm");
+  btn.disabled = true;
+  btn.textContent = "Сохраняю…";
+  banner.classList.add("hidden");
+  try {
+    const colName = f.export_collection_name || "*coach/farm";
+    const r = await fetch("/api/coach/export-collection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ md5s: f.md5s, collection_name: colName }),
+    });
+    const d = await r.json();
+    banner.classList.remove("hidden", "ok", "warn", "err");
+    if (d.ok) {
+      banner.classList.add("ok");
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("check", 15)}<span>Коллекция ${esc(d.collection)} сохранена (${d.maps_count} карт). Запускай osu!lazer — подборка уже в коллекциях!</span></span>`;
+      showToast(`Сохранено в ${d.collection} (${d.maps_count} карт)`);
+    } else if (d.osu_running) {
+      banner.classList.add("warn");
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("alert", 15)}<span>${esc(d.error)}</span></span>`;
+      showToast("Закрой osu!lazer на 3 секунды для сохранения коллекции");
+    } else {
+      banner.classList.add("err");
+      banner.textContent = `Ошибка: ${d.error || "не удалось сохранить"}`;
+    }
+  } catch {
+    banner.classList.remove("hidden", "ok", "warn");
+    banner.classList.add("err");
+    banner.textContent = "Ошибка связи с сервером LAZERIQ.";
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>Сохранить в ${esc(f.export_collection_name || "*coach/farm")}</span>`;
+  }
+}
+
+function renderFarm(data) {
+  state.farmData = data;
+  const form = data.form || {};
+  const shelf = data.shelf || {};
+  const hl = data.highlight || {};
+
+  const pickerEl = document.getElementById("farmModPicker");
+  mountModPicker(pickerEl, state.farmMods, nextMods => {
+    state.farmMods = nextMods;
+    loadFarm(false);
+  });
+
+  const phaseEl = document.getElementById("farmFormPhase");
+  if (phaseEl) {
+    phaseEl.innerHTML = metaRowHtml([
+      esc(form.phase_label || "Анализ формы готов"),
+      form.sweet_bpm ? `комфорт ${Math.round(form.sweet_bpm)} BPM` : "",
+      form.sweet_ar ? `AR ${Number(form.sweet_ar).toFixed(1)}` : "",
+      form.sweet_cs ? `CS ${Number(form.sweet_cs).toFixed(1)}` : "",
+    ]);
+  }
+
+  const hotHtml = (form.hot_collections || []).length
+    ? form.hot_collections.map(c => `<span class="tag-chip farm-hot-tag" title="Средняя точность ${c.avg_acc}%, миссов ${c.avg_miss}/карту">${esc(c.label)}</span>`).join("")
+    : `<span class="muted">недостаточно игр</span>`;
+
+  const strip = document.getElementById("farmSummaryStrip");
+  if (strip) {
+    strip.innerHTML = `
+      <div class="farm-stat-box">
+        <div class="fs-label">Порог Топ-100</div>
+        <div class="fs-val">${shelf.has_top ? `${Math.round(shelf.pp_floor)} pp` : "нет данных"}</div>
+        <div class="fs-sub">${shelf.has_top ? `Топ-15 от ${Math.round(shelf.pp_top15)} pp` : "включи онлайн-синхронизацию"}</div>
+      </div>
+      <div class="farm-stat-box">
+        <div class="fs-label">Ожидаемая точность</div>
+        <div class="fs-val" style="color:var(--data-green)">${Number(form.expected_acc || 98.5).toFixed(1)}%</div>
+        <div class="fs-sub">по форме ${esc(form.window_label || "за 7 дней")}</div>
+      </div>
+      <div class="farm-stat-box farm-stat-wide">
+        <div class="fs-label">Горячие скиллсеты сейчас</div>
+        <div class="farm-hot-chips">${hotHtml}</div>
+      </div>
+    `;
+  }
+
+  const secEl = document.getElementById("farmSections");
+  if (!secEl) return;
+
+  if (Number(data.ranked_maps_count || 0) === 0) {
+    secEl.innerHTML = `<div class="panel"><div class="empty-msg">В локальной базе пока нет сведений о Ranked статусе карт. Нажми «Обновить» в правом верхнем углу, чтобы подтянуть статусы карт из osu!lazer.</div></div>`;
+    return;
+  }
+
+  secEl.innerHTML = (data.sections || []).map(sec => {
+    const maps = sec.maps || [];
+    return `
+    <div class="panel workout-phase farm-section-panel">
+      <div class="wp-head">
+        <div>
+          <span class="wp-title">${esc(sec.title)}</span>
+          <div class="panel-sub">${esc(sec.subtitle || "")}</div>
+        </div>
+        <div class="wp-head-right">
+          <span class="panel-pill">${maps.length} карт</span>
+          <button class="btn-ghost btn-expand-phase btn-with-ic" data-farm-expand="${esc(sec.id)}" title="Добавить ещё карты в эту секцию без потери текущих">${uiIcon("plus", 13)}<span>Ещё</span></button>
+        </div>
+      </div>
+      <div class="wp-cards">
+        ${maps.length ? maps.map(m => {
+          const likedCls = Number(m.vote || 0) === 1 ? "active" : "";
+          const mapModHtml = m.mods && m.mods !== "NM" ? modBadgesHtml(m.mods, null, { compact: true }) : "";
+          const baseTip = baseStatsTooltip(m);
+          const gain = Number(m.pp_gain || 0);
+          const gainPill = gain >= 0.5
+            ? `<span class="farm-gain-pill">+${gain.toFixed(1)} pp</span>`
+            : "";
+          const curve = m.pp_curve || {};
+          const ppPill = `<span class="farm-pp-pill" data-pp-95="${curve["95"] ?? ""}" data-pp-98="${curve["98"] ?? ""}" data-pp-99="${curve["99"] ?? ""}" data-pp-100="${curve["100"] ?? ""}" data-pp-exp="${m.expected_pp}" data-pp-acc="${m.expected_acc}" data-pp-gain="${gain}" data-pp-comfort="${m.comfort_score ?? ""}">${uiIcon("star", 12)}<span>~${Math.round(Number(m.expected_pp || 0))} pp при ${Number(m.expected_acc || 98.5).toFixed(1)}%</span></span>`;
+          const pr = m.play_result;
+          const cardCls = pr ? "wo-done" : "";
+          const rightFoot = pr
+            ? `<span class="wo-done-pill btn-with-ic" title="Сыграно сегодня">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`
+            : `<span class="farm-reason-txt" title="${esc(m.reason || "")}">${esc(m.reason || "")}</span>`;
+
+          return `
+          <div class="map-card wo-card ${cardCls}" style="${bgStyle(m.md5)}" data-farm-card="${esc(m.md5)}" data-farm-score="${esc(pr?.score_id || "")}">
+            <div class="map-card-inner wo-card-inner">
+              <div class="wo-top">
+                <div class="wo-head-left">
+                  ${renderAudioPreviewBtn(m.md5)}
+                  <div class="mc-text">
+                    <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
+                    <div class="mc-sub wo-sub-row">
+                      <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
+                      ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                      ${mapModHtml}
+                    </div>
+                  </div>
+                </div>
+                <div class="wo-head-actions">
+                  <div class="wo-fb-group">
+                    <button class="wo-fb-btn like ${likedCls}" data-farm-fb="${esc(m.md5)}" data-farm-col="${esc(m.collection || "")}" data-farm-vote="1" title="Подходит — предлагать больше похожих карт" aria-label="Нравится">${uiIcon("thumbUp", 14)}</button>
+                    <button class="wo-fb-btn dislike" data-farm-fb="${esc(m.md5)}" data-farm-col="${esc(m.collection || "")}" data-farm-vote="-1" title="Не подходит для фарма — убрать и запомнить" aria-label="Не подходит">${uiIcon("thumbDown", 14)}</button>
+                  </div>
+                  <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">${uiIcon("external", 12)}<span>В игру</span></button>
+                </div>
+              </div>
+              <div class="wo-mid" ${baseTip ? `title="${esc(baseTip)}"` : ""}>
+                ${renderStatChips(m, { highlight: hl })}
+              </div>
+              <div class="wo-foot">
+                <div class="farm-foot-left">${ppPill}${gainPill}</div>
+                <div class="wo-foot-right">${rightFoot}</div>
+              </div>
+            </div>
+          </div>
+          `;
+        }).join("") : `<div class="empty-msg" style="padding:14px">Нет подходящих Ranked карт в этой категории для выбранных модов.</div>`}
+      </div>
+    </div>
+    `;
+  }).join("");
+
+  secEl.querySelectorAll("[data-open-map]").forEach(btn => {
+    btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.openMap, ev));
+  });
+  secEl.querySelectorAll("[data-farm-fb]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      submitFarmFeedback(btn.dataset.farmFb, btn.dataset.farmCol, Number(btn.dataset.farmVote));
+    });
+  });
+  secEl.querySelectorAll("[data-farm-expand]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      btn.disabled = true;
+      expandFarmPool(btn.dataset.farmExpand).finally(() => { btn.disabled = false; });
+    });
+  });
+  secEl.querySelectorAll("[data-farm-card]").forEach(card => {
+    card.addEventListener("click", ev => {
+      const scid = card.dataset.farmScore;
+      if (scid) openReplayFromElsewhere(scid);
+      else openBeatmapInGame(card.dataset.farmCard, ev);
+    });
+  });
+  secEl.querySelectorAll(".farm-pp-pill").forEach(pill => {
+    pill.addEventListener("mouseenter", ev => {
+      const p95 = pill.dataset.pp95;
+      const p98 = pill.dataset.pp98;
+      const p99 = pill.dataset.pp99;
+      const p100 = pill.dataset.pp100;
+      const gain = Number(pill.dataset.ppGain || 0);
+      const comf = pill.dataset.ppComfort;
+      const html = `
+        <div class="ct-title">Расчёт PP за FC (rosu-pp)</div>
+        ${p95 ? `<div class="ct-row"><span>95% FC</span><strong>${p95} pp</strong></div>` : ""}
+        ${p98 ? `<div class="ct-row"><span>98% FC</span><strong>${p98} pp</strong></div>` : ""}
+        ${p99 ? `<div class="ct-row"><span>99% FC</span><strong style="color:#82c44c">${p99} pp</strong></div>` : ""}
+        ${p100 ? `<div class="ct-row"><span>100% SS</span><strong style="color:#ff84b7">${p100} pp</strong></div>` : ""}
+        ${gain >= 0.1 ? `<div class="ct-row"><span>Прирост профиля</span><strong style="color:#82c44c">+${gain.toFixed(1)} pp</strong></div>` : ""}
+        ${comf ? `<div class="ct-hint">Комфорт под твою форму: ${comf}/100</div>` : ""}
+      `;
+      showChartTooltip(html, ev);
+    });
+    pill.addEventListener("mousemove", positionChartTooltip);
+    pill.addEventListener("mouseleave", hideChartTooltip);
+  });
+}
+
 // ---------------- SETTINGS MODAL (4 TABS) ----------------
 const settingsUI = {
   tab: "profile",
@@ -2420,7 +2728,21 @@ function renderSettingsBody() {
           <button class="sys-toggle ${p.online_sync ? "on" : ""}" id="tOnlineSync"></button>
         </div>
       </div>
+
+      <div class="s-group">
+        <div class="s-row">
+          <div>
+            <div class="s-group-title">Обучение с Айрис</div>
+            <div class="s-hint">Пошаговое знакомство со всеми возможностями LAZERIQ: настройка, Коуч, Фарм PP и плеер.</div>
+          </div>
+          <button class="btn-subtle" id="btnReplayOnboarding">Пройти обучение заново</button>
+        </div>
+      </div>
     `;
+    document.getElementById("btnReplayOnboarding")?.addEventListener("click", () => {
+      closeSettingsModal();
+      window.LazerOnboarding?.start(true);
+    });
     document.getElementById("tOnlineSync")?.addEventListener("click", () => {
       d.profile.online_sync = !d.profile.online_sync;
       renderSettingsBody();
@@ -2970,8 +3292,9 @@ async function saveSettingsModal() {
       if (res.restart_recommended) {
         showToast("Настройки сохранены (перезапусти сервис для смены порта)");
       } else if (res.workout_filters_changed) {
-        showToast("Настройки сохранены — обновляю подборку тренировки");
+        showToast("Настройки сохранены — обновляю подборку");
         if (state.tab === "coach") loadCoachWorkout(true);
+        if (state.tab === "farm") loadFarm(true);
       } else {
         showToast("Настройки сохранены");
         reloadCurrentTab();
@@ -3017,6 +3340,7 @@ function reloadCurrentTab() {
   if (state.tab === "overview") loadOverview();
   if (state.tab === "live") pollLiveOnce();
   if (state.tab === "coach") loadCoach();
+  if (state.tab === "farm") loadFarm();
   if (state.tab === "trends") loadTrends();
   if (state.tab === "sessions") loadSessions();
   if (state.tab === "replays") loadScores();
@@ -3176,6 +3500,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btnExportWorkout")?.addEventListener("click", exportWorkoutToRealm);
 
+  // PP Farm controls
+  document.getElementById("btnRefreshFarm")?.addEventListener("click", () => {
+    loadFarm(true);
+    showToast("Подборка фарма обновлена");
+  });
+  document.getElementById("btnExportFarm")?.addEventListener("click", exportFarmToRealm);
+
   // Delegated Beatmap Audio Preview click handler (capture phase so card click never fires!)
   document.addEventListener("click", ev => {
     const btn = ev.target.closest?.(".audio-prev-btn[data-preview-md5]");
@@ -3219,9 +3550,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (ev.key === "Escape") closeSettingsModal();
   });
 
+  window.LazerApp = {
+    switchTab,
+    openSettingsModal,
+    closeSettingsModal,
+    triggerSync,
+    reloadCurrentTab,
+    showToast,
+    getActiveTab: () => state.tab,
+  };
+
   const qs = new URLSearchParams(window.location.search);
   const initTab = qs.get("tab");
-  if (initTab && ["overview", "live", "coach", "trends", "sessions", "replays"].includes(initTab)) {
+  if (initTab && ["overview", "live", "coach", "farm", "trends", "sessions", "replays"].includes(initTab)) {
     await loadOverview();
     switchTab(initTab);
   } else {
@@ -3236,4 +3577,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   connectLiveWebSocket();
   loadTrends().catch(() => {});
+  if (window.LazerOnboarding && typeof window.LazerOnboarding.autoCheck === "function") {
+    window.LazerOnboarding.autoCheck();
+  }
 });

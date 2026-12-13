@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import analytics
+from . import analytics, pp_mods
 from .config import REALM_BRIDGE_BIN
 from .settings import get_client_realm_path, get_settings
 from .sync import parse_iso_dt
@@ -543,52 +543,99 @@ def _query_phase_maps(
     prefer_long: bool = False,
     target_min: float | None = None,
     max_count: int | None = None,
+    mods: str = "NM",
 ) -> list[dict[str, Any]]:
     excluded_cols = set(wcfg.get("excluded_collections") or [])
     active_cols = [c for c in collections if c not in excluded_cols] or collections
     if not active_cols:
         return []
     ph = ",".join("?" for _ in active_cols)
+    mods_key, mods_list = pp_mods.normalize_mods(mods)
+    is_modded = mods_key != "NM"
+    has_dt = "DT" in mods_list
 
     ar_min, ar_max = wcfg.get("ar_min"), wcfg.get("ar_max")
     cs_min, cs_max = wcfg.get("cs_min"), wcfg.get("cs_max")
     bpm_min, bpm_max = wcfg.get("bpm_min"), wcfg.get("bpm_max")
     len_min_sec, len_max_sec = wcfg.get("len_min_sec"), wcfg.get("len_max_sec")
 
-    len_lo = float(len_min_sec * 1000) if len_min_sec is not None else (180000.0 if prefer_long else 75000.0)
-    len_hi = float(len_max_sec * 1000) if len_max_sec is not None else (480000.0 if prefer_long else 270000.0)
-    if len_hi < len_lo:
-        len_hi = len_lo + 60000.0
+    # Effective target length range
+    eff_len_lo = float(len_min_sec * 1000) if len_min_sec is not None else (180000.0 if prefer_long else (55000.0 if has_dt else 75000.0))
+    eff_len_hi = float(len_max_sec * 1000) if len_max_sec is not None else (480000.0 if prefer_long else 270000.0)
+    if eff_len_hi < eff_len_lo:
+        eff_len_hi = eff_len_lo + 60000.0
 
-    clauses = [
-        f"bc.collection_name IN ({ph})",
-        "b.star_rating BETWEEN ? AND ?",
-        "b.length_ms BETWEEN ? AND ?",
-        "b.total_objects >= 150",
-    ]
-    params: list[Any] = [*active_cols, sr_lo, sr_hi, len_lo, len_hi]
-    if ar_min is not None:
-        clauses.append("b.ar >= ?")
-        params.append(float(ar_min))
-    if ar_max is not None:
-        clauses.append("b.ar <= ?")
-        params.append(float(ar_max))
-    if cs_min is not None:
-        clauses.append("b.cs >= ?")
-        params.append(float(cs_min))
-    if cs_max is not None:
-        clauses.append("b.cs <= ?")
-        params.append(float(cs_max))
-    if bpm_min is not None:
-        clauses.append("b.bpm >= ?")
-        params.append(float(bpm_min))
-    if bpm_max is not None:
-        clauses.append("b.bpm <= ?")
-        params.append(float(bpm_max))
+    if is_modded:
+        wcfg_bounds = {
+            "ar_min": ar_min,
+            "ar_max": ar_max,
+            "cs_min": cs_min,
+            "cs_max": cs_max,
+            "bpm_min": bpm_min,
+            "bpm_max": bpm_max,
+            "len_min_s": eff_len_lo / 1000.0,
+            "len_max_s": eff_len_hi / 1000.0,
+        }
+        bnds = pp_mods.reverse_sql_bounds(sr_lo, sr_hi, mods_list, wcfg_bounds)
+        sql_sr_lo = float(bnds["base_sr_lo"] or 0.5)
+        sql_sr_hi = float(bnds["base_sr_hi"] or 12.0)
+        sql_len_lo = float(bnds["base_len_lo"] or (eff_len_lo * (1.4 if has_dt else 1.0)))
+        sql_len_hi = float(bnds["base_len_hi"] or (eff_len_hi * (1.55 if has_dt else 1.0)))
+        clauses = [
+            f"bc.collection_name IN ({ph})",
+            "b.star_rating BETWEEN ? AND ?",
+            "b.length_ms BETWEEN ? AND ?",
+            "b.total_objects >= 150",
+        ]
+        params: list[Any] = [*active_cols, sql_sr_lo, sql_sr_hi, sql_len_lo, sql_len_hi]
+        if bnds["base_ar_lo"] is not None:
+            clauses.append("b.ar >= ?")
+            params.append(float(bnds["base_ar_lo"]))
+        if bnds["base_ar_hi"] is not None:
+            clauses.append("b.ar <= ?")
+            params.append(float(bnds["base_ar_hi"]))
+        if bnds["base_cs_lo"] is not None:
+            clauses.append("b.cs >= ?")
+            params.append(float(bnds["base_cs_lo"]))
+        if bnds["base_cs_hi"] is not None:
+            clauses.append("b.cs <= ?")
+            params.append(float(bnds["base_cs_hi"]))
+        if bnds["base_bpm_lo"] is not None:
+            clauses.append("b.bpm >= ?")
+            params.append(float(bnds["base_bpm_lo"]))
+        if bnds["base_bpm_hi"] is not None:
+            clauses.append("b.bpm <= ?")
+            params.append(float(bnds["base_bpm_hi"]))
+    else:
+        clauses = [
+            f"bc.collection_name IN ({ph})",
+            "b.star_rating BETWEEN ? AND ?",
+            "b.length_ms BETWEEN ? AND ?",
+            "b.total_objects >= 150",
+        ]
+        params = [*active_cols, sr_lo, sr_hi, eff_len_lo, eff_len_hi]
+        if ar_min is not None:
+            clauses.append("b.ar >= ?")
+            params.append(float(ar_min))
+        if ar_max is not None:
+            clauses.append("b.ar <= ?")
+            params.append(float(ar_max))
+        if cs_min is not None:
+            clauses.append("b.cs >= ?")
+            params.append(float(cs_min))
+        if cs_max is not None:
+            clauses.append("b.cs <= ?")
+            params.append(float(cs_max))
+        if bpm_min is not None:
+            clauses.append("b.bpm >= ?")
+            params.append(float(bpm_min))
+        if bpm_max is not None:
+            clauses.append("b.bpm <= ?")
+            params.append(float(bpm_max))
 
     rows = conn.execute(
         f"""
-        SELECT DISTINCT b.md5, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+        SELECT DISTINCT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
                b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
         FROM beatmap_collections bc
         JOIN beatmaps b ON b.md5 = bc.md5
@@ -612,6 +659,71 @@ def _query_phase_maps(
             if r["md5"] not in used and r["md5"] not in disliked
         ]
 
+    # When modded, shortlist top candidates and compute exact modded SR/AR/CS/OD/HP/BPM via rosu-pp-py
+    if is_modded and candidates:
+        # Pre-rank with slight variety before calling rosu-pp on up to 75 candidates
+        pre_ranked: list[tuple[float, dict[str, Any]]] = []
+        for c in candidates:
+            pref = _preference_score(c, liked_feats, disliked_feats)
+            meta_bonus = (0.45 if c["bg_hash"] else 0.0) + (0.25 if (c["online_id"] or 0) > 0 else 0.0)
+            pre_ranked.append((pref + meta_bonus + rng.uniform(0.0, 1.5), c))
+        pre_ranked.sort(key=lambda x: x[0], reverse=True)
+        shortlist = [c for _, c in pre_ranked[:75]]
+        mod_map = pp_mods.compute_or_get_mod_stats_batch(conn, shortlist, mods_key, max_compute=75)
+
+        exact_cands: list[dict[str, Any]] = []
+        relaxed_cands: list[dict[str, Any]] = []
+        for c in shortlist:
+            ms = mod_map.get(c["md5"])
+            if not ms:
+                continue
+            eff_sr = float(ms["sr"])
+            eff_ar = float(ms["ar"])
+            eff_cs = float(ms["cs"])
+            eff_bpm = float(ms["bpm"])
+            eff_len = float(ms["length_ms"])
+
+            # Check hard user preference filters on effective modded stats
+            if ar_min is not None and eff_ar < float(ar_min) - 0.05:
+                continue
+            if ar_max is not None and eff_ar > float(ar_max) + 0.05:
+                continue
+            if cs_min is not None and eff_cs < float(cs_min) - 0.05:
+                continue
+            if cs_max is not None and eff_cs > float(cs_max) + 0.05:
+                continue
+            if bpm_min is not None and eff_bpm < float(bpm_min) - 1.0:
+                continue
+            if bpm_max is not None and eff_bpm > float(bpm_max) + 1.0:
+                continue
+            if eff_len < eff_len_lo - 3000.0 or eff_len > eff_len_hi + 3000.0:
+                continue
+
+            enriched = dict(c)
+            enriched["_base_stats"] = {
+                "sr": round(float(c["star_rating"] or 0.0), 2),
+                "bpm": round(float(c["bpm"] or 0.0), 0),
+                "ar": round(float(c["ar"] or 0.0), 1),
+                "cs": round(float(c["cs"] or 0.0), 1),
+                "od": round(float(c["od"] or 0.0), 1),
+                "hp": round(float(c["hp"] or 0.0), 1),
+                "length_ms": int(round(float(c["length_ms"] or 0.0))),
+            }
+            enriched["star_rating"] = eff_sr
+            enriched["ar"] = eff_ar
+            enriched["cs"] = eff_cs
+            enriched["od"] = float(ms["od"])
+            enriched["hp"] = float(ms["hp"])
+            enriched["bpm"] = eff_bpm
+            enriched["length_ms"] = eff_len
+
+            if sr_lo <= eff_sr <= sr_hi:
+                exact_cands.append(enriched)
+            elif (sr_lo - 0.4) <= eff_sr <= (sr_hi + 0.4):
+                relaxed_cands.append(enriched)
+
+        candidates = exact_cands if len(exact_cands) >= 3 else (exact_cands + relaxed_cands)
+
     # Rank by preference similarity + artwork/online bonus + controlled variety jitter
     scored_cands: list[tuple[float, dict[str, Any]]] = []
     for c in candidates:
@@ -629,8 +741,8 @@ def _query_phase_maps(
             continue
         seen_titles.add(t_key)
         used.add(c["md5"])
-        dur_m = max(1.5, float(c["length_ms"] or 150000) / 60000.0)
-        picked.append({
+        dur_m = max(1.0, float(c["length_ms"] or 150000) / 60000.0)
+        item: dict[str, Any] = {
             "md5": c["md5"],
             "online_id": c["online_id"],
             "artist": c["artist"],
@@ -646,7 +758,11 @@ def _query_phase_maps(
             "total_objects": int(c["total_objects"] or 0),
             "duration_min": round(dur_m, 1),
             "collection": c["collection_name"],
-        })
+            "mods": mods_key,
+        }
+        if c.get("_base_stats"):
+            item["base_stats"] = c["_base_stats"]
+        picked.append(item)
         acc_min += dur_m + 0.6
         if max_count is not None and len(picked) >= max_count:
             break
@@ -712,10 +828,12 @@ def generate_workout(
     goal: str = "auto",
     duration_min: int = 45,
     seed: int | None = None,
+    mods: str = "NM",
 ) -> dict[str, Any]:
-    """Generate a structured 3-phase workout playlist factoring in user's likes/dislikes & stats."""
+    """Generate a structured 3-phase workout playlist factoring in user's likes/dislikes, mods & stats."""
     if goal not in WORKOUT_GOALS:
         goal = "auto"
+    mods_key, mods_list = pp_mods.normalize_mods(mods)
     cfg = WORKOUT_GOALS[goal]
     wcfg = get_settings()["workout"]
     rng = random.Random(seed)
@@ -769,6 +887,7 @@ def generate_workout(
             rng=rng,
             prefer_long=sp["prefer_long"],
             target_min=dur * sp["dur_frac"],
+            mods=mods_key,
         )
         phases.append({"id": pid, "title": sp["title"], "target_sr": sp["target_sr"], "maps": maps})
         all_maps.extend(maps)
@@ -778,6 +897,8 @@ def generate_workout(
     return {
         "goal": goal,
         "goal_label": cfg["label"],
+        "mods": mods_key,
+        "mods_list": mods_list,
         "reason": auto_reason,
         "base_sr": round(base_sr, 2),
         "estimated_min": int(est_min),
@@ -913,12 +1034,12 @@ def _compute_workout_adaptation(
             "label": "Жёсткий режим (из настроек)",
         }
 
-    # Evaluate up to 4 recent workouts created BEFORE this workout
+    # Evaluate up to 4 recent workouts created BEFORE this workout (exclude farm:* playlists)
     prev_rows = conn.execute(
         """
         SELECT workout_key, created_at, workout_json
         FROM active_workouts
-        WHERE created_at < ?
+        WHERE created_at < ? AND workout_key NOT LIKE 'farm:%'
         ORDER BY created_at DESC
         LIMIT 8
         """,
@@ -1141,6 +1262,10 @@ def _annotate_workout_progress(
 ) -> dict[str, Any]:
     """Attach adaptive data-driven per-map challenges and evaluate played attempts."""
     md5s = workout.get("md5s") or []
+    mods_key, mods_list = pp_mods.normalize_mods(workout.get("mods") or "NM")
+    workout["mods"] = mods_key
+    workout["mods_list"] = mods_list
+    is_modded = mods_key != "NM"
     attempts_by_md5: dict[str, list[dict[str, Any]]] = defaultdict(list)
     prev_best_by_md5: dict[str, dict[str, Any]] = {}
     bm_meta: dict[str, dict[str, Any]] = {}
@@ -1193,10 +1318,10 @@ def _annotate_workout_progress(
                     "nmiss": int(pb["nmiss"] or 0),
                 }
 
-        # All scores on these maps AFTER workout creation
+        # All scores on these maps AFTER workout creation (filtered by requested mods)
         rows = conn.execute(
             f"""
-            SELECT s.md5, s.score_id, s.acc, s.grade, s.nmiss, s.date_utc, ra.ur
+            SELECT s.md5, s.score_id, s.acc, s.grade, s.nmiss, s.mods, s.date_utc, ra.ur
             FROM scores s
             LEFT JOIN replay_analysis ra ON ra.score_id = s.score_id
             WHERE s.source = 'local' AND s.md5 IN ({ph}) AND s.date_utc >= ?
@@ -1205,18 +1330,21 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in rows:
+            if not pp_mods.score_matches_mods(r["mods"], mods_key):
+                continue
             attempts_by_md5[r["md5"]].append({
                 "score_id": r["score_id"],
                 "acc": round(float(r["acc"] or 0), 2),
                 "grade": r["grade"] or "A",
                 "nmiss": int(r["nmiss"] or 0),
+                "mods": r["mods"] or "NM",
                 "ur": round(float(r["ur"]), 1) if r["ur"] is not None else None,
             })
 
         # Fallback to live_attempts passes if realm sync hasn't landed yet
         la_rows = conn.execute(
             f"""
-            SELECT md5, live_acc, live_ur, misses
+            SELECT md5, mods, live_acc, live_ur, misses
             FROM live_attempts
             WHERE outcome = 'pass' AND md5 IN ({ph}) AND started_at >= ?
             ORDER BY id DESC
@@ -1224,12 +1352,15 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in la_rows:
+            if not pp_mods.score_matches_mods(r["mods"], mods_key):
+                continue
             if not attempts_by_md5.get(r["md5"]):
                 attempts_by_md5[r["md5"]].append({
                     "score_id": None,
                     "acc": round(float(r["live_acc"] or 0), 2),
                     "grade": "PASS",
                     "nmiss": int(r["misses"] or 0),
+                    "mods": r["mods"] or "NM",
                     "ur": round(float(r["live_ur"]), 1) if r["live_ur"] is not None else None,
                 })
 
@@ -1244,14 +1375,23 @@ def _annotate_workout_progress(
         for m in ph_obj.get("maps") or []:
             meta = bm_meta.get(m["md5"])
             if meta:
-                m.setdefault("ar", meta["ar"])
-                m.setdefault("cs", meta["cs"])
-                m["od"] = meta["od"]
-                m["hp"] = meta["hp"]
-                if meta.get("length_ms"):
-                    m["length_ms"] = meta["length_ms"]
+                if not is_modded:
+                    m.setdefault("ar", meta["ar"])
+                    m.setdefault("cs", meta["cs"])
+                    m["od"] = meta["od"]
+                    m["hp"] = meta["hp"]
+                    if meta.get("length_ms"):
+                        m["length_ms"] = meta["length_ms"]
+                else:
+                    m.setdefault("ar", meta["ar"])
+                    m.setdefault("cs", meta["cs"])
+                    m.setdefault("od", meta["od"])
+                    m.setdefault("hp", meta["hp"])
+                    if not m.get("length_ms") and meta.get("length_ms"):
+                        m["length_ms"] = meta["length_ms"]
                 if meta.get("total_objects"):
                     m["total_objects"] = meta["total_objects"]
+            m.setdefault("mods", mods_key)
             m["vote"] = fb_votes.get(m["md5"], 0)
 
             # Compute data-driven v4 adaptive challenge (recomputes if mode changed or upgraded)
@@ -1330,6 +1470,10 @@ def _annotate_workout_progress(
     return workout
 
 
+def _workout_storage_key(today_local: str, goal: str, dur: int, mods_key: str) -> str:
+    return f"{today_local}:{goal}:{dur}" if mods_key == "NM" else f"{today_local}:{goal}:{dur}:{mods_key}"
+
+
 def record_workout_feedback(
     conn: sqlite3.Connection,
     md5: str,
@@ -1337,11 +1481,13 @@ def record_workout_feedback(
     duration_min: int = 45,
     vote: int = 1,
     collection: str = "",
+    mods: str = "NM",
 ) -> dict[str, Any]:
     """Record like (+1), dislike (-1), or clear (0) for a workout map.
     Dislike immediately removes the map from today's active workout and influences future picks."""
     if goal not in WORKOUT_GOALS:
         goal = "auto"
+    mods_key, _ = pp_mods.normalize_mods(mods)
     dur = max(20, min(120, int(duration_min)))
     _ensure_feedback_table(conn)
     _ensure_active_workouts_table(conn)
@@ -1386,7 +1532,7 @@ def record_workout_feedback(
             )
 
     today_local = datetime.now().date().isoformat()
-    wkey = f"{today_local}:{goal}:{dur}"
+    wkey = _workout_storage_key(today_local, goal, dur, mods_key)
     row = conn.execute(
         "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
         (wkey,),
@@ -1408,7 +1554,7 @@ def record_workout_feedback(
                 (json.dumps(saved, ensure_ascii=False), wkey),
             )
 
-    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False)
+    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False, mods=mods_key)
     return {"ok": True, "vote": final_vote, "removed": removed, "workout": workout}
 
 
@@ -1418,16 +1564,18 @@ def expand_workout_pool(
     duration_min: int = 45,
     phase_id: str | None = None,
     count: int = 2,
+    mods: str = "NM",
 ) -> dict[str, Any]:
     """Append additional fresh maps to today's workout without touching existing maps or progress."""
     if goal not in WORKOUT_GOALS:
         goal = "auto"
+    mods_key, _ = pp_mods.normalize_mods(mods)
     dur = max(20, min(120, int(duration_min)))
     cnt = max(1, min(6, int(count)))
 
-    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False)
+    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False, mods=mods_key)
     today_local = datetime.now().date().isoformat()
-    wkey = f"{today_local}:{goal}:{dur}"
+    wkey = _workout_storage_key(today_local, goal, dur, mods_key)
     row = conn.execute(
         "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
         (wkey,),
@@ -1477,6 +1625,7 @@ def expand_workout_pool(
             rng=rng,
             prefer_long=sp["prefer_long"],
             max_count=per_phase_cnt,
+            mods=mods_key,
         )
         if new_maps:
             ph_obj["maps"] = list(ph_obj.get("maps") or []) + new_maps
@@ -1499,15 +1648,17 @@ def get_or_create_workout(
     duration_min: int = 45,
     refresh: bool = False,
     seed: int | None = None,
+    mods: str = "NM",
 ) -> dict[str, Any]:
-    """Return today's pinned workout for (goal, duration_min), marking played maps instead of reshuffling."""
+    """Return today's pinned workout for (goal, duration_min, mods), marking played maps instead of reshuffling."""
     if goal not in WORKOUT_GOALS:
         goal = "auto"
+    mods_key, _ = pp_mods.normalize_mods(mods)
     dur = max(20, min(120, int(duration_min)))
     _ensure_active_workouts_table(conn)
 
     today_local = datetime.now().date().isoformat()
-    wkey = f"{today_local}:{goal}:{dur}"
+    wkey = _workout_storage_key(today_local, goal, dur, mods_key)
 
     if not refresh and seed is None:
         row = conn.execute(
@@ -1521,7 +1672,7 @@ def get_or_create_workout(
             except Exception:
                 pass
 
-    workout = generate_workout(conn, goal=goal, duration_min=dur, seed=seed)
+    workout = generate_workout(conn, goal=goal, duration_min=dur, seed=seed, mods=mods_key)
     now_utc = datetime.now(timezone.utc).isoformat()
     annotated = _annotate_workout_progress(conn, workout, now_utc, workout_key=None)
     if seed is None:

@@ -198,6 +198,7 @@ def sync_from_realm(
             float(b.get("od") or 0.0), float(b.get("hp") or 0.0),
             float(b.get("sliderMult") or 1.4), float(b.get("lengthMs") or 0.0),
             int(b.get("totalObjects") or 0), json.dumps(b.get("userTags") or []),
+            int(b.get("status") if b.get("status") is not None else 0),
         ))
 
     with conn:
@@ -205,8 +206,8 @@ def sync_from_realm(
             """
             INSERT OR REPLACE INTO beatmaps (
                 md5, hash, bg_hash, audio_hash, online_id, set_online_id, artist, title, diff_name, creator,
-                star_rating, bpm, ar, cs, od, hp, slider_mult, length_ms, total_objects, user_tags_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                star_rating, bpm, ar, cs, od, hp, slider_mult, length_ms, total_objects, user_tags_json, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             bm_rows,
         )

@@ -234,6 +234,21 @@ if (cmd == "export-snapshot")
             catch { }
         }
 
+        int statusInt = -3;
+        try { statusInt = bm.DynamicApi.Get<int>("Status"); }
+        catch
+        {
+            try { statusInt = bm.DynamicApi.Get<int>("StatusInt"); }
+            catch
+            {
+                try { statusInt = bmSet?.DynamicApi.Get<int>("Status") ?? -3; }
+                catch
+                {
+                    try { statusInt = bmSet?.DynamicApi.Get<int>("StatusInt") ?? -3; } catch { }
+                }
+            }
+        }
+
         beatmaps.Add(new Dictionary<string, object?>
         {
             ["md5"] = bm.DynamicApi.Get<string>("MD5Hash") ?? "",
@@ -242,6 +257,7 @@ if (cmd == "export-snapshot")
             ["audioHash"] = audioHash ?? "",
             ["onlineId"] = bm.DynamicApi.Get<int>("OnlineID"),
             ["setOnlineId"] = bmSet?.DynamicApi.Get<int>("OnlineID") ?? -1,
+            ["status"] = statusInt,
             ["diffName"] = bm.DynamicApi.Get<string>("DifficultyName") ?? "",
             ["starRating"] = Math.Round(bm.DynamicApi.Get<double>("StarRating"), 4),
             ["bpm"] = Math.Round(bm.DynamicApi.Get<double>("BPM"), 2),

@@ -152,8 +152,47 @@
     ctx.restore();
   }
 
+  const CUSTOM_MOD_ORDER = ["HD", "HR", "EZ", "DT", "FL"];
+
+  function toggleModInString(currentMods, clicked) {
+    const c = String(clicked || "").toUpperCase();
+    if (!c || c === "NM") return "NM";
+    const parsed = new Set(parseMods(currentMods).map(m => m.acronym === "NC" ? "DT" : m.acronym).filter(m => CUSTOM_MOD_ORDER.includes(m)));
+    if (parsed.has(c)) {
+      parsed.delete(c);
+    } else {
+      if (c === "HR") parsed.delete("EZ");
+      if (c === "EZ") parsed.delete("HR");
+      parsed.add(c);
+    }
+    const ordered = CUSTOM_MOD_ORDER.filter(m => parsed.has(m));
+    return ordered.length ? ordered.join("") : "NM";
+  }
+
+  function renderModPickerHtml(activeModsStr, label = "Моды") {
+    const activeSet = new Set(parseMods(activeModsStr).map(m => m.acronym === "NC" ? "DT" : m.acronym));
+    const isNm = activeSet.size === 0;
+    const nmBtn = `<button type="button" class="mod-pick-btn mod-pick-nm ${isNm ? "active" : ""}" data-pick-mod="NM" title="Без модов (No Mod)"><span>NM</span></button>`;
+    const modBtns = CUSTOM_MOD_ORDER.map(acr => {
+      const spec = MOD_SPECS[acr];
+      const on = activeSet.has(acr);
+      return `<button type="button" class="mod-pick-btn ${on ? "active" : ""}" data-pick-mod="${acr}" style="--mb-bg:${spec.bg};--mb-bd:${spec.border};--mb-fg:${spec.fg}" title="${spec.name}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${spec.icon}</svg><span>${acr}</span></button>`;
+    }).join("");
+    return `
+      <span class="mod-pick-label">${label}</span>
+      <div class="mod-pick-group">
+        ${nmBtn}
+        <span class="mod-pick-sep" aria-hidden="true"></span>
+        ${modBtns}
+      </div>
+    `;
+  }
+
   window.UI_ICONS = UI_ICONS;
+  window.MOD_SPECS = MOD_SPECS;
   window.parseMods = parseMods;
   window.renderModBadges = renderModBadges;
+  window.renderModPickerHtml = renderModPickerHtml;
+  window.toggleModInString = toggleModInString;
   window.drawCanvasModBadges = drawCanvasModBadges;
 })();
