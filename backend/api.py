@@ -38,8 +38,11 @@ async def _lifespan(_app: FastAPI):
         conn.close()
     # Zero-friction: auto-start tosu if enabled in settings and already installed
     if settings.get_settings()["service"].get("tosu_autostart", True):
-        if tosu_manager.find_binary() is not None and not tosu_manager.is_port_open():
-            tosu_manager.start_tosu()
+        try:
+            if tosu_manager.find_binary() is not None and not tosu_manager.is_port_open():
+                tosu_manager.start_tosu()
+        except Exception:
+            pass
     await live_monitor.start()
     yield
     await live_monitor.stop()

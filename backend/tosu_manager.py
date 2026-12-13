@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import PROJECT_ROOT
+from .config import DATA_DIR, PROJECT_ROOT
 from .settings import get_tosu_port, get_web_port
 
 def _resolve_tosu_dir() -> Path:
@@ -365,14 +365,26 @@ class TosuManager:
             if self.is_managed_running():
                 return {"ok": True, "already_running": True}
             self._write_clean_tosu_env(binary.parent)
-            log_file = open(PROJECT_ROOT / "data" / "tosu.log", "wb")
-            self._proc = subprocess.Popen(
-                [str(binary)],
-                cwd=str(binary.parent),
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            clean_env = dict(os.environ)
+            appdir = clean_env.get("APPDIR", "")
+            for k in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "PYTHONHOME", "PYTHONPATH"):
+                clean_env.pop(k, None)
+            if appdir and "LD_LIBRARY_PATH" in clean_env:
+                kept = [p for p in clean_env["LD_LIBRARY_PATH"].split(":") if p and not p.startswith(appdir)]
+                if kept:
+                    clean_env["LD_LIBRARY_PATH"] = ":".join(kept)
+                else:
+                    clean_env.pop("LD_LIBRARY_PATH", None)
+            with open(DATA_DIR / "tosu.log", "wb") as log_file:
+                self._proc = subprocess.Popen(
+                    [str(binary)],
+                    cwd=str(binary.parent),
+                    env=clean_env,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
 
         # Wait briefly for HTTP/WS port to open
         for _ in range(25):
