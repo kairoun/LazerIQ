@@ -38,7 +38,8 @@ echo "==> Installing Python runtime dependencies..."
   "fastapi>=0.115.0" \
   "uvicorn[standard]>=0.32.0" \
   "websockets>=14.0" \
-  "numpy>=2.0.0"
+  "numpy>=2.0.0" \
+  "rosu-pp-py>=4.0.0"
 
 # Trim caches & test suites inside bundled Python to keep AppImage lean
 find "${APPDIR}/usr/python" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
