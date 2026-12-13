@@ -1830,7 +1830,7 @@ async function loadCoachWorkout(refresh = false) {
           const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${fmtMisses(ch.prev_best.nmiss)})` : "";
           const goalLine = ch.label
             ? `<div class="wo-goal-row">
-                <span class="wo-goal-pill ${st}">🎯 Цель: ${esc(ch.label)}</span>
+                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">🎯 Цель: ${esc(ch.label)}</span>
                 ${st === "attempted" && m.gap_text ? `<span class="wo-gap-txt">${esc(m.gap_text)}</span>` : ""}
                 ${st === "pending" && pbHint ? `<span class="wo-pb-txt">${esc(pbHint)}</span>` : ""}
               </div>`
@@ -1869,6 +1869,27 @@ async function loadCoachWorkout(refresh = false) {
 
   phasesEl.querySelectorAll("[data-open-map]").forEach(btn => {
     btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.openMap, ev));
+  });
+  phasesEl.querySelectorAll(".wo-goal-pill[data-goal-basis]").forEach(pill => {
+    pill.addEventListener("mouseenter", ev => {
+      const basis = pill.dataset.goalBasis;
+      if (!basis) return;
+      const n = Number(pill.dataset.goalN || 0);
+      const medAcc = pill.dataset.goalMedAcc;
+      const medRate = pill.dataset.goalMedRate;
+      const objs = pill.dataset.goalObjs;
+      const html = `
+        <div class="ct-title">Как рассчитана цель</div>
+        <div class="ct-sub">${esc(basis)}</div>
+        ${n > 0 ? `<div class="ct-row"><span>Выборка твоих игр</span><strong>${n}</strong></div>` : ""}
+        ${medAcc ? `<div class="ct-row"><span>Твоя медиана Acc</span><strong style="color:#82c44c">${medAcc}%</strong></div>` : ""}
+        ${medRate ? `<div class="ct-row"><span>Твои миссы / 1000 нот</span><strong style="color:#de6e6e">${medRate}</strong></div>` : ""}
+        ${objs ? `<div class="ct-row"><span>Объектов на этой карте</span><strong>${objs}</strong></div>` : ""}
+      `;
+      showChartTooltip(html, ev);
+    });
+    pill.addEventListener("mousemove", positionChartTooltip);
+    pill.addEventListener("mouseleave", hideChartTooltip);
   });
   phasesEl.querySelectorAll("[data-wo-card]").forEach(card => {
     card.addEventListener("click", ev => {

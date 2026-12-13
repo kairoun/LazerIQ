@@ -509,7 +509,7 @@ def generate_workout(
         rows = conn.execute(
             f"""
             SELECT DISTINCT b.md5, b.online_id, b.artist, b.title, b.diff_name, b.star_rating,
-                   b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.bg_hash, bc.collection_name
+                   b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
             FROM beatmap_collections bc
             JOIN beatmaps b ON b.md5 = bc.md5
             WHERE {' AND '.join(clauses)}
@@ -549,6 +549,7 @@ def generate_workout(
                 "cs": round(float(c["cs"] or 0), 1),
                 "od": round(float(c["od"] or 0), 1),
                 "hp": round(float(c["hp"] or 0), 1),
+                "total_objects": int(c["total_objects"] or 0),
                 "duration_min": round(dur_m, 1),
                 "collection": c["collection_name"],
             })
@@ -608,51 +609,161 @@ def _ru_misses(n: int) -> str:
     return f"{n_abs} миссов"
 
 
+def _percentile(vals: list[float], p: float) -> float:
+    """Linear-interpolated percentile p in [0, 100] without requiring numpy overhead for small lists."""
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    if len(s) == 1:
+        return s[0]
+    k = (len(s) - 1) * (p / 100.0)
+    lo = int(k)
+    hi = min(len(s) - 1, lo + 1)
+    frac = k - lo
+    return s[lo] + (s[hi] - s[lo]) * frac
+
+
+def _load_challenge_history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Load recent local scores with SR, object count, and skillset collections for data-driven challenge calibration."""
+    rows = conn.execute(
+        """
+        SELECT s.md5, s.acc, s.nmiss, COALESCE(b.star_rating, 0.0) AS sr,
+               COALESCE(b.total_objects, 0) AS total_objects
+        FROM scores s
+        JOIN beatmaps b ON b.md5 = s.md5
+        WHERE s.source = 'local' AND b.star_rating > 0.5
+        ORDER BY s.date_utc DESC
+        LIMIT 800
+        """
+    ).fetchall()
+    if not rows:
+        return []
+    md5s = list({r["md5"] for r in rows})
+    col_map: dict[str, set[str]] = defaultdict(set)
+    ph = ",".join("?" for _ in md5s)
+    for cr in conn.execute(
+        f"SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%' AND md5 IN ({ph})",
+        md5s,
+    ).fetchall():
+        col_map[cr["md5"]].add(cr["collection_name"])
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        objs = max(150, int(r["total_objects"] or 500))
+        nmiss = max(0, int(r["nmiss"] or 0))
+        out.append({
+            "sr": float(r["sr"]),
+            "acc": float(r["acc"]),
+            "nmiss": nmiss,
+            "objects": objs,
+            "miss_per_1k": nmiss * 1000.0 / objs,
+            "collections": col_map.get(r["md5"], set()),
+        })
+    return out
+
+
 def _build_map_challenge(
     phase_id: str,
     m: dict[str, Any],
     base_sr: float,
-    base_acc: float,
+    history: list[dict[str, Any]],
     prev_best: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute a concrete, fair, motivating per-map challenge (target acc + max misses)."""
+    """Calibrate per-map target accuracy & miss limit strictly from the player's own historical plays
+    in the matching skillset collection, SR band, and scaled to this map's exact object count."""
     sr = float(m.get("star_rating") or base_sr)
-    sr_diff = sr - base_sr
-    col = (m.get("collection") or "").lower()
-    is_tech = ("tech" in col) or ("reading" in col) or ("precision" in col)
-    tech_pen = 1.2 if is_tech else 0.0
+    col = m.get("collection") or ""
+    col_clean = col.lstrip("*")
+    obj_cnt = max(150, int(m.get("total_objects") or 0) or int(round(float(m.get("duration_min") or 2.0) * 320)))
 
-    if phase_id == "warmup":
-        target_acc = round(min(98.5, max(96.0, base_acc + 0.6 - tech_pen * 0.6)), 1)
-        max_misses = 1 if (base_acc >= 97.2 and not is_tech) else 2
-        kind = "clean_warmup"
-    elif phase_id == "push":
-        target_acc = round(min(97.5, max(93.0, base_acc - 1.5 - max(0.0, sr_diff) * 1.0 - tech_pen)), 1)
-        max_misses = max(3, min(10, int(round(4.0 + max(0.0, sr_diff) * 4.0 + (1.5 if is_tech else 0.0)))))
-        kind = "push_hold"
+    # Select best matching sample from player's own score history
+    sample: list[dict[str, Any]] = []
+    basis_scope = ""
+    if col:
+        s1 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.45]
+        if len(s1) >= 12:
+            sample = s1
+            basis_scope = f"по {len(s1)} играм в {col_clean} ({max(1.0, sr - 0.45):.1f}–{sr + 0.45:.1f}★)"
+        else:
+            s2 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.85]
+            if len(s2) >= 10:
+                sample = s2
+                basis_scope = f"по {len(s2)} играм в {col_clean} ({max(1.0, sr - 0.85):.1f}–{sr + 0.85:.1f}★)"
+
+    if not sample:
+        s3 = [h for h in history if abs(h["sr"] - sr) <= 0.35]
+        if len(s3) >= 15:
+            sample = s3
+            basis_scope = f"по {len(s3)} играм на {max(1.0, sr - 0.35):.1f}–{sr + 0.35:.1f}★"
+        else:
+            s4 = [h for h in history if abs(h["sr"] - sr) <= 0.75]
+            if len(s4) >= 8:
+                sample = s4
+                basis_scope = f"по {len(s4)} играм на {max(1.0, sr - 0.75):.1f}–{sr + 0.75:.1f}★"
+
+    # Phase percentiles:
+    # - warmup: comfortable clean pass (acc p55, miss rate p45)
+    # - core: strong performance target (acc p68, miss rate p35)
+    # - push: hold control on harder SR (acc p60, miss rate p42)
+    phase_cfg = {
+        "warmup": (55.0, 45.0, "clean_warmup"),
+        "core": (68.0, 35.0, "core_target"),
+        "push": (60.0, 42.0, "push_hold"),
+    }
+    p_acc, p_miss, kind = phase_cfg.get(phase_id, (65.0, 38.0, "core_target"))
+
+    if sample:
+        accs = [h["acc"] for h in sample]
+        rates = [h["miss_per_1k"] for h in sample]
+        med_acc = round(_percentile(accs, 50.0), 2)
+        med_rate = round(_percentile(rates, 50.0), 1)
+        raw_acc = _percentile(accs, p_acc)
+        raw_rate = _percentile(rates, p_miss)
+        target_acc = round(min(99.4, max(90.0, raw_acc)), 1)
+        expected_misses = raw_rate * (obj_cnt / 1000.0)
+        # Ensure warmup/core on very clean profiles don't become absurdly strict on long maps, yet stay meaningful
+        max_misses = max(0, int(round(expected_misses)))
+        if phase_id == "warmup" and max_misses == 0 and med_rate >= 2.0:
+            max_misses = 1
+        elif phase_id == "push" and max_misses < 2 and sr >= base_sr + 0.2:
+            max_misses = 2
+        basis = f"{basis_scope}: медиана {med_acc:.1f}% acc, ~{med_rate:.1f} миссов/1000 нот (в этой карте {obj_cnt} нот)"
     else:
-        target_acc = round(min(98.5, max(94.5, base_acc - max(0.0, sr_diff) * 0.85 - tech_pen)), 1)
-        max_misses = max(1, min(6, int(round(2.5 + max(0.0, sr_diff) * 2.5 + (1.5 if is_tech else 0.0)))))
-        kind = "core_target"
+        # Fallback for brand-new profiles with < 8 scores
+        sr_diff = sr - base_sr
+        med_acc = 96.5
+        med_rate = 5.5
+        target_acc = round(min(98.5, max(93.0, 96.8 - max(0.0, sr_diff) * 1.1)), 1)
+        max_misses = max(1, int(round(5.5 * (obj_cnt / 1000.0))))
+        basis = f"мало истории — стартовая оценка под {obj_cnt} нот"
 
     if prev_best:
         pb_acc = float(prev_best.get("acc") or 0.0)
         pb_miss = int(prev_best.get("nmiss") or 0)
-        if phase_id == "core" and (pb_miss >= 2 or pb_acc < 98.2):
-            target_acc = round(min(98.8, max(target_acc, pb_acc + 0.25)), 1)
-            max_misses = max(0, min(max_misses, pb_miss - 1 if pb_miss > 0 else 0))
-            kind = "pb_beat"
+        if phase_id == "core" and (pb_miss >= 2 or pb_acc < 98.5):
+            new_acc = round(min(99.4, max(target_acc, pb_acc + 0.2)), 1) if pb_acc >= target_acc - 0.1 else target_acc
+            new_miss = min(max_misses, max(0, pb_miss - 1)) if (pb_miss > 0 and pb_miss <= max_misses) else max_misses
+            if new_acc != target_acc or new_miss != max_misses:
+                target_acc, max_misses = new_acc, new_miss
+                kind = "pb_beat"
+                basis += f" · скорректировано под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
         elif phase_id == "warmup" and pb_acc >= target_acc and pb_miss <= max_misses:
-            target_acc = round(min(99.0, pb_acc + 0.15), 1)
+            target_acc = round(min(99.3, pb_acc + 0.1), 1)
             max_misses = min(max_misses, pb_miss)
 
     miss_txt = "FC (без миссов)" if max_misses == 0 else f"не более {max_misses} {'мисса' if max_misses == 1 else 'миссов'}"
     label = f"≥{target_acc:.1f}% · {miss_txt}"
     return {
+        "algo_ver": 2,
         "target_acc": target_acc,
         "max_misses": max_misses,
         "label": label,
         "kind": kind,
+        "basis": basis,
+        "sample_size": len(sample),
+        "sample_med_acc": med_acc,
+        "sample_miss_per_1k": med_rate,
+        "total_objects": obj_cnt,
         "prev_best": prev_best,
     }
 
@@ -662,28 +773,19 @@ def _annotate_workout_progress(
     workout: dict[str, Any],
     created_at: str,
 ) -> dict[str, Any]:
-    """Attach per-map challenges and evaluate played attempts (pending / attempted / completed)."""
+    """Attach data-driven per-map challenges and evaluate played attempts (pending / attempted / completed)."""
     md5s = workout.get("md5s") or []
     attempts_by_md5: dict[str, list[dict[str, Any]]] = defaultdict(list)
     prev_best_by_md5: dict[str, dict[str, Any]] = {}
-    bm_meta: dict[str, dict[str, float]] = {}
+    bm_meta: dict[str, dict[str, Any]] = {}
 
-    # Player's recent accuracy baseline for challenge calibration
-    acc_row = conn.execute(
-        """
-        SELECT AVG(acc) AS avg_acc FROM (
-            SELECT acc FROM scores WHERE source = 'local' ORDER BY date_utc DESC LIMIT 60
-        )
-        """
-    ).fetchone()
-    base_acc = float(acc_row["avg_acc"]) if (acc_row and acc_row["avg_acc"] is not None) else 96.8
-    base_acc = max(93.5, min(98.8, base_acc))
     base_sr = float(workout.get("base_sr") or 6.0)
+    history: list[dict[str, Any]] | None = None
 
     if md5s:
         ph = ",".join("?" for _ in md5s)
         for br in conn.execute(
-            f"SELECT md5, ar, cs, od, hp, bpm, star_rating FROM beatmaps WHERE md5 IN ({ph})",
+            f"SELECT md5, ar, cs, od, hp, bpm, star_rating, total_objects FROM beatmaps WHERE md5 IN ({ph})",
             md5s,
         ).fetchall():
             bm_meta[br["md5"]] = {
@@ -691,6 +793,7 @@ def _annotate_workout_progress(
                 "cs": round(float(br["cs"] or 0), 1),
                 "od": round(float(br["od"] or 0), 1),
                 "hp": round(float(br["hp"] or 0), 1),
+                "total_objects": int(br["total_objects"] or 0),
             }
 
         # Historical personal best BEFORE this workout started
@@ -761,16 +864,16 @@ def _annotate_workout_progress(
                 m.setdefault("cs", meta["cs"])
                 m["od"] = meta["od"]
                 m["hp"] = meta["hp"]
+                if meta.get("total_objects"):
+                    m["total_objects"] = meta["total_objects"]
 
-            # Keep pinned challenge if already stored, refresh readable Russian label
+            # Compute data-driven v2 challenge (automatically upgrades any cached v1 template challenge)
             ch = m.get("challenge")
-            if not ch or "target_acc" not in ch:
-                ch = _build_map_challenge(ph_id, m, base_sr, base_acc, prev_best_by_md5.get(m["md5"]))
+            if not ch or ch.get("algo_ver") != 2:
+                if history is None:
+                    history = _load_challenge_history(conn)
+                ch = _build_map_challenge(ph_id, m, base_sr, history, prev_best_by_md5.get(m["md5"]))
                 m["challenge"] = ch
-            else:
-                mm = int(ch["max_misses"])
-                miss_txt = "FC (без миссов)" if mm == 0 else f"не более {mm} {'мисса' if mm == 1 else 'миссов'}"
-                ch["label"] = f"≥{float(ch['target_acc']):.1f}% · {miss_txt}"
 
             t_acc = float(ch["target_acc"])
             max_m = int(ch["max_misses"])
