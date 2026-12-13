@@ -445,8 +445,9 @@ class TosuManager:
             port = get_web_port()
             appimage_path = os.environ.get("APPIMAGE")
             if appimage_path:
-                work_dir = str(Path(appimage_path).resolve().parent)
-                exec_start = f'"{appimage_path}" --headless'
+                real_app = str(Path(appimage_path).resolve())
+                work_dir = str(Path(real_app).parent)
+                exec_start = f'"{real_app}" --headless'
             else:
                 work_dir = str(PROJECT_ROOT)
                 exec_start = f"{PROJECT_ROOT / '.venv' / 'bin' / 'uvicorn'} backend.api:app --host 127.0.0.1 --port {port}"
@@ -478,3 +479,25 @@ class TosuManager:
                     pass
             subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, timeout=5)
             return {"ok": True, "autostart": self.get_autostart_status()}
+
+    def sync_autostart_path(self) -> bool:
+        """If autostart is enabled and we are running from a newer/moved AppImage, update the systemd unit automatically."""
+        appimage_path = os.environ.get("APPIMAGE")
+        if not appimage_path:
+            return False
+        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
+        if not service_path.exists():
+            return False
+        try:
+            real_app = str(Path(appimage_path).resolve())
+            expected_line = f'ExecStart="{real_app}" --headless'
+            content = service_path.read_text(encoding="utf-8", errors="ignore")
+            if expected_line in content:
+                return False
+            st = self.get_autostart_status()
+            if st.get("enabled"):
+                res = self.set_autostart(True)
+                return bool(res.get("ok"))
+        except Exception:
+            pass
+        return False

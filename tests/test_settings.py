@@ -187,3 +187,37 @@ def test_parse_launcher_command_env_vars_and_appimage_env_cleanup(tmp_path: Path
     assert "APPIMAGE" not in cleaned
     assert cleaned["LD_LIBRARY_PATH"] == "/usr/local/lib"
     assert cleaned["PIPEWIRE_LATENCY"] == "32/44100"
+
+
+def test_health_reports_version_and_autostart_syncs_new_appimage(tmp_path: Path, monkeypatch):
+    from backend import tosu_manager as tm_mod
+
+    old_app = tmp_path / "LAZERIQ-v1.0.3-x86_64.AppImage"
+    new_app = tmp_path / "LAZERIQ-v1.0.7-x86_64.AppImage"
+    old_app.write_text("#!/bin/sh\n", encoding="utf-8")
+    new_app.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    fake_systemd = tmp_path / "systemd_user"
+    fake_systemd.mkdir()
+    svc = fake_systemd / tm_mod.SYSTEMD_SERVICE_NAME
+    svc.write_text(f'[Service]\nExecStart="{old_app}" --headless\n', encoding="utf-8")
+
+    monkeypatch.setattr(tm_mod, "SYSTEMD_USER_DIR", fake_systemd)
+    monkeypatch.setenv("APPIMAGE", str(new_app))
+
+    mgr = tm_mod.TosuManager()
+    monkeypatch.setattr(mgr, "get_autostart_status", lambda: {"enabled": True, "installed": True, "active": False})
+    monkeypatch.setattr(tm_mod.subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+
+    assert mgr.sync_autostart_path() is True
+    assert f'ExecStart="{new_app.resolve()}" --headless' in svc.read_text(encoding="utf-8")
+    # Second call is a no-op because unit already points to new_app
+    assert mgr.sync_autostart_path() is False
+
+    client = TestClient(app)
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["appimage"] == str(new_app.resolve())
+    assert isinstance(body["pid"], int) and body["pid"] > 0
+    assert body["app_version"]

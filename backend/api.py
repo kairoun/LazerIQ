@@ -18,16 +18,63 @@ from pydantic import BaseModel
 import urllib.parse
 
 from . import analytics, coach_engine, farm_engine, replay_scene, settings, skillset_tagger, skin_manager
-from .config import FRONTEND_DIR
+from .config import FRONTEND_DIR, PROJECT_ROOT
 from .db import get_conn, init_db
 from .live_monitor import LiveMonitor
 from .replay_analyzer import analyze_pending_replays
 from .sync import rebuild_sessions, sync_from_realm
 from .tosu_manager import TosuManager
 
+
+def _read_app_version() -> str:
+    vf = PROJECT_ROOT / "VERSION"
+    if vf.exists():
+        try:
+            v = vf.read_text(encoding="utf-8").strip()
+            if v:
+                return v
+        except Exception:
+            pass
+    return "3.1.0"
+
+
+APP_VERSION = _read_app_version()
+
 tosu_manager = TosuManager()
 live_monitor = LiveMonitor(tosu_manager)
 tosu_manager._on_progress = live_monitor.notify_install_progress
+
+
+def _maybe_start_upgrade_autosync() -> None:
+    """Silently backfill ranked statuses or local skillset tags in the background on startup after an upgrade."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        rpath = settings.get_client_realm_path()
+        if not rpath.exists():
+            return
+        conn = get_conn()
+        try:
+            bm_cnt = int(conn.execute("SELECT COUNT(*) FROM beatmaps").fetchone()[0] or 0)
+            ranked_cnt = int(conn.execute("SELECT COUNT(*) FROM beatmaps WHERE status IN (1, 2)").fetchone()[0] or 0)
+            tag_cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM collections WHERE is_coach_tag = 1 AND LOWER(name) NOT LIKE '*coach/%'"
+                ).fetchone()[0]
+                or 0
+            )
+        finally:
+            conn.close()
+        needs_sync = (bm_cnt == 0) or (bm_cnt > 0 and ranked_cnt == 0) or (bm_cnt > 0 and tag_cnt == 0)
+        if needs_sync:
+            with _sync_lock:
+                if not _sync_state["running"]:
+                    _sync_state["running"] = True
+                    _sync_state["stage"] = "starting"
+                    _sync_state["error"] = None
+                    threading.Thread(target=_run_sync_job, args=(False,), daemon=True).start()
+    except Exception:
+        pass
 
 
 @asynccontextmanager
@@ -37,6 +84,11 @@ async def _lifespan(_app: FastAPI):
         init_db(conn)
     finally:
         conn.close()
+    # Keep systemd autostart unit pointing at the newest AppImage automatically
+    try:
+        tosu_manager.sync_autostart_path()
+    except Exception:
+        pass
     # Zero-friction: auto-start tosu if enabled in settings and already installed
     if settings.get_settings()["service"].get("tosu_autostart", True):
         try:
@@ -44,13 +96,14 @@ async def _lifespan(_app: FastAPI):
                 tosu_manager.start_tosu()
         except Exception:
             pass
+    _maybe_start_upgrade_autosync()
     await live_monitor.start()
     yield
     await live_monitor.stop()
     tosu_manager.stop_tosu()
 
 
-app = FastAPI(title="LAZERIQ — osu!lazer Coach API", version="3.1.0", lifespan=_lifespan)
+app = FastAPI(title="LAZERIQ — osu!lazer Coach API", version=APP_VERSION, lifespan=_lifespan)
 
 _sync_lock = threading.Lock()
 _sync_state: dict[str, Any] = {
@@ -64,7 +117,17 @@ _sync_state: dict[str, Any] = {
 
 @app.get("/api/health")
 def api_health() -> dict[str, Any]:
-    return {"status": "ok", "stage": 3, "sync": _sync_state, "tosu_connected": live_monitor.tosu_connected}
+    raw_app = os.environ.get("APPIMAGE") or ""
+    real_app = str(Path(raw_app).resolve()) if raw_app else ""
+    return {
+        "status": "ok",
+        "stage": 3,
+        "app_version": APP_VERSION,
+        "appimage": real_app,
+        "pid": os.getpid(),
+        "sync": _sync_state,
+        "tosu_connected": live_monitor.tosu_connected,
+    }
 
 
 # ---------- STAGE 2: LIVE MONITOR, TOSU 1-CLICK INSTALLER & AUTOSTART ----------

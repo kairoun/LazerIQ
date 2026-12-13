@@ -24,28 +24,138 @@ done
 cd "${APP_ROOT}"
 PORT="$("${PY_BIN}" -c "from backend.settings import get_web_port; print(get_web_port())" 2>/dev/null || echo 8765)"
 URL="http://127.0.0.1:${PORT}"
+THIS_APPIMAGE="$(readlink -f "${APPIMAGE:-$0}" 2>/dev/null || echo "${APPIMAGE:-$0}")"
+THIS_VERSION="$(cat "${APP_ROOT}/VERSION" 2>/dev/null || echo "dev")"
 
-# If LAZERIQ is already running on this port, simply open it in the browser
-if "${PY_BIN}" -c "import socket, sys; s=socket.socket(); s.settimeout(0.25); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "${PORT}"; then
+open_browser_now() {
   if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
     env -u PYTHONHOME -u PYTHONPATH -u PYTHONDONTWRITEBYTECODE -u APPIMAGE -u APPDIR xdg-open "${URL}" >/dev/null 2>&1 &
   fi
-  echo "LAZERIQ is already running at ${URL}"
-  exit 0
+}
+
+port_is_open() {
+  "${PY_BIN}" -c "import socket, sys; s=socket.socket(); s.settimeout(0.25); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "${PORT}"
+}
+
+wait_for_health_and_open() {
+  for _ in $(seq 1 40); do
+    if "${PY_BIN}" -c "import urllib.request, sys; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "${URL}/api/health" >/dev/null 2>&1; then
+      open_browser_now
+      return 0
+    fi
+    sleep 0.25
+  done
+  return 1
+}
+
+# Check if an instance is already listening on PORT
+if port_is_open; then
+  # Inspect running instance: SAME | UPGRADE:<pid> | FOREIGN
+  PROBE="$("${PY_BIN}" - "${URL}" "${THIS_APPIMAGE}" "${THIS_VERSION}" <<'PYEOF'
+import json, os, sys, urllib.request
+from pathlib import Path
+
+url, this_app, this_ver = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with urllib.request.urlopen(f"{url}/api/health", timeout=1.0) as r:
+        data = json.loads(r.read().decode("utf-8", errors="replace"))
+except Exception:
+    print("FOREIGN")
+    sys.exit(0)
+
+if not isinstance(data, dict) or data.get("status") != "ok":
+    print("FOREIGN")
+    sys.exit(0)
+
+run_app = str(data.get("appimage") or "")
+run_ver = str(data.get("app_version") or "")
+run_pid = int(data.get("pid") or 0)
+
+if run_app and run_ver and run_app == this_app and run_ver == this_ver:
+    print("SAME")
+    sys.exit(0)
+
+# Fallback PID discovery for older LAZERIQ builds (v1.0.0–v1.0.6) that did not report pid in /api/health
+if run_pid <= 0:
+    my_pid = os.getpid()
+    for ent in Path("/proc").iterdir():
+        if not ent.name.isdigit():
+            continue
+        p = int(ent.name)
+        if p == my_pid:
+            continue
+        try:
+            cmd = (ent / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            if "uvicorn" in cmd and "backend.api:app" in cmd:
+                run_pid = p
+                break
+        except Exception:
+            pass
+
+print(f"UPGRADE:{run_pid}")
+PYEOF
+  )"
+
+  if [[ "${PROBE}" == "SAME" ]]; then
+    open_browser_now
+    echo "LAZERIQ (${THIS_VERSION}) is already running at ${URL}"
+    exit 0
+  elif [[ "${PROBE}" == UPGRADE:* ]]; then
+    OLD_PID="${PROBE#UPGRADE:}"
+    echo "Updating running LAZERIQ instance to ${THIS_VERSION} ..."
+
+    # 1. If systemd user service is installed/active, seamlessly stop, repoint to new AppImage, and restart it
+    if command -v systemctl >/dev/null 2>&1; then
+      SVC_ACTIVE=0
+      SVC_ENABLED=0
+      env -u PYTHONHOME -u PYTHONPATH systemctl --user is-active --quiet osu-coach.service && SVC_ACTIVE=1 || true
+      env -u PYTHONHOME -u PYTHONPATH systemctl --user is-enabled --quiet osu-coach.service && SVC_ENABLED=1 || true
+
+      if [[ "${SVC_ACTIVE}" -eq 1 ]]; then
+        env -u PYTHONHOME -u PYTHONPATH systemctl --user stop osu-coach.service 2>/dev/null || true
+      fi
+
+      if [[ "${SVC_ENABLED}" -eq 1 && "${HEADLESS}" -eq 0 ]]; then
+        # Update osu-coach.service ExecStart to this new AppImage and launch via systemd
+        "${PY_BIN}" -c "from backend.tosu_manager import TosuManager; TosuManager().set_autostart(True)" >/dev/null 2>&1 || true
+        # Ensure any stray manual process on the port is also stopped before systemd starts
+        if [[ -n "${OLD_PID}" && "${OLD_PID}" -gt 0 ]] && kill -0 "${OLD_PID}" 2>/dev/null; then
+          kill -TERM "${OLD_PID}" 2>/dev/null || true
+          for _ in $(seq 1 20); do
+            port_is_open || break
+            sleep 0.2
+          done
+        fi
+        env -u PYTHONHOME -u PYTHONPATH systemctl --user start osu-coach.service 2>/dev/null || true
+        if wait_for_health_and_open; then
+          echo "LAZERIQ updated to ${THIS_VERSION} (running via osu-coach.service at ${URL})"
+          exit 0
+        fi
+      fi
+    fi
+
+    # 2. Otherwise (manual run without systemd), cleanly stop old process and wait for PORT to free up
+    if [[ -n "${OLD_PID}" && "${OLD_PID}" -gt 0 ]] && kill -0 "${OLD_PID}" 2>/dev/null; then
+      kill -TERM "${OLD_PID}" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        port_is_open || break
+        sleep 0.2
+      done
+      if port_is_open && kill -0 "${OLD_PID}" 2>/dev/null; then
+        kill -KILL "${OLD_PID}" 2>/dev/null || true
+        sleep 0.3
+      fi
+    fi
+  else
+    echo "Port ${PORT} is already in use by another application."
+    exit 1
+  fi
 fi
 
 # Open browser automatically once the local server responds (unless --headless)
 if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
-  (
-    for _ in $(seq 1 40); do
-      if "${PY_BIN}" -c "import urllib.request, sys; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "${URL}/api/health" >/dev/null 2>&1; then
-        env -u PYTHONHOME -u PYTHONPATH -u PYTHONDONTWRITEBYTECODE -u APPIMAGE -u APPDIR xdg-open "${URL}" >/dev/null 2>&1 &
-        break
-      fi
-      sleep 0.25
-    done
-  ) &
+  ( wait_for_health_and_open || true ) &
 fi
 
-echo "Starting LAZERIQ on ${URL} ..."
+echo "Starting LAZERIQ (${THIS_VERSION}) on ${URL} ..."
 exec "${PY_BIN}" -m uvicorn backend.api:app --host 127.0.0.1 --port "${PORT}"

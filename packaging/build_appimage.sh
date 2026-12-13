@@ -59,6 +59,7 @@ chmod +x "${APPDIR}/usr/lib/realm_bridge/RealmBridge"
 echo "==> Copying backend & frontend..."
 cp -a "${ROOT_DIR}/backend" "${APPDIR}/usr/share/lazeriq/"
 cp -a "${ROOT_DIR}/frontend" "${APPDIR}/usr/share/lazeriq/"
+printf '%s\n' "${VERSION}" > "${APPDIR}/usr/share/lazeriq/VERSION"
 find "${APPDIR}/usr/share/lazeriq" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
 # 5. Desktop entry, icon & AppRun launcher
