@@ -236,3 +236,73 @@ def test_workout_persistence_and_played_tracking(tmp_path: Path):
         assert adapt["prev_completed"] == 0
     finally:
         conn.close()
+
+
+def test_workout_feedback_and_pool_expansion(tmp_path: Path):
+    """Like/dislike feedback must update preferences & remove disliked maps; expand must append without losing existing maps."""
+    import pytest
+    from backend.config import DB_PATH
+    from backend.db import init_db
+
+    if not DB_PATH.exists():
+        pytest.skip("Local populated DB not present in CI")
+
+    test_db = tmp_path / "wo_fb_expand.db"
+    shutil.copy2(DB_PATH, test_db)
+    conn = get_conn(test_db)
+    try:
+        init_db(conn)
+        with conn:
+            conn.execute("DELETE FROM active_workouts")
+            conn.execute("DELETE FROM workout_feedback")
+
+        w0 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=False)
+        initial_md5s = list(w0["md5s"])
+        assert len(initial_md5s) >= 6
+
+        # 1. Like first map -> stays in workout with vote == 1; clicking like again toggles off to 0
+        m0 = w0["phases"][0]["maps"][0]
+        res_like = coach_engine.record_workout_feedback(
+            conn, md5=m0["md5"], goal="streams_push", duration_min=45, vote=1, collection=m0["collection"]
+        )
+        assert res_like["ok"] is True
+        assert res_like["vote"] == 1
+        assert m0["md5"] in res_like["workout"]["md5s"]
+        liked_map = [m for ph in res_like["workout"]["phases"] for m in ph["maps"] if m["md5"] == m0["md5"]][0]
+        assert liked_map["vote"] == 1
+
+        res_unlike = coach_engine.record_workout_feedback(
+            conn, md5=m0["md5"], goal="streams_push", duration_min=45, vote=1, collection=m0["collection"]
+        )
+        assert res_unlike["vote"] == 0
+
+        # 2. Dislike second map -> immediately removed from active workout & excluded from refresh!
+        m1 = w0["phases"][1]["maps"][0]
+        res_dis = coach_engine.record_workout_feedback(
+            conn, md5=m1["md5"], goal="streams_push", duration_min=45, vote=-1, collection=m1["collection"]
+        )
+        assert res_dis["ok"] is True
+        assert res_dis["vote"] == -1
+        assert m1["md5"] not in res_dis["workout"]["md5s"]
+
+        # 3. Expand pool for core phase -> preserves ALL existing maps and appends fresh ones (never the disliked one!)
+        before_expand = list(res_dis["workout"]["md5s"])
+        before_core = [m["md5"] for m in res_dis["workout"]["phases"][1]["maps"]]
+        res_exp = coach_engine.expand_workout_pool(
+            conn, goal="streams_push", duration_min=45, phase_id="core", count=2
+        )
+        assert res_exp["ok"] is True
+        assert res_exp["added"] >= 1
+        after_expand = list(res_exp["workout"]["md5s"])
+        after_core = [m["md5"] for m in res_exp["workout"]["phases"][1]["maps"]]
+        for existing_md5 in before_expand:
+            assert existing_md5 in after_expand
+        assert after_core[: len(before_core)] == before_core
+        assert len(after_core) == len(before_core) + res_exp["added"]
+        assert m1["md5"] not in after_expand
+
+        # 4. Regenerating workout with refresh=True must never re-suggest the disliked map
+        w_new = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=True)
+        assert m1["md5"] not in w_new["md5s"]
+    finally:
+        conn.close()

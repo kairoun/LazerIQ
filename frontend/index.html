@@ -98,7 +98,7 @@
           <div class="panel-head">
             <div>
               <h2 id="formHeading">Форма по скиллсетам</h2>
-              <div class="panel-sub">Сравнение с твоей базой · клик по карточке открывает график в «Динамике»</div>
+              <div class="panel-sub">Сравнение с твоей базой — клик по карточке открывает график в «Динамике»</div>
             </div>
             <div class="head-actions">
               <div id="neglectedPills" class="neglected-row"></div>
@@ -206,8 +206,8 @@
                 <button class="seg-btn active" data-dur="45">45м</button>
                 <button class="seg-btn" data-dur="60">60м</button>
               </div>
-              <button class="btn-subtle" id="btnShuffleWorkout">↻ Пересобрать</button>
-              <button class="btn-accent" id="btnExportWorkout">★ Сохранить в *coach/today</button>
+              <button class="btn-subtle btn-with-ic" id="btnShuffleWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span>Пересобрать</span></button>
+              <button class="btn-accent btn-with-ic" id="btnExportWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Сохранить в *coach/today</span></button>
             </div>
           </div>
 
@@ -223,7 +223,7 @@
         <div class="trends-toolbar">
           <div class="seg-group" id="trendMetricTabs">
             <button class="seg-btn active" data-tmetric="avg_acc">Точность %</button>
-            <button class="seg-btn" data-tmetric="avg_sr">Сложность ★</button>
+            <button class="seg-btn" data-tmetric="avg_sr">Сложность</button>
             <button class="seg-btn" data-tmetric="avg_misses">Миссы</button>
             <button class="seg-btn" data-tmetric="s_rate">S-ранги %</button>
             <button class="seg-btn" data-tmetric="avg_ur">UR</button>
@@ -298,7 +298,7 @@
               <div class="seg-group" id="sessionMetricGroup">
                 <button class="seg-btn active" data-smetric="acc">Точность %</button>
                 <button class="seg-btn" data-smetric="nmiss">Миссы</button>
-                <button class="seg-btn" data-smetric="sr">SR ★</button>
+                <button class="seg-btn" data-smetric="sr">SR</button>
                 <button class="seg-btn" data-smetric="ur">UR</button>
               </div>
             </div>
@@ -353,9 +353,9 @@
         </div>
         <div class="head-actions">
           <span id="plErrBadge" class="pl-err-badge hidden"></span>
-          <button id="plOpenSkinSettings" class="btn-subtle" title="Настроить скин, BG Dim и эффекты">⚙ Скин</button>
-          <button id="plOpenInGame" class="btn-ghost" title="Открыть этот результат в osu!lazer">▶ В игру</button>
-          <button id="plCloseBtn" class="btn-icon" aria-label="Закрыть">✕</button>
+          <button id="plOpenSkinSettings" class="btn-subtle btn-with-ic" title="Настроить скин, BG Dim и эффекты">Скин</button>
+          <button id="plOpenInGame" class="btn-ghost btn-with-ic" title="Открыть этот результат в osu!lazer">В игру</button>
+          <button id="plCloseBtn" class="btn-icon" aria-label="Закрыть"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       </div>
 
@@ -373,15 +373,15 @@
 
       <div class="pl-controls">
         <div class="pl-ctrl-group">
-          <button id="plPlayBtn" class="btn-accent">▶ Старт</button>
+          <button id="plPlayBtn" class="btn-accent btn-with-ic">Старт</button>
           <button id="plStepBack" class="btn-subtle" title="Назад 10 мс (←)">−10мс</button>
           <button id="plStepFwd" class="btn-subtle" title="Вперёд 10 мс (→)">+10мс</button>
-          <button id="plReplayMoment" class="btn-subtle" title="Повторить с -1.8 сек до мисса">↺ Повтор</button>
+          <button id="plReplayMoment" class="btn-subtle btn-with-ic" title="Повторить с -1.8 сек до мисса">Повтор</button>
         </div>
 
         <div class="pl-ctrl-group">
-          <button id="plPrevErr" class="btn-ghost">⏮ Пред. мисс</button>
-          <button id="plNextErr" class="btn-ghost">След. мисс ⏭</button>
+          <button id="plPrevErr" class="btn-ghost btn-with-ic">Пред. мисс</button>
+          <button id="plNextErr" class="btn-ghost btn-with-ic">След. мисс</button>
         </div>
 
         <div class="pl-ctrl-group">
@@ -391,8 +391,10 @@
             <button class="seg-btn" data-speed="0.75">0.75×</button>
             <button class="seg-btn" data-speed="1">1×</button>
           </div>
+          <button id="plToggleHd" class="btn-ghost pl-toggle btn-with-ic hidden" title="Включить или отключить визуальный эффект Hidden (показать как NM)">HD</button>
+          <button id="plToggleFl" class="btn-ghost pl-toggle btn-with-ic hidden" title="Включить или отключить затемнение Flashlight">FL</button>
           <button id="plToggleCoach" class="btn-ghost pl-toggle active" title="Траектория, вектор мисса и K1/K2">Коуч</button>
-          <button id="plToggleMute" class="btn-ghost pl-toggle active">🔊 Звук</button>
+          <button id="plToggleMute" class="btn-ghost pl-toggle btn-with-ic active">Звук</button>
         </div>
       </div>
     </div>
@@ -406,7 +408,7 @@
           <h2 id="settingsModalTitle">Настройки LAZERIQ</h2>
           <div class="modal-sub">Профиль, пути osu!lazer, тренировки, плеер со скинами и сервис</div>
         </div>
-        <button id="closeSettingsBtn" class="btn-icon" aria-label="Закрыть">✕</button>
+        <button id="closeSettingsBtn" class="btn-icon" aria-label="Закрыть"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="modal-tabs" id="settingsTabs">
@@ -431,6 +433,7 @@
 
   <div id="chartTooltip" class="chart-tooltip hidden"></div>
   <div id="toast" class="toast hidden"></div>
+  <script src="/static/icons.js"></script>
   <script src="/static/replay_player.js"></script>
   <script src="/static/app.js"></script>
 </body>

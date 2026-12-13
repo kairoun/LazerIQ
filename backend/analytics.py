@@ -98,7 +98,7 @@ def _derive_peak_window_from_curve(
         "peak_acc": best_b.get("avg_acc"),
         "peak_sr": best_b.get("avg_sr"),
         "peak_misses": best_b.get("avg_misses"),
-        "reason": f"Рассчитано по {sessions_analyzed} сессиям (пик: {peak_label} · {best_b.get('avg_acc')}% на {best_b.get('avg_sr')}★)",
+        "reason": f"Рассчитано по {sessions_analyzed} сессиям (пик: {peak_label}, {best_b.get('avg_acc')}% на {best_b.get('avg_sr')} SR)",
     }
 
 
@@ -683,7 +683,7 @@ def get_session_detail(conn: sqlite3.Connection, session_id: int) -> dict[str, A
 
     plays_rows = conn.execute(
         """
-        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.pp, s.grade, s.max_combo,
+        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.mods_raw, s.acc, s.pp, s.grade, s.max_combo,
                s.n300, s.n100, s.n50, s.nmiss, s.slider_breaks,
                b.artist, b.title, b.diff_name, b.star_rating, b.bpm,
                b.ar, b.cs, b.od, b.hp, b.length_ms,
@@ -759,7 +759,7 @@ def get_scores_list(
 
     rows = conn.execute(
         f"""
-        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.pp, s.online_top_rank,
+        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.mods_raw, s.acc, s.pp, s.online_top_rank,
                s.grade, s.max_combo, s.n300, s.n100, s.n50, s.nmiss, s.slider_breaks,
                b.artist, b.title, b.diff_name, b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms,
                ra.ur, ra.ur_jumps, ra.ur_streams, ra.mean_offset_ms,

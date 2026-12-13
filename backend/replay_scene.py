@@ -11,7 +11,95 @@ from .replay_analyzer import extract_mod_flags, parse_osr_frames
 from .settings import get_osu_files_dir
 
 
-def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) -> dict[str, Any]:
+def _parse_mods_metadata(mods_str: str, mods_raw: str) -> dict[str, Any]:
+    """Extract mod acronyms + custom osu!lazer settings (DA ar/cs/od, MR reflection, HD, FL, DT speed)."""
+    acronyms: list[str] = []
+    mods_list: list[dict[str, Any]] = []
+    da_ar: float | None = None
+    da_cs: float | None = None
+    da_od: float | None = None
+    mirror_x = False
+    mirror_y = False
+
+    if mods_raw:
+        try:
+            arr = json.loads(mods_raw)
+            if isinstance(arr, list):
+                for item in arr:
+                    if not isinstance(item, dict):
+                        continue
+                    acr = str(item.get("acronym") or "").upper().strip()
+                    if not acr or acr == "NM":
+                        continue
+                    st = item.get("settings") or {}
+                    entry: dict[str, Any] = {"acronym": acr}
+                    if "speed_change" in st:
+                        try:
+                            entry["speed_change"] = round(float(st["speed_change"]), 2)
+                        except (TypeError, ValueError):
+                            pass
+                    if acr == "DA":
+                        if "approach_rate" in st:
+                            try:
+                                da_ar = float(st["approach_rate"])
+                            except (TypeError, ValueError):
+                                pass
+                        if "circle_size" in st:
+                            try:
+                                da_cs = float(st["circle_size"])
+                            except (TypeError, ValueError):
+                                pass
+                        if "overall_difficulty" in st:
+                            try:
+                                da_od = float(st["overall_difficulty"])
+                            except (TypeError, ValueError):
+                                pass
+                    if acr == "MR":
+                        refl = int(st.get("reflection") or 0)
+                        # osu!lazer Mirror: 0 = Horizontal (flip X), 1 = Vertical (flip Y), 2 = Both
+                        if refl in (0, 2):
+                            mirror_x = True
+                        if refl in (1, 2):
+                            mirror_y = True
+                    acronyms.append(acr)
+                    mods_list.append(entry)
+        except Exception:
+            pass
+
+    if not acronyms:
+        m = (mods_str or "").upper().strip()
+        if m and m != "NM":
+            for i in range(0, len(m), 2):
+                tok = m[i : i + 2]
+                if tok:
+                    acronyms.append(tok)
+                    mods_list.append({"acronym": tok})
+            if "MR" in acronyms:
+                mirror_x = True
+
+    acr_set = set(acronyms)
+    return {
+        "mods_list": mods_list,
+        "has_hd": "HD" in acr_set,
+        "has_fl": "FL" in acr_set,
+        "mirror_x": mirror_x,
+        "mirror_y": mirror_y,
+        "da_ar": da_ar,
+        "da_cs": da_cs,
+        "da_od": da_od,
+    }
+
+
+def parse_osu_scene(
+    osu_path: Path,
+    is_hr: bool = False,
+    is_ez: bool = False,
+    da_ar: float | None = None,
+    da_cs: float | None = None,
+    da_od: float | None = None,
+    mirror_x: bool = False,
+    mirror_y: bool = False,
+) -> dict[str, Any]:
     """Parse full beatmap geometry (circles, sliders with exact curves, timing, combo numbers, colors)."""
     cs = 4.0
     od = 8.0
@@ -78,8 +166,11 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
                     hs = int(p[4])
                 except ValueError:
                     continue
-                if is_hr:
+                flip_y = is_hr ^ mirror_y
+                if flip_y:
                     y = 384.0 - y
+                if mirror_x:
+                    x = 512.0 - x
 
                 is_slider = (ot & 2) != 0
                 is_spinner = (ot & 8) != 0
@@ -114,8 +205,10 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
                             if ":" in cp:
                                 cx_s, cy_s = cp.split(":", 1)
                                 cx_v, cy_v = float(cx_s), float(cy_s)
-                                if is_hr:
+                                if flip_y:
                                     cy_v = 384.0 - cy_v
+                                if mirror_x:
+                                    cx_v = 512.0 - cx_v
                                 ctrl.append((cx_v, cy_v))
                         slides = max(1, int(p[6]))
                         pix_len = max(1.0, float(p[7]))
@@ -138,6 +231,14 @@ def parse_osu_scene(osu_path: Path, is_hr: bool = False, is_ez: bool = False) ->
         cs = max(0.0, cs * 0.5)
         od = max(0.0, od * 0.5)
         ar = max(0.0, ar * 0.5)
+
+    # Apply osu!lazer Difficulty Adjust (DA) explicit overrides
+    if da_cs is not None:
+        cs = max(0.0, min(11.0, da_cs))
+    if da_od is not None:
+        od = max(0.0, min(11.0, da_od))
+    if da_ar is not None:
+        ar = max(0.0, min(11.0, da_ar))
 
     radius = max(10.0, 54.4 - 4.48 * cs)
     preempt = 1200.0 + 600.0 * (5.0 - ar) / 5.0 if ar < 5.0 else 1200.0 - 750.0 * (ar - 5.0) / 5.0
@@ -254,7 +355,17 @@ def build_score_scene(conn: sqlite3.Connection, score_id: str) -> dict[str, Any]
         return None
 
     is_hr, is_ez, clock_rate = extract_mod_flags(row["mods"] or "NM", row["mods_raw"] or "")
-    bm_scene = parse_osu_scene(osu_path, is_hr=is_hr, is_ez=is_ez)
+    mod_meta = _parse_mods_metadata(row["mods"] or "NM", row["mods_raw"] or "")
+    bm_scene = parse_osu_scene(
+        osu_path,
+        is_hr=is_hr,
+        is_ez=is_ez,
+        da_ar=mod_meta["da_ar"],
+        da_cs=mod_meta["da_cs"],
+        da_od=mod_meta["da_od"],
+        mirror_x=mod_meta["mirror_x"],
+        mirror_y=mod_meta["mirror_y"],
+    )
     _, frames = parse_osr_frames(osr_path.read_bytes())
 
     # Pack frames into ultra-compact parallel flat arrays for instant JSON transfer & binary search
@@ -344,6 +455,10 @@ def build_score_scene(conn: sqlite3.Connection, score_id: str) -> dict[str, Any]
             "artist": row["artist"] or "",
             "diff_name": row["diff_name"] or "",
             "mods": row["mods"] or "NM",
+            "mods_raw": row["mods_raw"] or "",
+            "mods_list": mod_meta["mods_list"],
+            "has_hd": mod_meta["has_hd"],
+            "has_fl": mod_meta["has_fl"],
             "star_rating": round(float(row["star_rating"] or 0.0), 2),
             "acc": round(float(row["acc"] or 0.0), 2),
             "grade": row["grade"] or "A",

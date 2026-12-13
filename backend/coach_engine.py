@@ -192,7 +192,7 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
             detail.append(f"миссы {d_miss:+.1f}/карту")
         priorities.append({
             "title": f"Вернуть форму в {col_clean}",
-            "text": f"За последнюю неделю здесь просадка ({', '.join(detail) or 'ниже базы'}). Проведи целевую тренировку на комфортных {max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f}★.",
+            "text": f"За последнюю неделю здесь просадка ({', '.join(detail) or 'ниже базы'}). Проведи целевую тренировку на комфортных {max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f} SR.",
             "goal": "streams_push" if "stream" in col_clean else ("reading_tech" if "tech" in col_clean else "aim_control"),
         })
 
@@ -401,13 +401,318 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
     }
 
 
+def _ensure_feedback_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS workout_feedback (
+            md5 TEXT NOT NULL,
+            goal TEXT NOT NULL DEFAULT 'auto',
+            collection TEXT DEFAULT '',
+            vote INTEGER NOT NULL,
+            star_rating REAL DEFAULT 0.0,
+            bpm REAL DEFAULT 0.0,
+            ar REAL DEFAULT 0.0,
+            cs REAL DEFAULT 0.0,
+            od REAL DEFAULT 0.0,
+            length_ms REAL DEFAULT 0.0,
+            creator TEXT DEFAULT '',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (md5, goal)
+        )
+        """
+    )
+
+
+def _load_feedback_profile(conn: sqlite3.Connection, goal: str) -> dict[str, Any]:
+    """Load user's liked & disliked beatmaps and feature profiles for preference-aware recommendations."""
+    _ensure_feedback_table(conn)
+    rows = conn.execute(
+        """
+        SELECT md5, goal, collection, vote, star_rating, bpm, ar, cs, od, length_ms, creator
+        FROM workout_feedback
+        ORDER BY updated_at DESC
+        """
+    ).fetchall()
+
+    votes_for_goal: dict[str, int] = {}
+    disliked_md5s: set[str] = set()
+    disliked_counts: Counter[str] = Counter()
+    liked_feats: list[dict[str, Any]] = []
+    disliked_feats: list[dict[str, Any]] = []
+
+    for r in rows:
+        md5 = r["md5"]
+        v = int(r["vote"])
+        g = r["goal"]
+        if g == goal:
+            votes_for_goal[md5] = v
+            if v < 0:
+                disliked_md5s.add(md5)
+        if v < 0:
+            disliked_counts[md5] += 1
+        feat = {
+            "goal": g,
+            "collection": r["collection"] or "",
+            "sr": float(r["star_rating"] or 0.0),
+            "bpm": float(r["bpm"] or 0.0),
+            "ar": float(r["ar"] or 0.0),
+            "cs": float(r["cs"] or 0.0),
+            "length_ms": float(r["length_ms"] or 0.0),
+            "creator": (r["creator"] or "").lower().strip(),
+            "same_goal": g == goal,
+        }
+        if v > 0:
+            liked_feats.append(feat)
+        elif v < 0 and g == goal:
+            disliked_feats.append(feat)
+
+    # Maps disliked in 2+ goals are globally excluded
+    for md5, cnt in disliked_counts.items():
+        if cnt >= 2:
+            disliked_md5s.add(md5)
+
+    return {
+        "votes_by_md5": votes_for_goal,
+        "disliked_md5s": disliked_md5s,
+        "liked_feats": liked_feats[:60],
+        "disliked_feats": disliked_feats[:60],
+    }
+
+
+def _preference_score(
+    cand: dict[str, Any],
+    liked_feats: list[dict[str, Any]],
+    disliked_feats: list[dict[str, Any]],
+) -> float:
+    """Compute similarity boost (+) to liked maps and penalty (-) for disliked map patterns."""
+    if not liked_feats and not disliked_feats:
+        return 0.0
+    col = cand.get("collection_name") or cand.get("collection") or ""
+    bpm = float(cand.get("bpm") or 0.0)
+    ar = float(cand.get("ar") or 0.0)
+    cs = float(cand.get("cs") or 0.0)
+    length_ms = float(cand.get("length_ms") or 0.0)
+    creator = (cand.get("creator") or "").lower().strip()
+
+    def _sim(f: dict[str, Any]) -> float:
+        s = 0.0
+        if col and f["collection"] == col:
+            s += 1.0
+        if bpm > 0 and f["bpm"] > 0:
+            diff_bpm = abs(bpm - f["bpm"])
+            if diff_bpm <= 12:
+                s += 0.9
+            elif diff_bpm <= 25:
+                s += 0.4
+        if ar > 0 and f["ar"] > 0 and abs(ar - f["ar"]) <= 0.4:
+            s += 0.45
+        if cs > 0 and f["cs"] > 0 and abs(cs - f["cs"]) <= 0.4:
+            s += 0.45
+        if length_ms > 0 and f["length_ms"] > 0:
+            ratio = min(length_ms, f["length_ms"]) / max(length_ms, f["length_ms"])
+            if ratio >= 0.72:
+                s += 0.35
+        if creator and f["creator"] and creator == f["creator"]:
+            s += 0.65
+        return s * (1.35 if f.get("same_goal") else 0.75)
+
+    boost = 0.0
+    if liked_feats:
+        sims = sorted((_sim(f) for f in liked_feats), reverse=True)[:4]
+        boost = sum(sims) / max(1, len(sims))
+
+    penalty = 0.0
+    if disliked_feats:
+        psims = sorted((_sim(f) for f in disliked_feats), reverse=True)[:4]
+        penalty = (sum(psims) / max(1, len(psims))) * 1.15
+
+    return round(boost - penalty, 3)
+
+
+def _query_phase_maps(
+    conn: sqlite3.Connection,
+    collections: list[str],
+    sr_lo: float,
+    sr_hi: float,
+    used: set[str],
+    seen_titles: set[str],
+    recent_md5s: set[str],
+    fb_profile: dict[str, Any],
+    wcfg: dict[str, Any],
+    rng: random.Random,
+    prefer_long: bool = False,
+    target_min: float | None = None,
+    max_count: int | None = None,
+) -> list[dict[str, Any]]:
+    excluded_cols = set(wcfg.get("excluded_collections") or [])
+    active_cols = [c for c in collections if c not in excluded_cols] or collections
+    if not active_cols:
+        return []
+    ph = ",".join("?" for _ in active_cols)
+
+    ar_min, ar_max = wcfg.get("ar_min"), wcfg.get("ar_max")
+    cs_min, cs_max = wcfg.get("cs_min"), wcfg.get("cs_max")
+    bpm_min, bpm_max = wcfg.get("bpm_min"), wcfg.get("bpm_max")
+    len_min_sec, len_max_sec = wcfg.get("len_min_sec"), wcfg.get("len_max_sec")
+
+    len_lo = float(len_min_sec * 1000) if len_min_sec is not None else (180000.0 if prefer_long else 75000.0)
+    len_hi = float(len_max_sec * 1000) if len_max_sec is not None else (480000.0 if prefer_long else 270000.0)
+    if len_hi < len_lo:
+        len_hi = len_lo + 60000.0
+
+    clauses = [
+        f"bc.collection_name IN ({ph})",
+        "b.star_rating BETWEEN ? AND ?",
+        "b.length_ms BETWEEN ? AND ?",
+        "b.total_objects >= 150",
+    ]
+    params: list[Any] = [*active_cols, sr_lo, sr_hi, len_lo, len_hi]
+    if ar_min is not None:
+        clauses.append("b.ar >= ?")
+        params.append(float(ar_min))
+    if ar_max is not None:
+        clauses.append("b.ar <= ?")
+        params.append(float(ar_max))
+    if cs_min is not None:
+        clauses.append("b.cs >= ?")
+        params.append(float(cs_min))
+    if cs_max is not None:
+        clauses.append("b.cs <= ?")
+        params.append(float(cs_max))
+    if bpm_min is not None:
+        clauses.append("b.bpm >= ?")
+        params.append(float(bpm_min))
+    if bpm_max is not None:
+        clauses.append("b.bpm <= ?")
+        params.append(float(bpm_max))
+
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT b.md5, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+               b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
+        FROM beatmap_collections bc
+        JOIN beatmaps b ON b.md5 = bc.md5
+        WHERE {' AND '.join(clauses)}
+        LIMIT 500
+        """,
+        params,
+    ).fetchall()
+
+    disliked = fb_profile.get("disliked_md5s") or set()
+    liked_feats = fb_profile.get("liked_feats") or []
+    disliked_feats = fb_profile.get("disliked_feats") or []
+
+    candidates = [
+        dict(r) for r in rows
+        if r["md5"] not in used and r["md5"] not in disliked and r["md5"] not in recent_md5s
+    ]
+    if len(candidates) < 4:
+        candidates = [
+            dict(r) for r in rows
+            if r["md5"] not in used and r["md5"] not in disliked
+        ]
+
+    # Rank by preference similarity + artwork/online bonus + controlled variety jitter
+    scored_cands: list[tuple[float, dict[str, Any]]] = []
+    for c in candidates:
+        pref = _preference_score(c, liked_feats, disliked_feats)
+        meta_bonus = (0.45 if c["bg_hash"] else 0.0) + (0.25 if (c["online_id"] or 0) > 0 else 0.0)
+        jitter = rng.uniform(0.0, 1.35)
+        scored_cands.append((pref + meta_bonus + jitter, c))
+    scored_cands.sort(key=lambda x: x[0], reverse=True)
+
+    picked: list[dict[str, Any]] = []
+    acc_min = 0.0
+    for _, c in scored_cands:
+        t_key = (c["title"] or "").lower().strip()
+        if t_key in seen_titles:
+            continue
+        seen_titles.add(t_key)
+        used.add(c["md5"])
+        dur_m = max(1.5, float(c["length_ms"] or 150000) / 60000.0)
+        picked.append({
+            "md5": c["md5"],
+            "online_id": c["online_id"],
+            "artist": c["artist"],
+            "title": c["title"],
+            "diff_name": c["diff_name"],
+            "star_rating": round(float(c["star_rating"]), 2),
+            "bpm": round(float(c["bpm"]), 0),
+            "ar": round(float(c["ar"] or 0), 1),
+            "cs": round(float(c["cs"] or 0), 1),
+            "od": round(float(c["od"] or 0), 1),
+            "hp": round(float(c["hp"] or 0), 1),
+            "total_objects": int(c["total_objects"] or 0),
+            "duration_min": round(dur_m, 1),
+            "collection": c["collection_name"],
+        })
+        acc_min += dur_m + 0.6
+        if max_count is not None and len(picked) >= max_count:
+            break
+        if target_min is not None and acc_min >= target_min and len(picked) >= 2:
+            break
+    return picked
+
+
+def _resolve_phase_specs(
+    conn: sqlite3.Connection,
+    goal: str,
+    base_sr: float,
+    wcfg: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], str]:
+    cfg = WORKOUT_GOALS[goal]
+    excluded_cols = set(wcfg.get("excluded_collections") or [])
+    core_cols = list(cfg["core"])
+    auto_reason = cfg["desc"]
+    if goal == "auto":
+        ov = analytics.get_overview(conn, range_days=30)
+        cold = [f["collection"] for f in ov.get("form", []) if f["status"] == "cold" and f["collection"] not in excluded_cols][:2]
+        rusty = [f["collection"] for f in ov.get("neglected", []) if f["collection"] not in excluded_cols][:1]
+        core_cols = list(dict.fromkeys(cold + rusty))
+        if not core_cols:
+            core_cols = [c for c in ("*tech/aim control", "*streams/flow aim", "*tech/slider tech") if c not in excluded_cols] or ["*streams/flow aim"]
+        auto_reason = "Подобрано под просевшие и заброшенные скиллсеты: " + ", ".join(c.lstrip("*") for c in core_cols)
+
+    is_marathon = goal == "consistency"
+    specs = {
+        "warmup": {
+            "title": "1. Разминка",
+            "collections": cfg["warmup"],
+            "sr_lo": base_sr - 1.25,
+            "sr_hi": base_sr - 0.45,
+            "target_sr": f"{base_sr - 1.2:.1f}–{base_sr - 0.5:.1f}",
+            "prefer_long": False,
+            "dur_frac": 0.25,
+        },
+        "core": {
+            "title": "2. Целевая работа",
+            "collections": core_cols,
+            "sr_lo": base_sr - 0.55,
+            "sr_hi": base_sr + 0.25,
+            "target_sr": f"{base_sr - 0.5:.1f}–{base_sr + 0.2:.1f}",
+            "prefer_long": is_marathon,
+            "dur_frac": 0.50,
+        },
+        "push": {
+            "title": "3. Пуш потолка",
+            "collections": cfg["push"],
+            "sr_lo": base_sr + 0.15,
+            "sr_hi": base_sr + 0.95,
+            "target_sr": f"{base_sr + 0.2:.1f}–{base_sr + 0.9:.1f}",
+            "prefer_long": is_marathon,
+            "dur_frac": 0.25,
+        },
+    }
+    return specs, auto_reason
+
+
 def generate_workout(
     conn: sqlite3.Connection,
     goal: str = "auto",
     duration_min: int = 45,
     seed: int | None = None,
 ) -> dict[str, Any]:
-    """Generate a structured 3-phase workout playlist from the user's 27,101 local beatmaps."""
+    """Generate a structured 3-phase workout playlist factoring in user's likes/dislikes & stats."""
     if goal not in WORKOUT_GOALS:
         goal = "auto"
     cfg = WORKOUT_GOALS[goal]
@@ -429,19 +734,8 @@ def generate_workout(
     sr_offset = float(wcfg.get("sr_offset") or 0.0)
     base_sr = max(3.2, min(8.5, raw_sr + sr_offset))
 
-    excluded_cols = set(wcfg.get("excluded_collections") or [])
-
-    # Determine core collections dynamically for "auto" goal
-    core_cols = list(cfg["core"])
-    auto_reason = cfg["desc"]
-    if goal == "auto":
-        ov = analytics.get_overview(conn, range_days=30)
-        cold = [f["collection"] for f in ov.get("form", []) if f["status"] == "cold" and f["collection"] not in excluded_cols][:2]
-        rusty = [f["collection"] for f in ov.get("neglected", []) if f["collection"] not in excluded_cols][:1]
-        core_cols = list(dict.fromkeys(cold + rusty))
-        if not core_cols:
-            core_cols = [c for c in ("*tech/aim control", "*streams/flow aim", "*tech/slider tech") if c not in excluded_cols] or ["*streams/flow aim"]
-        auto_reason = "Подобрано под просевшие/заброшенные скиллсеты: " + ", ".join(c.lstrip("*") for c in core_cols)
+    specs, auto_reason = _resolve_phase_specs(conn, goal, base_sr, wcfg)
+    fb_profile = _load_feedback_profile(conn, goal)
 
     # Avoid maps played in the last fresh_days so workout feels fresh
     fresh_days = int(wcfg.get("fresh_days", 5))
@@ -453,125 +747,31 @@ def generate_workout(
             for r in conn.execute("SELECT DISTINCT md5 FROM scores WHERE date_utc >= ?", (cut_recent,)).fetchall()
         }
 
-    # Optional user-configured stat bounds (None = no filter!)
-    ar_min = wcfg.get("ar_min")
-    ar_max = wcfg.get("ar_max")
-    cs_min = wcfg.get("cs_min")
-    cs_max = wcfg.get("cs_max")
-    bpm_min = wcfg.get("bpm_min")
-    bpm_max = wcfg.get("bpm_max")
-    len_min_sec = wcfg.get("len_min_sec")
-    len_max_sec = wcfg.get("len_max_sec")
-
-    def pick_maps(
-        collections: list[str],
-        sr_lo: float,
-        sr_hi: float,
-        target_min: float,
-        used: set[str],
-        prefer_long: bool = False,
-    ) -> list[dict[str, Any]]:
-        active_cols = [c for c in collections if c not in excluded_cols] or collections
-        if not active_cols:
-            return []
-        ph = ",".join("?" for _ in active_cols)
-        len_lo = float(len_min_sec * 1000) if len_min_sec is not None else (180000.0 if prefer_long else 75000.0)
-        len_hi = float(len_max_sec * 1000) if len_max_sec is not None else (480000.0 if prefer_long else 270000.0)
-        if len_hi < len_lo:
-            len_hi = len_lo + 60000.0
-
-        clauses = [
-            f"bc.collection_name IN ({ph})",
-            "b.star_rating BETWEEN ? AND ?",
-            "b.length_ms BETWEEN ? AND ?",
-            "b.total_objects >= 150",
-        ]
-        params: list[Any] = [*active_cols, sr_lo, sr_hi, len_lo, len_hi]
-        if ar_min is not None:
-            clauses.append("b.ar >= ?")
-            params.append(float(ar_min))
-        if ar_max is not None:
-            clauses.append("b.ar <= ?")
-            params.append(float(ar_max))
-        if cs_min is not None:
-            clauses.append("b.cs >= ?")
-            params.append(float(cs_min))
-        if cs_max is not None:
-            clauses.append("b.cs <= ?")
-            params.append(float(cs_max))
-        if bpm_min is not None:
-            clauses.append("b.bpm >= ?")
-            params.append(float(bpm_min))
-        if bpm_max is not None:
-            clauses.append("b.bpm <= ?")
-            params.append(float(bpm_max))
-
-        rows = conn.execute(
-            f"""
-            SELECT DISTINCT b.md5, b.online_id, b.artist, b.title, b.diff_name, b.star_rating,
-                   b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
-            FROM beatmap_collections bc
-            JOIN beatmaps b ON b.md5 = bc.md5
-            WHERE {' AND '.join(clauses)}
-            LIMIT 450
-            """,
-            params,
-        ).fetchall()
-
-        # Group by md5 (avoid duplicate mapsets by title)
-        candidates = [dict(r) for r in rows if r["md5"] not in used and r["md5"] not in recent_md5s]
-        if len(candidates) < 4:
-            candidates = [dict(r) for r in rows if r["md5"] not in used]
-
-        # Prefer maps with background artwork & online_id
-        rng.shuffle(candidates)
-        candidates.sort(key=lambda c: (bool(c["bg_hash"]), c["online_id"] > 0), reverse=True)
-
-        picked: list[dict[str, Any]] = []
-        seen_titles: set[str] = set()
-        acc_min = 0.0
-        for c in candidates:
-            t_key = (c["title"] or "").lower().strip()
-            if t_key in seen_titles:
-                continue
-            seen_titles.add(t_key)
-            used.add(c["md5"])
-            dur_m = max(1.5, float(c["length_ms"] or 150000) / 60000.0)
-            picked.append({
-                "md5": c["md5"],
-                "online_id": c["online_id"],
-                "artist": c["artist"],
-                "title": c["title"],
-                "diff_name": c["diff_name"],
-                "star_rating": round(float(c["star_rating"]), 2),
-                "bpm": round(float(c["bpm"]), 0),
-                "ar": round(float(c["ar"] or 0), 1),
-                "cs": round(float(c["cs"] or 0), 1),
-                "od": round(float(c["od"] or 0), 1),
-                "hp": round(float(c["hp"] or 0), 1),
-                "total_objects": int(c["total_objects"] or 0),
-                "duration_min": round(dur_m, 1),
-                "collection": c["collection_name"],
-            })
-            acc_min += dur_m + 0.6  # allow brief menu/retry buffer
-            if acc_min >= target_min and len(picked) >= 2:
-                break
-        return picked
-
     used_md5s: set[str] = set()
+    seen_titles: set[str] = set()
     dur = max(20, min(120, int(duration_min)))
-    is_marathon = goal == "consistency"
 
-    warmup = pick_maps(cfg["warmup"], base_sr - 1.25, base_sr - 0.45, dur * 0.25, used_md5s)
-    core = pick_maps(core_cols, base_sr - 0.55, base_sr + 0.25, dur * 0.50, used_md5s, prefer_long=is_marathon)
-    push = pick_maps(cfg["push"], base_sr + 0.15, base_sr + 0.95, dur * 0.25, used_md5s, prefer_long=is_marathon)
+    phases = []
+    all_maps: list[dict[str, Any]] = []
+    for pid in ("warmup", "core", "push"):
+        sp = specs[pid]
+        maps = _query_phase_maps(
+            conn,
+            collections=sp["collections"],
+            sr_lo=sp["sr_lo"],
+            sr_hi=sp["sr_hi"],
+            used=used_md5s,
+            seen_titles=seen_titles,
+            recent_md5s=recent_md5s,
+            fb_profile=fb_profile,
+            wcfg=wcfg,
+            rng=rng,
+            prefer_long=sp["prefer_long"],
+            target_min=dur * sp["dur_frac"],
+        )
+        phases.append({"id": pid, "title": sp["title"], "target_sr": sp["target_sr"], "maps": maps})
+        all_maps.extend(maps)
 
-    phases = [
-        {"id": "warmup", "title": "1. Разминка", "target_sr": f"{base_sr - 1.2:.1f}–{base_sr - 0.5:.1f}★", "maps": warmup},
-        {"id": "core", "title": "2. Целевая работа", "target_sr": f"{base_sr - 0.5:.1f}–{base_sr + 0.2:.1f}★", "maps": core},
-        {"id": "push", "title": "3. Пуш потолка", "target_sr": f"{base_sr + 0.2:.1f}–{base_sr + 0.9:.1f}★", "maps": push},
-    ]
-    all_maps = warmup + core + push
     est_min = round(sum(m["duration_min"] + 0.5 for m in all_maps), 0)
 
     return {
@@ -788,23 +988,23 @@ def _compute_workout_adaptation(
             "prev_rate": None,
             "prev_played": raw_played,
             "prev_completed": raw_comp,
-            "label": "Авто · стандартный баланс (sightread)",
+            "label": "Авто: стандартный баланс (sightread)",
         }
 
     rate = weighted_comp / weighted_played
     rate_pct = round(rate * 100.0)
     if rate < 0.28:
         step = -2
-        lbl = f"Авто · мягче (−2): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+        lbl = f"Авто, мягче (−2): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
     elif rate < 0.48:
         step = -1
-        lbl = f"Авто · мягче (−1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+        lbl = f"Авто, мягче (−1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
     elif rate > 0.82 and raw_played >= 5:
         step = 1
-        lbl = f"Авто · выше (+1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+        lbl = f"Авто, выше (+1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
     else:
         step = 0
-        lbl = f"Авто · оптимальный баланс ({rate_pct}% закрыто в прошлых тренировках)"
+        lbl = f"Авто, оптимальный баланс ({rate_pct}% закрыто в прошлых тренировках)"
 
     return {
         "mode": "auto",
@@ -830,7 +1030,7 @@ def _build_map_challenge(
     col = m.get("collection") or ""
     col_clean = col.lstrip("*")
     obj_cnt = max(150, int(m.get("total_objects") or 0) or int(round(float(m.get("duration_min") or 2.0) * 320)))
-    adapt = adaptation or {"mode": "auto", "step": 0, "label": "Авто · стандартный баланс"}
+    adapt = adaptation or {"mode": "auto", "step": 0, "label": "Авто: стандартный баланс"}
     step = int(adapt.get("step") or 0)
 
     # Select best matching sample from player's own score history
@@ -840,23 +1040,23 @@ def _build_map_challenge(
         s1 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.45]
         if len(s1) >= 12:
             sample = s1
-            basis_scope = f"по {len(s1)} играм в {col_clean} ({max(1.0, sr - 0.45):.1f}–{sr + 0.45:.1f}★)"
+            basis_scope = f"по {len(s1)} играм в {col_clean} ({max(1.0, sr - 0.45):.1f}–{sr + 0.45:.1f} SR)"
         else:
             s2 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.85]
             if len(s2) >= 10:
                 sample = s2
-                basis_scope = f"по {len(s2)} играм в {col_clean} ({max(1.0, sr - 0.85):.1f}–{sr + 0.85:.1f}★)"
+                basis_scope = f"по {len(s2)} играм в {col_clean} ({max(1.0, sr - 0.85):.1f}–{sr + 0.85:.1f} SR)"
 
     if not sample:
         s3 = [h for h in history if abs(h["sr"] - sr) <= 0.35]
         if len(s3) >= 15:
             sample = s3
-            basis_scope = f"по {len(s3)} играм на {max(1.0, sr - 0.35):.1f}–{sr + 0.35:.1f}★"
+            basis_scope = f"по {len(s3)} играм на {max(1.0, sr - 0.35):.1f}–{sr + 0.35:.1f} SR"
         else:
             s4 = [h for h in history if abs(h["sr"] - sr) <= 0.75]
             if len(s4) >= 8:
                 sample = s4
-                basis_scope = f"по {len(s4)} играм на {max(1.0, sr - 0.75):.1f}–{sr + 0.75:.1f}★"
+                basis_scope = f"по {len(s4)} играм на {max(1.0, sr - 0.75):.1f}–{sr + 0.75:.1f} SR"
 
     # Sightread- & cold-hand-calibrated percentiles (targeting ~55-70% completion on solid effort):
     # - warmup: cold hands -> comfortable entry (acc p35 - 0.2%, miss p58, acc cap 98.8%)
@@ -907,15 +1107,15 @@ def _build_map_challenge(
             if new_acc != target_acc or new_miss != max_misses:
                 target_acc, max_misses = new_acc, new_miss
                 kind = "pb_beat"
-                basis += f" · под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
+                basis += f", скорректировано под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
         elif phase_id == "warmup" and pb_acc >= target_acc and pb_miss <= max_misses:
             target_acc = round(min(99.0, pb_acc + 0.1), 1)
             max_misses = min(max_misses, pb_miss)
 
     miss_txt = "FC (без миссов)" if max_misses == 0 else f"не более {max_misses} {'мисса' if max_misses == 1 else 'миссов'}"
-    label = f"≥{target_acc:.1f}% · {miss_txt}"
+    label = f"≥{target_acc:.1f}%, {miss_txt}"
     return {
-        "algo_ver": 3,
+        "algo_ver": 4,
         "challenge_mode": adapt.get("mode", "auto"),
         "adapt_step": step,
         "adapt_label": adapt.get("label", ""),
@@ -949,10 +1149,16 @@ def _annotate_workout_progress(
     base_sr = float(workout.get("base_sr") or 6.0)
     history: list[dict[str, Any]] | None = None
 
+    challenges_changed = False
     adaptation = workout.get("adaptation")
     if not isinstance(adaptation, dict) or adaptation.get("mode") != challenge_mode:
         adaptation = _compute_workout_adaptation(conn, created_at, challenge_mode=challenge_mode)
         workout["adaptation"] = adaptation
+        challenges_changed = True
+    elif isinstance(adaptation.get("label"), str) and "\u00b7" in adaptation["label"]:
+        adaptation["label"] = adaptation["label"].replace(" \u00b7 ", ", ").replace("\u00b7", ",")
+        workout["adaptation"] = adaptation
+        challenges_changed = True
 
     if md5s:
         ph = ",".join("?" for _ in md5s)
@@ -1020,16 +1226,19 @@ def _annotate_workout_progress(
                 attempts_by_md5[r["md5"]].append({
                     "score_id": None,
                     "acc": round(float(r["live_acc"] or 0), 2),
-                    "grade": "✓",
+                    "grade": "PASS",
                     "nmiss": int(r["misses"] or 0),
                     "ur": round(float(r["live_ur"]), 1) if r["live_ur"] is not None else None,
                 })
 
     completed = 0
     played_cnt = 0
-    challenges_changed = False
+    fb_votes = _load_feedback_profile(conn, workout.get("goal") or "auto")["votes_by_md5"]
     for ph_obj in workout.get("phases") or []:
         ph_id = ph_obj.get("id") or "core"
+        if isinstance(ph_obj.get("target_sr"), str) and "\u2605" in ph_obj["target_sr"]:
+            ph_obj["target_sr"] = ph_obj["target_sr"].replace("\u2605", "").strip()
+            challenges_changed = True
         for m in ph_obj.get("maps") or []:
             meta = bm_meta.get(m["md5"])
             if meta:
@@ -1039,16 +1248,20 @@ def _annotate_workout_progress(
                 m["hp"] = meta["hp"]
                 if meta.get("total_objects"):
                     m["total_objects"] = meta["total_objects"]
+            m["vote"] = fb_votes.get(m["md5"], 0)
 
-            # Compute data-driven v3 adaptive challenge (recomputes if mode changed or upgraded from v1/v2)
+            # Compute data-driven v4 adaptive challenge (recomputes if mode changed or upgraded)
             ch = m.get("challenge")
-            if not ch or ch.get("algo_ver") != 3 or ch.get("challenge_mode") != challenge_mode:
+            if not ch or ch.get("algo_ver") != 4 or ch.get("challenge_mode") != challenge_mode:
                 if history is None:
                     history = _load_challenge_history(conn)
                 ch = _build_map_challenge(
                     ph_id, m, base_sr, history, prev_best_by_md5.get(m["md5"]), adaptation=adaptation
                 )
                 m["challenge"] = ch
+                challenges_changed = True
+            elif isinstance(ch.get("adapt_label"), str) and "\u00b7" in ch["adapt_label"]:
+                ch["adapt_label"] = ch["adapt_label"].replace(" \u00b7 ", ", ").replace("\u00b7", ",")
                 challenges_changed = True
 
             t_acc = float(ch["target_acc"])
@@ -1090,6 +1303,9 @@ def _annotate_workout_progress(
 
     workout["completed_maps"] = completed
     workout["played_maps"] = played_cnt
+    workout["total_maps"] = sum(len(ph.get("maps") or []) for ph in (workout.get("phases") or []))
+    workout["md5s"] = [m["md5"] for ph in (workout.get("phases") or []) for m in (ph.get("maps") or [])]
+    workout["estimated_min"] = int(round(sum((m.get("duration_min") or 2.0) + 0.5 for ph in (workout.get("phases") or []) for m in (ph.get("maps") or [])), 0))
     workout["created_at"] = created_at
     workout["export_collection_name"] = wcfg.get("export_collection_name") or "*coach/today"
     workout["highlight"] = {
@@ -1108,6 +1324,169 @@ def _annotate_workout_progress(
         except Exception:
             pass
     return workout
+
+
+def record_workout_feedback(
+    conn: sqlite3.Connection,
+    md5: str,
+    goal: str = "auto",
+    duration_min: int = 45,
+    vote: int = 1,
+    collection: str = "",
+) -> dict[str, Any]:
+    """Record like (+1), dislike (-1), or clear (0) for a workout map.
+    Dislike immediately removes the map from today's active workout and influences future picks."""
+    if goal not in WORKOUT_GOALS:
+        goal = "auto"
+    dur = max(20, min(120, int(duration_min)))
+    _ensure_feedback_table(conn)
+    _ensure_active_workouts_table(conn)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    existing = conn.execute(
+        "SELECT vote FROM workout_feedback WHERE md5 = ? AND goal = ?",
+        (md5, goal),
+    ).fetchone()
+    # Clicking like again toggles it off cleanly
+    final_vote = 0 if (vote == 1 and existing and int(existing["vote"]) == 1) else int(vote)
+
+    if final_vote == 0:
+        with conn:
+            conn.execute("DELETE FROM workout_feedback WHERE md5 = ? AND goal = ?", (md5, goal))
+    else:
+        bm = conn.execute(
+            "SELECT star_rating, bpm, ar, cs, od, length_ms, creator FROM beatmaps WHERE md5 = ?",
+            (md5,),
+        ).fetchone()
+        with conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO workout_feedback (
+                    md5, goal, collection, vote, star_rating, bpm, ar, cs, od, length_ms, creator, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    md5,
+                    goal,
+                    collection or "",
+                    1 if final_vote > 0 else -1,
+                    float(bm["star_rating"] or 0.0) if bm else 0.0,
+                    float(bm["bpm"] or 0.0) if bm else 0.0,
+                    float(bm["ar"] or 0.0) if bm else 0.0,
+                    float(bm["cs"] or 0.0) if bm else 0.0,
+                    float(bm["od"] or 0.0) if bm else 0.0,
+                    float(bm["length_ms"] or 0.0) if bm else 0.0,
+                    str(bm["creator"] or "") if bm else "",
+                    now_iso,
+                ),
+            )
+
+    today_local = datetime.now().date().isoformat()
+    wkey = f"{today_local}:{goal}:{dur}"
+    row = conn.execute(
+        "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
+        (wkey,),
+    ).fetchone()
+
+    removed = False
+    if row and final_vote < 0:
+        saved = json.loads(row["workout_json"])
+        for ph_obj in saved.get("phases") or []:
+            before_n = len(ph_obj.get("maps") or [])
+            ph_obj["maps"] = [m for m in (ph_obj.get("maps") or []) if m.get("md5") != md5]
+            if len(ph_obj["maps"]) < before_n:
+                removed = True
+        saved["md5s"] = [m["md5"] for ph in (saved.get("phases") or []) for m in (ph.get("maps") or [])]
+        saved["total_maps"] = len(saved["md5s"])
+        with conn:
+            conn.execute(
+                "UPDATE active_workouts SET workout_json = ? WHERE workout_key = ?",
+                (json.dumps(saved, ensure_ascii=False), wkey),
+            )
+
+    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False)
+    return {"ok": True, "vote": final_vote, "removed": removed, "workout": workout}
+
+
+def expand_workout_pool(
+    conn: sqlite3.Connection,
+    goal: str = "auto",
+    duration_min: int = 45,
+    phase_id: str | None = None,
+    count: int = 2,
+) -> dict[str, Any]:
+    """Append additional fresh maps to today's workout without touching existing maps or progress."""
+    if goal not in WORKOUT_GOALS:
+        goal = "auto"
+    dur = max(20, min(120, int(duration_min)))
+    cnt = max(1, min(6, int(count)))
+
+    workout = get_or_create_workout(conn, goal=goal, duration_min=dur, refresh=False)
+    today_local = datetime.now().date().isoformat()
+    wkey = f"{today_local}:{goal}:{dur}"
+    row = conn.execute(
+        "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
+        (wkey,),
+    ).fetchone()
+    if not row:
+        return {"ok": True, "added": 0, "workout": workout}
+
+    saved = json.loads(row["workout_json"])
+    created_at = row["created_at"]
+    wcfg = get_settings()["workout"]
+    base_sr = float(saved.get("base_sr") or 6.0)
+    specs, _ = _resolve_phase_specs(conn, goal, base_sr, wcfg)
+    fb_profile = _load_feedback_profile(conn, goal)
+
+    used_md5s = {m["md5"] for ph in (saved.get("phases") or []) for m in (ph.get("maps") or []) if m.get("md5")}
+    seen_titles = {(m.get("title") or "").lower().strip() for ph in (saved.get("phases") or []) for m in (ph.get("maps") or [])}
+
+    fresh_days = int(wcfg.get("fresh_days", 5))
+    recent_md5s: set[str] = set()
+    if fresh_days > 0:
+        cut_recent = (datetime.now(timezone.utc) - timedelta(days=fresh_days)).isoformat()
+        recent_md5s = {
+            r["md5"]
+            for r in conn.execute("SELECT DISTINCT md5 FROM scores WHERE date_utc >= ?", (cut_recent,)).fetchall()
+        }
+
+    rng = random.Random()
+    target_phases = [phase_id] if phase_id in ("warmup", "core", "push") else ["warmup", "core", "push"]
+    per_phase_cnt = cnt if phase_id in ("warmup", "core", "push") else max(1, cnt // 2)
+
+    added_total = 0
+    for ph_obj in saved.get("phases") or []:
+        pid = ph_obj.get("id")
+        if pid not in target_phases or pid not in specs:
+            continue
+        sp = specs[pid]
+        new_maps = _query_phase_maps(
+            conn,
+            collections=sp["collections"],
+            sr_lo=sp["sr_lo"],
+            sr_hi=sp["sr_hi"],
+            used=used_md5s,
+            seen_titles=seen_titles,
+            recent_md5s=recent_md5s,
+            fb_profile=fb_profile,
+            wcfg=wcfg,
+            rng=rng,
+            prefer_long=sp["prefer_long"],
+            max_count=per_phase_cnt,
+        )
+        if new_maps:
+            ph_obj["maps"] = list(ph_obj.get("maps") or []) + new_maps
+            added_total += len(new_maps)
+
+    saved["md5s"] = [m["md5"] for ph in (saved.get("phases") or []) for m in (ph.get("maps") or [])]
+    saved["total_maps"] = len(saved["md5s"])
+    annotated = _annotate_workout_progress(conn, saved, created_at, workout_key=wkey)
+    with conn:
+        conn.execute(
+            "UPDATE active_workouts SET workout_json = ? WHERE workout_key = ?",
+            (json.dumps(annotated, ensure_ascii=False), wkey),
+        )
+    return {"ok": True, "added": added_total, "workout": annotated}
 
 
 def get_or_create_workout(

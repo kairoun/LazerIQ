@@ -1251,9 +1251,10 @@ body {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 7px;
 }
 .wo-goal-pill {
+  display: inline-flex; align-items: center; gap: 5px;
   font-size: 12px; font-weight: 700; color: #f6dc8d;
   background: rgba(222, 178, 76, 0.15); border: 1px solid rgba(222, 178, 76, 0.38);
-  border-radius: 5px; padding: 2px 8px;
+  border-radius: 5px; padding: 3px 8px;
 }
 .wo-goal-pill.completed {
   color: #b5ea86; background: rgba(130, 196, 76, 0.16); border-color: rgba(130, 196, 76, 0.4);
@@ -1308,6 +1309,157 @@ body {
   flex: 1 1 auto;
   min-height: 120px;
   max-height: none;
+}
+
+/* ---------- VECTOR UI ICONS, MOD BADGES, FEEDBACK & CLEAN META ROWS ---------- */
+.ui-ic {
+  display: inline-block;
+  vertical-align: -0.15em;
+  flex-shrink: 0;
+}
+.ui-star {
+  color: #f6b2d0;
+  margin-left: 2px;
+  vertical-align: -0.1em;
+}
+.inline-sr {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.btn-with-ic {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rh-pp {
+  color: var(--accent);
+  margin-left: 8px;
+}
+.wo-stat.sr {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Clean spacing-based metadata rows (zero middle-dot separators) */
+.meta-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  vertical-align: middle;
+}
+.meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Original Vector Mod Badges */
+.mod-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+.mod-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  line-height: 1.2;
+  background: var(--mb-bg, #2e293b);
+  border: 1px solid var(--mb-bd, #8a82a3);
+  color: var(--mb-fg, #e6e1f2);
+  white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.mod-badge svg {
+  flex-shrink: 0;
+}
+.mod-badge.mod-nm {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.mod-badges.compact .mod-badge {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  gap: 3px;
+}
+.mod-badges.compact .mod-badge svg {
+  width: 11px;
+  height: 11px;
+}
+.mod-spd {
+  font-size: 10px;
+  opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Coach Workout Feedback (Like / Dislike) & Pool Expansion */
+.wp-head-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.btn-expand-phase {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  border-radius: 7px;
+}
+.wo-expand-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+.wo-fb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.wo-fb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: rgba(20, 17, 27, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
+}
+.wo-fb-btn:hover {
+  transform: translateY(-1px);
+}
+.wo-fb-btn.like:hover,
+.wo-fb-btn.like.active {
+  color: #b5ea86;
+  background: rgba(130, 196, 76, 0.22);
+  border-color: rgba(130, 196, 76, 0.55);
+}
+.wo-fb-btn.dislike:hover {
+  color: #f4a1a1;
+  background: rgba(222, 110, 110, 0.22);
+  border-color: rgba(222, 110, 110, 0.55);
 }
 
 @media (max-width: 1080px) {

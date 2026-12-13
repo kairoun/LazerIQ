@@ -145,6 +145,21 @@ class ExportCollectionRequest(BaseModel):
     collection_name: str = "*coach/today"
 
 
+class WorkoutFeedbackRequest(BaseModel):
+    md5: str
+    goal: str = "auto"
+    duration_min: int = 45
+    vote: int  # 1 = like, -1 = dislike, 0 = clear
+    collection: str = ""
+
+
+class WorkoutExpandRequest(BaseModel):
+    goal: str = "auto"
+    duration_min: int = 45
+    phase_id: str | None = None
+    count: int = 2
+
+
 @app.get("/api/coach/status")
 def api_coach_status() -> dict[str, Any]:
     return {
@@ -211,6 +226,37 @@ def api_coach_workout(
 def api_coach_export_collection(req: ExportCollectionRequest) -> dict[str, Any]:
     name = (req.collection_name or "").strip() or None
     return coach_engine.export_collection_to_realm(req.md5s, collection_name=name)
+
+
+@app.post("/api/coach/workout/feedback")
+def api_coach_workout_feedback(req: WorkoutFeedbackRequest) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return coach_engine.record_workout_feedback(
+            conn,
+            md5=req.md5,
+            goal=req.goal,
+            duration_min=req.duration_min,
+            vote=req.vote,
+            collection=req.collection,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/coach/workout/expand")
+def api_coach_workout_expand(req: WorkoutExpandRequest) -> dict[str, Any]:
+    conn = get_conn()
+    try:
+        return coach_engine.expand_workout_pool(
+            conn,
+            goal=req.goal,
+            duration_min=req.duration_min,
+            phase_id=req.phase_id,
+            count=req.count,
+        )
+    finally:
+        conn.close()
 
 
 # ---------- SETTINGS & PORTABILITY MAINTENANCE ----------

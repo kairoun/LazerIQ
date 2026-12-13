@@ -162,6 +162,22 @@ CREATE TABLE IF NOT EXISTS active_workouts (
     workout_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS workout_feedback (
+    md5 TEXT NOT NULL,
+    goal TEXT NOT NULL DEFAULT 'auto',
+    collection TEXT DEFAULT '',
+    vote INTEGER NOT NULL,
+    star_rating REAL DEFAULT 0.0,
+    bpm REAL DEFAULT 0.0,
+    ar REAL DEFAULT 0.0,
+    cs REAL DEFAULT 0.0,
+    od REAL DEFAULT 0.0,
+    length_ms REAL DEFAULT 0.0,
+    creator TEXT DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (md5, goal)
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_date ON scores(date_utc);
 CREATE INDEX IF NOT EXISTS idx_scores_md5 ON scores(md5);
 CREATE INDEX IF NOT EXISTS idx_scores_session ON scores(session_id);

@@ -421,7 +421,10 @@
   }
 
   // ---------- AUTHENTIC OSU! PLAYFIELD RENDERER ----------
-  function drawSceneFrame(ctx, w, h, scene, skinEntry, playerCfg, curTimeMs, bgImg, activeErr) {
+  function drawSceneFrame(ctx, w, h, scene, skinEntry, playerCfg, curTimeMs, bgImg, activeErr, modOpts = {}) {
+    const hdActive = !!(scene.score?.has_hd && !modOpts.disableHd);
+    const flActive = !!(scene.score?.has_fl && !modOpts.disableFl);
+
     ctx.save();
     ctx.clearRect(0, 0, w, h);
 
@@ -563,27 +566,48 @@
 
     // 3. Draw objects in REVERSE order (earliest object on top)
     for (let vi = visible.length - 1; vi >= 0; vi--) {
-      const { o } = visible[vi];
+      const { idx: objIdx, o } = visible[vi];
       if (o.k === 2) continue;
 
       const rgb = palette[o.col % palette.length];
       let alpha = 1.0;
+      let sliderBodyAlpha = 1.0;
       let hitScale = 1.0;
 
-      if (curTimeMs < o.t) {
-        alpha = clamp((curTimeMs - (o.t - preempt)) / Math.max(1, fadeIn), 0, 1);
-      } else if (curTimeMs > o.e) {
-        const after = (curTimeMs - o.e) / fadeOut;
-        alpha = clamp(1 - after, 0, 1);
-        hitScale = 1 + after * 0.25;
+      if (hdActive) {
+        const hdFadeIn = Math.max(1, preempt * 0.4);
+        const hdFadeOutStart = o.t - preempt + hdFadeIn; // o.t - 0.6 * preempt
+        const hdCircleFadeOut = Math.max(1, preempt * 0.3); // vanishes by o.t - 0.3 * preempt
+        if (curTimeMs < hdFadeOutStart) {
+          alpha = clamp((curTimeMs - (o.t - preempt)) / hdFadeIn, 0, 1);
+          sliderBodyAlpha = alpha;
+        } else {
+          alpha = clamp(1 - (curTimeMs - hdFadeOutStart) / hdCircleFadeOut, 0, 1);
+          if (o.k === 1) {
+            const bodyDur = Math.max(1, o.e - hdFadeOutStart);
+            sliderBodyAlpha = clamp(1 - (curTimeMs - hdFadeOutStart) / bodyDur, 0, 1);
+          } else {
+            sliderBodyAlpha = alpha;
+          }
+        }
+      } else {
+        if (curTimeMs < o.t) {
+          alpha = clamp((curTimeMs - (o.t - preempt)) / Math.max(1, fadeIn), 0, 1);
+        } else if (curTimeMs > o.e) {
+          const after = (curTimeMs - o.e) / fadeOut;
+          alpha = clamp(1 - after, 0, 1);
+          hitScale = 1 + after * 0.25;
+        }
+        sliderBodyAlpha = alpha;
       }
-      if (alpha <= 0.01) continue;
+      const isSliderActiveNow = o.k === 1 && curTimeMs >= o.t && curTimeMs <= o.e;
+      if (alpha <= 0.01 && sliderBodyAlpha <= 0.01 && !isSliderActiveNow) continue;
 
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = sliderBodyAlpha;
 
       // 3a. Slider body (authentic sleek osu! border thickness & skin colours)
-      if (o.k === 1 && o.pts && o.pts.length >= 2) {
+      if (o.k === 1 && sliderBodyAlpha > 0.01 && o.pts && o.pts.length >= 2) {
         const snakeFrac = (playerCfg.snaking_sliders !== false && curTimeMs < o.t)
           ? clamp((curTimeMs - (o.t - preempt)) / Math.max(1, fadeIn * 0.85), 0.05, 1)
           : 1.0;
@@ -632,9 +656,9 @@
       }
 
       // 3b. Hit circle or Slider head (with exact osuScale & HitCircleOverlayAboveNumber)
-      const showHead = o.k === 0 || curTimeMs <= o.t + 160;
+      const showHead = alpha > 0.01 && (o.k === 0 || curTimeMs <= o.t + 160);
       if (showHead) {
-        const headAlpha = o.k === 1 && curTimeMs > o.t
+        const headAlpha = o.k === 1 && curTimeMs > o.t && !hdActive
           ? clamp(1 - (curTimeMs - o.t) / 160, 0, 1) * alpha
           : alpha;
         ctx.save();
@@ -643,7 +667,7 @@
         const drawR = R * (o.k === 0 ? hitScale : 1.0);
 
         // Optional hit lighting
-        if (playerCfg.hit_lighting !== false && curTimeMs >= o.t && curTimeMs <= o.t + 180) {
+        if (!hdActive && playerCfg.hit_lighting !== false && curTimeMs >= o.t && curTimeMs <= o.t + 180) {
           const lp = (curTimeMs - o.t) / 180;
           const grad = ctx.createRadialGradient(o.x, o.y, drawR * 0.2, o.x, o.y, drawR * (1.4 + lp * 0.55));
           grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.32 * (1 - lp)).toFixed(2)})`);
@@ -690,8 +714,9 @@
           if (curTimeMs <= o.t + 60) drawComboDigits(o, curScale);
         }
 
-        // Approach circle (uses exact native osuScale * apScale!)
-        if (curTimeMs < o.t) {
+        // Approach circle (uses exact native osuScale * apScale; Hidden hides approach circles except very 1st object)
+        const showApproach = curTimeMs < o.t && (!hdActive || objIdx === 0);
+        if (showApproach) {
           const apFrac = clamp((o.t - curTimeMs) / preempt, 0, 1);
           const apScale = 1.0 + apFrac * 2.55;
           const apSprite = skinEntry ? getTintedSprite(skinEntry, "approachcircle", rgb) : null;
@@ -709,8 +734,10 @@
         ctx.restore();
       }
 
-      // 3c. Active Sliderball + Skin SliderFollowCircle
-      if (o.k === 1 && curTimeMs >= o.t && curTimeMs <= o.e && o.pts && o.pts.length >= 2) {
+      // 3c. Active Sliderball + Skin SliderFollowCircle (remains visible during hold even under HD!)
+      if (isSliderActiveNow && o.pts && o.pts.length >= 2) {
+        ctx.save();
+        ctx.globalAlpha = 1.0;
         const spanDur = Math.max(1, (o.e - o.t) / Math.max(1, o.sl));
         const prog = (curTimeMs - o.t) / spanDur;
         const spanIdx = Math.floor(prog);
@@ -745,6 +772,7 @@
           ctx.lineWidth = 3;
           ctx.stroke();
         }
+        ctx.restore();
       }
 
       ctx.restore();
@@ -766,6 +794,31 @@
         curX = fr.x[idx - 1] + (fr.x[idx] - fr.x[idx - 1]) * f;
         curY = fr.y[idx - 1] + (fr.y[idx] - fr.y[idx - 1]) * f;
         curK = fr.k[idx - 1];
+      }
+
+      // 4.0 Flashlight darkness spotlight centered on cursor (drawn over objects, under coach overlay & cursor)
+      if (flActive) {
+        ctx.save();
+        const hudPre = scene._hudTimeline || [];
+        let cCombo = 0;
+        if (hudPre.length) {
+          let loC = 0, hiC = hudPre.length;
+          while (loC < hiC) {
+            const mC = (loC + hiC) >>> 1;
+            if (hudPre[mC].t <= curTimeMs) loC = mC + 1;
+            else hiC = mC;
+          }
+          if (loC > 0) cCombo = hudPre[loC - 1].combo || 0;
+        }
+        const flMult = cCombo < 100 ? 1.0 : (cCombo < 200 ? 0.8 : 0.65);
+        const flR = 138 * flMult;
+        const grad = ctx.createRadialGradient(curX, curY, flR * 0.42, curX, curY, flR);
+        grad.addColorStop(0, "rgba(0, 0, 0, 0)");
+        grad.addColorStop(0.68, "rgba(0, 0, 0, 0.52)");
+        grad.addColorStop(1, "rgba(0, 0, 0, 0.985)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(-640, -480, 1920, 1440);
+        ctx.restore();
       }
 
       // 4a. Coach trajectory ribbon + click markers
@@ -958,6 +1011,14 @@
       ctx.restore();
     }
 
+    // 5b. Vector Mod Badges top-right below Accuracy %
+    if (typeof window.drawCanvasModBadges === "function" && scene.score?.mods_list?.length) {
+      const disabledSet = new Set();
+      if (modOpts.disableHd) disabledSet.add("HD");
+      if (modOpts.disableFl) disabledSet.add("FL");
+      window.drawCanvasModBadges(ctx, scene.score.mods_list, w - padX, padY + Math.round(32 * uiScale), uiScale, disabledSet);
+    }
+
     const hud = scene._hudTimeline;
     if (hud && hud.length > 0) {
       let loH = 0, hiH = hud.length;
@@ -1090,6 +1151,8 @@
       this.focusTimeMs = 0;
       this.activeErrIdx = -1;
       this.muted = false;
+      this.disableHd = false;
+      this.disableFl = false;
       this._rafId = null;
       this._lastPerf = 0;
       this._boundKeyDown = this._onKeyDown.bind(this);
@@ -1169,6 +1232,8 @@
 
       await this.loadPlayerSettings();
       this.speed = Number(this.playerCfg.default_speed || 0.5);
+      this.disableHd = false;
+      this.disableFl = false;
 
       const [scene, skin] = await Promise.all([
         this._fetchScene(scoreId),
@@ -1257,9 +1322,14 @@
     _syncHeaderAndTicks() {
       const s = this.scene.score;
       const m = this.scene.meta;
+      const ic = window.UI_ICONS;
       document.getElementById("plTitle").textContent = `${s.title} [${s.diff_name}]`;
-      document.getElementById("plSub").textContent =
-        `+${s.mods} · ${s.star_rating}★ · AR ${m.ar} · CS ${m.cs} · OD ${m.od} · ${s.acc}% · ${s.ur ?? "—"} UR`;
+      const modHtml = typeof window.renderModBadges === "function"
+        ? window.renderModBadges(s.mods_list || s.mods, s.mods_raw, { compact: true, showNm: true })
+        : "";
+      const starIc = ic ? ic.star(11) : "";
+      document.getElementById("plSub").innerHTML =
+        `<span class="meta-row">${modHtml}<span class="meta-item meta-sr">${s.star_rating}${starIc}</span><span class="meta-item">AR ${m.ar}</span><span class="meta-item">CS ${m.cs}</span><span class="meta-item">OD ${m.od}</span><span class="meta-item">${s.acc}%</span><span class="meta-item">${s.ur ?? "—"} UR</span></span>`;
 
       const tickBox = document.getElementById("plErrorTicks");
       const dur = Math.max(1, m.duration_ms || 1);
@@ -1267,7 +1337,7 @@
       if (tickBox) {
         tickBox.innerHTML = errs.map((e, i) => {
           const left = clamp((e.time_ms / dur) * 100, 0, 100);
-          return `<div class="pl-tick ${i === this.activeErrIdx ? "active" : ""}" style="left:${left.toFixed(2)}%" data-err-idx="${i}" title="${fmtMs(e.time_ms)} · ${SUBTYPE_RU[e.subtype] || e.subtype}"></div>`;
+          return `<div class="pl-tick ${i === this.activeErrIdx ? "active" : ""}" style="left:${left.toFixed(2)}%" data-err-idx="${i}" title="${fmtMs(e.time_ms)} — ${SUBTYPE_RU[e.subtype] || e.subtype}"></div>`;
         }).join("");
         tickBox.querySelectorAll(".pl-tick").forEach(el => {
           el.addEventListener("click", ev => {
@@ -1280,17 +1350,49 @@
     }
 
     _syncButtons() {
+      const ic = window.UI_ICONS;
       const btnPlay = document.getElementById("plPlayBtn");
-      if (btnPlay) btnPlay.textContent = this.playing ? "⏸ Пауза" : "▶ Старт";
+      if (btnPlay) {
+        btnPlay.innerHTML = this.playing
+          ? `${ic ? ic.pause(13) : ""}<span>Пауза</span>`
+          : `${ic ? ic.play(13) : ""}<span>Старт</span>`;
+      }
 
       document.querySelectorAll("#plSpeedGroup .seg-btn").forEach(b => {
         b.classList.toggle("active", Math.abs(Number(b.dataset.speed) - this.speed) < 0.01);
       });
+
+      const hdBtn = document.getElementById("plToggleHd");
+      if (hdBtn) {
+        const hasHd = !!this.scene?.score?.has_hd;
+        hdBtn.classList.toggle("hidden", !hasHd);
+        if (hasHd) {
+          hdBtn.classList.toggle("active", !this.disableHd);
+          hdBtn.innerHTML = this.disableHd
+            ? `${ic ? ic.eye(14) : ""}<span>HD выкл (NM)</span>`
+            : `${ic ? ic.eyeOff(14) : ""}<span>HD вкл</span>`;
+        }
+      }
+
+      const flBtn = document.getElementById("plToggleFl");
+      if (flBtn) {
+        const hasFl = !!this.scene?.score?.has_fl;
+        flBtn.classList.toggle("hidden", !hasFl);
+        if (hasFl) {
+          flBtn.classList.toggle("active", !this.disableFl);
+          flBtn.innerHTML = this.disableFl
+            ? `${ic ? ic.eye(14) : ""}<span>FL выкл</span>`
+            : `${ic ? ic.eyeOff(14) : ""}<span>FL вкл</span>`;
+        }
+      }
+
       const ovBtn = document.getElementById("plToggleCoach");
       if (ovBtn) ovBtn.classList.toggle("active", this.playerCfg.coach_overlay !== false);
       const muteBtn = document.getElementById("plToggleMute");
       if (muteBtn) {
-        muteBtn.textContent = this.muted ? "🔇 Звук выкл" : "🔊 Звук";
+        muteBtn.innerHTML = this.muted
+          ? `${ic ? ic.volumeOff(14) : ""}<span>Звук выкл</span>`
+          : `${ic ? ic.volumeOn(14) : ""}<span>Звук</span>`;
         muteBtn.classList.toggle("active", !this.muted);
       }
 
@@ -1299,7 +1401,7 @@
       if (errBadge) {
         if (this.activeErrIdx >= 0 && errs[this.activeErrIdx]) {
           const e = errs[this.activeErrIdx];
-          errBadge.textContent = `Ошибка ${this.activeErrIdx + 1}/${errs.length} · ${fmtMs(e.time_ms)} (${SUBTYPE_RU[e.subtype] || e.subtype})`;
+          errBadge.textContent = `Ошибка ${this.activeErrIdx + 1}/${errs.length} — ${fmtMs(e.time_ms)} (${SUBTYPE_RU[e.subtype] || e.subtype})`;
           errBadge.classList.remove("hidden");
         } else {
           errBadge.classList.add("hidden");
@@ -1502,7 +1604,11 @@
       const activeErr = (this.activeErrIdx >= 0 && errs[this.activeErrIdx])
         ? errs[this.activeErrIdx]
         : errs.find(e => Math.abs(e.time_ms - this.curTimeMs) <= 420) || null;
-      drawSceneFrame(ctx, tw, th, this.scene, this.skinEntry, this.playerCfg, this.curTimeMs, this.bgImg, activeErr);
+      drawSceneFrame(
+        ctx, tw, th, this.scene, this.skinEntry, this.playerCfg,
+        this.curTimeMs, this.bgImg, activeErr,
+        { disableHd: this.disableHd, disableFl: this.disableFl }
+      );
     }
 
     _onKeyDown(ev) {
@@ -1588,11 +1694,31 @@
     document.querySelectorAll("#plSpeedGroup .seg-btn").forEach(btn => {
       btn.addEventListener("click", () => player.setSpeed(Number(btn.dataset.speed)));
     });
+    document.getElementById("plToggleHd")?.addEventListener("click", () => {
+      player.disableHd = !player.disableHd;
+      player._syncButtons();
+      player._renderOnce();
+    });
+    document.getElementById("plToggleFl")?.addEventListener("click", () => {
+      player.disableFl = !player.disableFl;
+      player._syncButtons();
+      player._renderOnce();
+    });
     document.getElementById("plToggleCoach")?.addEventListener("click", () => {
       player.playerCfg.coach_overlay = !player.playerCfg.coach_overlay;
       player._syncButtons();
       player._renderOnce();
     });
+    const ic = window.UI_ICONS;
+    if (ic) {
+      const setBtn = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+      setBtn("plReplayMoment", `${ic.replay(13)}<span>Повтор</span>`);
+      setBtn("plPrevErr", `${ic.prev(13)}<span>Пред. мисс</span>`);
+      setBtn("plNextErr", `<span>След. мисс</span>${ic.next(13)}`);
+      setBtn("plOpenSkinSettings", `${ic.settings(14)}<span>Скин</span>`);
+      setBtn("plOpenInGame", `${ic.play(12)}<span>В игру</span>`);
+      setBtn("plCloseBtn", ic.x(16));
+    }
     document.getElementById("plToggleMute")?.addEventListener("click", () => {
       player.muted = !player.muted;
       if (player.musicGain) {

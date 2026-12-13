@@ -55,6 +55,19 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
 }
 
+function uiIcon(name, size) {
+  return window.UI_ICONS && typeof window.UI_ICONS[name] === "function" ? window.UI_ICONS[name](size) : "";
+}
+
+function modBadgesHtml(mods, modsRaw, opts = {}) {
+  return typeof window.renderModBadges === "function" ? window.renderModBadges(mods, modsRaw, opts) : "";
+}
+
+function metaRowHtml(parts) {
+  const clean = (parts || []).filter(p => p !== null && p !== undefined && p !== "");
+  return `<span class="meta-row">${clean.map(p => `<span class="meta-item">${p}</span>`).join("")}</span>`;
+}
+
 function fmtDateTime(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -158,7 +171,7 @@ function renderStatChips(m, opts = {}) {
   const arWarn = ar != null && warnArBelow != null && ar < warnArBelow ? " warn" : "";
   const csWarn = cs != null && ((warnCsAbove != null && cs >= warnCsAbove) || (warnCsBelow != null && cs <= warnCsBelow)) ? " warn" : "";
   const chips = [];
-  if (sr != null && sr > 0 && !opts.hideSr) chips.push(`<span class="wo-stat sr">${sr.toFixed(2)}★</span>`);
+  if (sr != null && sr > 0 && !opts.hideSr) chips.push(`<span class="wo-stat sr">${sr.toFixed(2)}${uiIcon("star", 11)}</span>`);
   if (bpm != null) chips.push(`<span class="wo-stat">${bpm} BPM</span>`);
   if (ar != null) chips.push(`<span class="wo-stat${arWarn}">AR ${ar.toFixed(1).replace(/\.0$/, "")}</span>`);
   if (cs != null) chips.push(`<span class="wo-stat${csWarn}">CS ${cs.toFixed(1).replace(/\.0$/, "")}</span>`);
@@ -432,7 +445,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
         <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
         <div class="ct-row"><span>Миссов / карту</span><strong style="color:#de6e6e">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
         <div class="ct-row"><span>S-рангов</span><strong>${b.s_rate != null ? b.s_rate + "%" : "—"}</strong></div>
-        <div class="ct-row"><span>Средний SR</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + "★" : "—"}</strong></div>
+        <div class="ct-row"><span>Средний SR</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
         <div class="ct-row"><span>Средний UR</span><strong style="color:#5ea9e6">${b.avg_ur ?? "—"}</strong></div>
       `;
       showChartTooltip(html, ev);
@@ -493,7 +506,7 @@ function renderDriftChart(container, drift) {
         .sort((a, b) => Number(d[b]) - Number(d[a]))
         .map(f => `<div class="ct-row"><span><i class="swatch" style="background:${FAM_COLORS[f]}"></i>${famRu[f]}</span><strong>${d[f]}%</strong></div>`)
         .join("");
-      showChartTooltip(`<div class="ct-title">${esc(d.period)} · ${d.total} тегов</div>${rows}`, ev);
+      showChartTooltip(`<div class="ct-title">${esc(d.period)} (${d.total} тегов)</div>${rows}`, ev);
     });
     rect.addEventListener("mousemove", positionChartTooltip);
     rect.addEventListener("mouseleave", hideChartTooltip);
@@ -576,7 +589,11 @@ function renderFormCards() {
         </div>
         <div class="fc-bar"><div class="fc-bar-fill" style="width:${barW.toFixed(0)}%;background:${barColor}"></div></div>
         <div class="fc-foot">
-          <span>${f.recent.plays} игр · ${sr != null ? sr.toFixed(2) + "★" : "—"}${sRate != null ? ` · S ${Math.round(sRate)}%` : ""}</span>
+          ${metaRowHtml([
+            `${f.recent.plays} игр`,
+            sr != null ? `<span class="inline-sr">${sr.toFixed(2)}${uiIcon("star", 11)}</span>` : "—",
+            sRate != null ? `S ${Math.round(sRate)}%` : "",
+          ])}
           <span>${f.days_idle === 0 ? "сегодня" : f.days_idle + "д назад"}</span>
         </div>
       </div>
@@ -597,7 +614,7 @@ async function loadOverview() {
   const p = data.profile;
   if (p) {
     document.getElementById("playerName").textContent = p.username;
-    document.getElementById("profileRankPill").textContent = `#${p.global_rank.toLocaleString()} • ${p.country_code} #${p.country_rank}`;
+    document.getElementById("profileRankPill").textContent = `#${p.global_rank.toLocaleString()} (${p.country_code} #${p.country_rank})`;
     document.getElementById("profilePpText").textContent = `${Math.round(p.pp).toLocaleString()} pp`;
   }
 
@@ -614,8 +631,13 @@ async function loadOverview() {
     ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
     : "Вся история";
   const ps = data.period_summary || {};
-  const summaryBit = ps.avg_acc != null ? ` · ср. ${ps.avg_acc.toFixed(1)}% · ${ps.avg_misses ?? "—"} мисс./карту` : "";
-  document.getElementById("activeWindowText").textContent = `${rangeLabel} • ${data.range_scores.toLocaleString()} игр${summaryBit}`;
+  const summaryItems = [
+    rangeLabel,
+    `${data.range_scores.toLocaleString()} игр`,
+    ps.avg_acc != null ? `ср. ${ps.avg_acc.toFixed(1)}%` : "",
+    ps.avg_acc != null ? `${ps.avg_misses ?? "—"} мисс./карту` : "",
+  ];
+  document.getElementById("activeWindowText").innerHTML = metaRowHtml(summaryItems);
   document.getElementById("formHeading").textContent = `Форма по скиллсетам за ${win.form_label || "21 день"}`;
 
   state.lastFatigueCurve = data.fatigue_curve || [];
@@ -630,19 +652,19 @@ async function loadOverview() {
   const pw = data.peak_window || {};
   const peakEl = document.getElementById("fatiguePeakBadge");
   if (pw.peak_bucket && pw.peak_acc != null) {
-    peakEl.textContent = `Пик: ${pw.peak_bucket} · ${pw.peak_acc.toFixed(1)}% · ${pw.peak_misses ?? "—"} мисс.`;
+    peakEl.textContent = `Пик: ${pw.peak_bucket} (${pw.peak_acc.toFixed(1)}%, ${pw.peak_misses ?? "—"} мисс.)`;
   } else {
     peakEl.textContent = "Мало длинных сессий";
   }
   const fatSub = document.getElementById("fatigueSub");
   if (fatSub) {
     fatSub.textContent = pw.sessions_analyzed
-      ? `По ${pw.sessions_analyzed} сессиям (от 4 карт) · наводи на любой столбец для подробностей`
+      ? `По ${pw.sessions_analyzed} сессиям (от 4 карт) — наводи на любой столбец для подробностей`
       : "Как меняются точность и число миссов по ходу игровой сессии";
   }
 
   document.getElementById("neglectedPills").innerHTML = (data.neglected || []).slice(0, 4).map(n =>
-    `<span class="neg-chip">${esc(cleanColName(n.collection))} · ${n.days_idle}д без игр</span>`
+    `<span class="neg-chip">${esc(cleanColName(n.collection))} (${n.days_idle}д)</span>`
   ).join("");
 
   state.lastFormItems = data.form || [];
@@ -696,22 +718,22 @@ async function loadTrends() {
   };
   document.getElementById("trendDeltaStrip").innerHTML =
     fmtPairCard("Точность", sd.acc, "%", 2, false) +
-    fmtPairCard("Сложность", sd.sr, "★", 2, false) +
+    fmtPairCard("Сложность", sd.sr, ` ${uiIcon("star", 13)}`, 2, false) +
     fmtPairCard("Миссы / карту", sd.misses, "", 1, true) +
     fmtPairCard("Доля S-рангов", sd.s_rate, "%", 1, false);
 
   // 2. Main Interactive Trend Chart (with moving average + full-column tooltip)
   const mCfg = {
     avg_acc: { title: "Динамика точности", color: "#82c44c", unit: "%", dec: 2, minZero: false },
-    avg_sr: { title: "Динамика сложности (SR)", color: "#e866a0", unit: "★", dec: 2, minZero: false },
+    avg_sr: { title: "Динамика сложности (SR)", color: "#e866a0", unit: " SR", dec: 2, minZero: false },
     avg_misses: { title: "Миссы в среднем за карту", color: "#de6e6e", unit: "", dec: 1, minZero: true },
     s_rate: { title: "Доля S-рангов", color: "#deb24c", unit: "%", dec: 1, minZero: true },
     avg_ur: { title: "Средний UR", color: "#5ea9e6", unit: "", dec: 1, minZero: false },
     plays: { title: "Количество сыгранных карт", color: "#9d85d6", unit: "", dec: 0, minZero: true },
   }[metric] || { title: "Динамика точности", color: "#82c44c", unit: "%", dec: 2 };
 
-  document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " · " + cleanColName(col) : ""}`;
-  document.getElementById("trendPointsBadge").textContent = `${(data.timeline || []).length} периодов · ${sd.plays || 0} игр`;
+  document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " — " + cleanColName(col) : ""}`;
+  document.getElementById("trendPointsBadge").textContent = `${(data.timeline || []).length} периодов (${sd.plays || 0} игр)`;
 
   renderLineChart(document.getElementById("trendMainChart"), data.timeline || [], {
     key: metric,
@@ -723,9 +745,9 @@ async function loadTrends() {
     showTrend: true,
     pointRadius: 6.0,
     tooltipHtml: p => `
-      <div class="ct-title">${esc(p.period)} · ${p.plays} карт</div>
+      <div class="ct-title">${esc(p.period)} (${p.plays} карт)</div>
       <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${p.avg_acc != null ? p.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
-      <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${p.avg_sr != null ? p.avg_sr.toFixed(2) + "★" : "—"}</strong></div>
+      <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${p.avg_sr != null ? p.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
       <div class="ct-row"><span>Миссов / карту</span><strong style="color:#de6e6e">${p.avg_misses != null ? p.avg_misses.toFixed(1) : "—"}</strong></div>
       <div class="ct-row"><span>S-рангов</span><strong style="color:#deb24c">${p.s_rate != null ? p.s_rate + "%" : "—"}</strong></div>
       <div class="ct-row"><span>Средний UR</span><strong style="color:#5ea9e6">${p.avg_ur ?? "—"}</strong></div>
@@ -754,8 +776,8 @@ async function loadTrends() {
           </div>
           <div class="sp-sub">
             <span>${item.acc_before.toFixed(1)}% → <strong>${item.acc_after.toFixed(1)}%</strong></span>
-            <span>SR ${item.sr_before ?? "—"} → ${item.sr_after ?? "—"}★${sdVal != null ? ` (${sdVal > 0 ? "+" : ""}${sdVal})` : ""}</span>
-            <span>${md != null ? `Миссы ${md > 0 ? "+" : ""}${md}` : ""} · ${item.plays} игр</span>
+            <span class="inline-sr">SR ${item.sr_before ?? "—"} → ${item.sr_after ?? "—"}${uiIcon("star", 11)}${sdVal != null ? ` (${sdVal > 0 ? "+" : ""}${sdVal})` : ""}</span>
+            <span>${md != null ? `Миссы ${md > 0 ? "+" : ""}${md}, ` : ""}${item.plays} игр</span>
           </div>
           <div class="sp-bar"><div class="sp-bar-fill" style="width:${Math.max(6, barPct).toFixed(0)}%;background:${barCol}"></div></div>
         </div>
@@ -807,11 +829,11 @@ async function loadSessions() {
     <div class="sess-item ${state.selectedSessionId === s.session_id ? "selected" : ""}" data-sid="${s.session_id}">
       <div class="si-top">
         <span>${fmtDateTime(s.started_at)}</span>
-        <span style="color:var(--accent)">${s.plays_count} карт · ${Math.round(s.duration_min)}м</span>
+        <span style="color:var(--accent)">${s.plays_count} карт, ${Math.round(s.duration_min)}м</span>
       </div>
       <div class="si-sub">
         <span>${esc(cleanColName(s.dominant_collection || "разное"))}</span>
-        <span>${s.avg_acc.toFixed(1)}% ${s.avg_ur ? "· " + s.avg_ur + " UR" : ""}</span>
+        <span>${s.avg_acc.toFixed(1)}%${s.avg_ur ? ", " + s.avg_ur + " UR" : ""}</span>
       </div>
     </div>
   `).join("");
@@ -847,7 +869,7 @@ function renderSessionChart() {
   const cfg = {
     acc: { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false },
     ur: { key: "ur", color: "#5ea9e6", unit: " UR", dec: 1, minZero: false },
-    sr: { key: "sr", color: "#e866a0", unit: "★", dec: 2, minZero: false },
+    sr: { key: "sr", color: "#e866a0", unit: " SR", dec: 2, minZero: false },
     nmiss: { key: "nmiss", color: "#de6e6e", unit: " мисс.", dec: 0, minZero: true },
   }[metric] || { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false };
 
@@ -870,12 +892,13 @@ function renderSessionChart() {
     pointRadius: 6.4,
     tooltipHtml: pt => {
       const p = pt.play || {};
+      const mb = modBadgesHtml(p.mods, p.mods_raw, { compact: true });
       return `
         <div class="ct-title">${esc(p.title || "?")}</div>
-        <div class="ct-sub">[${esc(p.diff_name || "")}] · +${esc(p.mods || "NM")} · ${pt.label}</div>
+        <div class="ct-sub">${metaRowHtml([`[${esc(p.diff_name || "")}]`, mb, pt.label])}</div>
         <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${(p.acc || 0).toFixed(2)}%</strong></div>
         <div class="ct-row"><span>Миссы</span><strong style="color:${p.nmiss ? "#de6e6e" : "#82c44c"}">${p.nmiss ?? 0}</strong></div>
-        <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${(p.star_rating || 0).toFixed(2)}★</strong></div>
+        <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${(p.star_rating || 0).toFixed(2)} ${uiIcon("star", 11)}</strong></div>
         <div class="ct-row"><span>UR</span><strong style="color:#5ea9e6">${p.ur ?? "—"}</strong></div>
         <div class="ct-hint">Клик — открыть реплей</div>
       `;
@@ -894,9 +917,13 @@ async function selectSession(sid) {
   const data = await apiGet(`/api/sessions/${sid}`);
   const s = data.session;
   state.currentSessionPlays = data.plays || [];
-  document.getElementById("sessionDetailTitle").textContent = `${fmtDateTime(s.started_at)} · ${s.plays_count} карт (${Math.round(s.duration_min)} мин)`;
-  document.getElementById("sessionDetailSub").textContent =
-    `${cleanColName(s.dominant_collection || "смешанная")} · ${s.avg_sr.toFixed(1)}★ · ${s.avg_acc.toFixed(1)}% · ${s.avg_ur ?? "—"} UR`;
+  document.getElementById("sessionDetailTitle").textContent = `${fmtDateTime(s.started_at)} — ${s.plays_count} карт (${Math.round(s.duration_min)} мин)`;
+  document.getElementById("sessionDetailSub").innerHTML = metaRowHtml([
+    esc(cleanColName(s.dominant_collection || "смешанная")),
+    `<span class="inline-sr">${s.avg_sr.toFixed(1)}${uiIcon("star", 11)}</span>`,
+    `${s.avg_acc.toFixed(1)}%`,
+    `${s.avg_ur ?? "—"} UR`,
+  ]);
 
   renderSessionChart();
 
@@ -908,16 +935,16 @@ async function selectSession(sid) {
           <span class="grade-box ${gradeClass(p.grade)}">${esc(p.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(p.title || "?")}</div>
-            <div class="mc-sub">[${esc(p.diff_name || "")}] · +${esc(p.mods)} · ${p.minute_offset}м</div>
+            <div class="mc-sub">${metaRowHtml([`[${esc(p.diff_name || "")}]`, modBadgesHtml(p.mods, p.mods_raw, { compact: true }), `${p.minute_offset}м`])}</div>
             ${renderStatChips(p, { compact: true })}
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top">${p.acc.toFixed(2)}%</div>
-            <div class="mc-stat-sub">${fmtMisses(p.nmiss)}${p.ur ? " · " + p.ur + " UR" : ""}</div>
+            <div class="mc-stat-sub">${metaRowHtml([fmtMisses(p.nmiss), p.ur ? `${p.ur} UR` : ""])}</div>
           </div>
-          <button class="play-game-btn" data-open-score="${esc(p.score_id)}" title="Открыть этот результат в osu!lazer">▶ В игру</button>
+          <button class="play-game-btn btn-with-ic" data-open-score="${esc(p.score_id)}" title="Открыть этот результат в osu!lazer">${uiIcon("play", 11)}<span>В игру</span></button>
         </div>
       </div>
     </div>
@@ -952,14 +979,14 @@ async function loadScores() {
           <span class="grade-box ${gradeClass(s.grade)}">${esc(s.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(s.title || "?")}</div>
-            <div class="mc-sub">[${esc(s.diff_name || "")}] · +${esc(s.mods)} · ${fmtDateTime(s.date_utc)}</div>
+            <div class="mc-sub">${metaRowHtml([`[${esc(s.diff_name || "")}]`, modBadgesHtml(s.mods, s.mods_raw, { compact: true }), fmtDateTime(s.date_utc)])}</div>
             ${renderStatChips(s, { compact: true })}
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top" style="color:${s.pp ? "var(--accent)" : "#fff"}">${s.pp ? Math.round(s.pp) + " pp" : (s.acc || 0).toFixed(2) + "%"}</div>
-            <div class="mc-stat-sub">${s.pp ? s.acc.toFixed(1) + "% · " : ""}${fmtMisses(s.nmiss)}${s.ur ? " · " + Math.round(s.ur) + " UR" : ""}</div>
+            <div class="mc-stat-sub">${metaRowHtml([s.pp ? `${s.acc.toFixed(1)}%` : "", fmtMisses(s.nmiss), s.ur ? `${Math.round(s.ur)} UR` : ""])}</div>
           </div>
         </div>
       </div>
@@ -996,16 +1023,16 @@ async function selectReplay(scoreId) {
       <div class="replay-hero-inner">
         <div>
           <div class="rh-title">${esc(s.title)}</div>
-          <div class="rh-diff">${esc(s.artist)} · [${esc(s.diff_name)}] · +${esc(s.mods)}</div>
+          <div class="rh-diff">${metaRowHtml([esc(s.artist), `[${esc(s.diff_name)}]`, modBadgesHtml(s.mods, s.mods_raw, { showNm: true })])}</div>
           ${renderStatChips(s)}
           ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
         </div>
         <div class="rh-actions">
-          <div class="rh-score">${s.acc.toFixed(2)}% ${s.pp ? `<span style="color:var(--accent)">· ${s.pp.toFixed(0)} pp</span>` : ""}</div>
+          <div class="rh-score">${s.acc.toFixed(2)}% ${s.pp ? `<span class="rh-pp">${s.pp.toFixed(0)} pp</span>` : ""}</div>
           <div class="rh-btns">
-            <button class="btn-accent" id="openPlayerBtn">▶ Смотреть в плеере</button>
+            <button class="btn-accent btn-with-ic" id="openPlayerBtn">${uiIcon("play", 13)}<span>Смотреть в плеере</span></button>
             <button class="btn-subtle" id="openScoreBtn">В osu!lazer</button>
-            <button class="btn-subtle" id="openMapBtn">↗ Карта</button>
+            <button class="btn-subtle btn-with-ic" id="openMapBtn">${uiIcon("external", 13)}<span>Карта</span></button>
           </div>
         </div>
       </div>
@@ -1036,8 +1063,8 @@ async function selectReplay(scoreId) {
         ${(a.error_events || []).length ? a.error_events.map(ev => `
           <div class="err-row">
             <span class="ts-wrap">
-              <button class="ts-btn" data-play-ms="${ev.time_ms}" data-ts="${esc(ev.timestamp)}" title="Посмотреть этот момент в плеере">▶ ${esc(ev.timestamp)}</button>
-              <button class="ts-copy-btn" data-copy-ts="${esc(ev.timestamp)}" title="Скопировать таймкод">📋</button>
+              <button class="ts-btn btn-with-ic" data-play-ms="${ev.time_ms}" data-ts="${esc(ev.timestamp)}" title="Посмотреть этот момент в плеере">${uiIcon("play", 11)}<span>${esc(ev.timestamp)}</span></button>
+              <button class="ts-copy-btn" data-copy-ts="${esc(ev.timestamp)}" title="Скопировать таймкод">${uiIcon("copy", 13)}</button>
             </span>
             <span class="tag-chip" style="text-align:center">${esc(ev.pattern)}</span>
             <span>${esc(SUBTYPE_SHORT[ev.subtype] || ev.subtype)}</span>
@@ -1122,7 +1149,7 @@ function renderLiveSnapshot(snap) {
     seenAutoSyncSeq = seq;
     const sc = snap.last_synced_score;
     if (sc && sc.title) {
-      const urTxt = sc.ur ? ` · ${sc.ur} UR` : "";
+      const urTxt = sc.ur ? `, ${sc.ur} UR` : "";
       showToast(`Разобран новый скор: ${sc.title} (${Number(sc.acc || 0).toFixed(2)}%${urTxt})`);
     } else {
       showToast("Новый скор автоматически добавлен");
@@ -1169,7 +1196,7 @@ function renderLiveSnapshot(snap) {
     } else if (!tosu.installed) {
       svgMode = "idle";
       svgPct = 0;
-      actionsHtml = `<button class="btn-accent btn-lg" id="btnInstallTosu">⬇ Установить tosu автоматически</button>`;
+      actionsHtml = `<button class="btn-accent btn-lg btn-with-ic" id="btnInstallTosu">${uiIcon("download", 16)}<span>Установить tosu автоматически</span></button>`;
       if (inst.error) {
         desc = `Ошибка установки: ${inst.error}`;
       }
@@ -1179,7 +1206,7 @@ function renderLiveSnapshot(snap) {
       title = "Последний шаг — доступ к чтению памяти osu!lazer";
       desc = "В Linux включена защита ptrace_scope=1. Нажми кнопку ниже — появится стандартное окно пароля системы, после чего tosu сможет читать данные игры без терминала.";
       actionsHtml = `
-        <button class="btn-accent btn-lg" id="btnGrantMem">🔓 Разрешить чтение памяти (1 клик)</button>
+        <button class="btn-accent btn-lg btn-with-ic" id="btnGrantMem">${uiIcon("unlock", 16)}<span>Разрешить чтение памяти (1 клик)</span></button>
         <button class="btn-subtle btn-lg" id="btnStartTosu">Запустить без этого</button>
       `;
     } else if (!tosu.running) {
@@ -1187,7 +1214,7 @@ function renderLiveSnapshot(snap) {
       svgPct = 100;
       title = `tosu ${tosu.version || ""} готов к работе`;
       desc = "Запусти мониторинг — osu! Coach подключится к игре и начнёт фиксировать каждую попытку, ретраи и форму в реальном времени.";
-      actionsHtml = `<button class="btn-accent btn-lg" id="btnStartTosu">▶ Запустить Live-мониторинг</button>`;
+      actionsHtml = `<button class="btn-accent btn-lg btn-with-ic" id="btnStartTosu">${uiIcon("play", 14)}<span>Запустить Live-мониторинг</span></button>`;
     } else {
       svgMode = "downloading";
       svgPct = 100;
@@ -1205,7 +1232,7 @@ function renderLiveSnapshot(snap) {
         <div class="progress-track">
           <div class="progress-fill animated" style="width:${(inst.percent || 4).toFixed(1)}%"></div>
         </div>
-        <div class="progress-sub">${inst.total_mb ? `${inst.downloaded_mb} / ${inst.total_mb} МБ · ${inst.speed_mb_s} МБ/с` : "Подключение к GitHub Releases…"}</div>
+        <div class="progress-sub">${inst.total_mb ? `${inst.downloaded_mb} / ${inst.total_mb} МБ (${inst.speed_mb_s} МБ/с)` : "Подключение к GitHub Releases…"}</div>
       </div>
     ` : "";
 
@@ -1215,11 +1242,11 @@ function renderLiveSnapshot(snap) {
         <h2>${esc(title)}</h2>
         <div class="setup-desc">${esc(desc)}</div>
         <div class="stepper">
-          <span class="step-pill ${step1}">${tosu.installed ? "✓" : "1."} Установка tosu</span>
-          <span class="step-arrow">→</span>
-          <span class="step-pill ${step2}">${step2 === "done" ? "✓" : "2."} Доступ к памяти</span>
-          <span class="step-arrow">→</span>
-          <span class="step-pill ${step3}">${step3 === "done" ? "✓" : "3."} Живой мониторинг</span>
+          <span class="step-pill ${step1}">${tosu.installed ? uiIcon("check", 13) : "1."}<span>Установка tosu</span></span>
+          <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
+          <span class="step-pill ${step2}">${step2 === "done" ? uiIcon("check", 13) : "2."}<span>Доступ к памяти</span></span>
+          <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
+          <span class="step-pill ${step3}">${step3 === "done" ? uiIcon("check", 13) : "3."}<span>Живой мониторинг</span></span>
         </div>
         ${progressHtml}
         <div class="setup-actions">${actionsHtml}</div>
@@ -1289,7 +1316,13 @@ function renderLiveSnapshot(snap) {
         <div class="live-top-row">
           <div>
             <div class="rh-title">${esc(bm.title)}</div>
-            <div class="rh-diff">${esc(bm.artist)} · [${esc(bm.diff_name)}] · +${esc(pl.mods || "NM")} · ${bm.star_rating}★ · ${Math.round(bm.bpm || 0)} BPM</div>
+            <div class="rh-diff">${metaRowHtml([
+              esc(bm.artist),
+              `[${esc(bm.diff_name)}]`,
+              modBadgesHtml(pl.mods || "NM", null, { compact: true, showNm: true }),
+              `<span class="inline-sr">${bm.star_rating}${uiIcon("star", 11)}</span>`,
+              `${Math.round(bm.bpm || 0)} BPM`,
+            ])}</div>
           </div>
           <span class="live-state-badge ${isPlaying ? "" : "idle"}">${stateLabels[snap.game_state] || snap.game_state}</span>
         </div>
@@ -1343,13 +1376,13 @@ function renderLiveSnapshot(snap) {
   }
   const srcEl = document.getElementById("livePeakSource");
   if (srcEl) {
-    srcEl.textContent = pw.reason || `Границы: разминка до ${wEnd}м · пик до ${pEnd}м`;
+    srcEl.textContent = pw.reason || `Границы: разминка до ${wEnd}м, пик до ${pEnd}м`;
   }
 
   const phaseLabels = { idle: "Сессия не начата", warmup: "Разминка", peak: "В зоне пика", fatigue: "Зона усталости" };
   const elapsed = sess.elapsed_min || 0;
   document.getElementById("livePhasePill").textContent = elapsed > 0
-    ? `${phaseLabels[sess.phase] || ""} · ${Math.round(elapsed)} мин`
+    ? `${phaseLabels[sess.phase] || ""} — ${Math.round(elapsed)} мин`
     : "Сессия не начата";
 
   const marker = document.getElementById("livePhaseMarker");
@@ -1394,15 +1427,15 @@ function renderLiveSnapshot(snap) {
                   <span class="oc-pill oc-${esc(a.outcome)}">${ocText[a.outcome] || a.outcome}</span>
                   <div class="mc-text">
                     <div class="mc-title">${esc(a.title || "Карта")}</div>
-                    <div class="mc-sub">[${esc(a.diff_name || "")}] · +${esc(a.mods || "NM")} · прогресс ${a.progress_pct}% · ${fmtDateTime(a.started_at)}</div>
+                    <div class="mc-sub">${metaRowHtml([`[${esc(a.diff_name || "")}]`, modBadgesHtml(a.mods || "NM", null, { compact: true }), `прогресс ${a.progress_pct}%`, fmtDateTime(a.started_at)])}</div>
                   </div>
                 </div>
                 <div class="mc-right">
                   <div class="mc-stat">
                     <div class="mc-stat-top">${(a.live_acc || 0).toFixed(2)}%</div>
-                    <div class="mc-stat-sub">${fmtMisses(a.misses || 0)}${a.live_ur ? " · " + a.live_ur + " UR" : ""}</div>
+                    <div class="mc-stat-sub">${metaRowHtml([fmtMisses(a.misses || 0), a.live_ur ? `${a.live_ur} UR` : ""])}</div>
                   </div>
-                  <span class="att-chev">${isOpen ? "▲" : "▼"}</span>
+                  <span class="att-chev">${isOpen ? uiIcon("chevronUp", 14) : uiIcon("chevronDown", 14)}</span>
                 </div>
               </div>
             </div>
@@ -1410,14 +1443,14 @@ function renderLiveSnapshot(snap) {
               <div class="live-att-detail">
                 <div class="lad-top">
                   <div>
-                    <div class="lad-artist">${esc(a.artist || "")}${a.artist ? " — " : ""}${esc(a.title || "Карта")} [${esc(a.diff_name || "")}]</div>
+                    <div class="lad-artist">${metaRowHtml([`${esc(a.artist || "")}${a.artist ? " — " : ""}${esc(a.title || "Карта")} [${esc(a.diff_name || "")}]`, modBadgesHtml(a.mods || "NM", null, { compact: true })])}</div>
                     ${renderStatChips(a, { compact: true })}
                     ${colTags ? `<div class="rh-tags" style="margin-top:6px">${colTags}</div>` : ""}
                   </div>
                   <div class="lad-actions">
-                    ${a.score_id ? `<button class="btn-accent" data-att-player="${esc(a.score_id)}">▶ В плеере</button>` : ""}
+                    ${a.score_id ? `<button class="btn-accent btn-with-ic" data-att-player="${esc(a.score_id)}">${uiIcon("play", 12)}<span>В плеере</span></button>` : ""}
                     ${a.score_id ? `<button class="btn-subtle" data-att-replay="${esc(a.score_id)}">Разбор</button>` : ""}
-                    ${a.md5 ? `<button class="btn-subtle" data-att-map="${esc(a.md5)}">↗ В osu!lazer</button>` : ""}
+                    ${a.md5 ? `<button class="btn-subtle btn-with-ic" data-att-map="${esc(a.md5)}">${uiIcon("external", 12)}<span>В osu!lazer</span></button>` : ""}
                   </div>
                 </div>
                 <div class="lad-grid">
@@ -1468,13 +1501,13 @@ function renderLiveSnapshot(snap) {
       <span><strong>tosu:</strong> ${tosu.installed ? (tosu.running ? "запущен" : "установлен") : "не установлен"} ${tosu.version ? `(${esc(tosu.version)})` : ""}</span>
       ${tosu.installed ? (tosu.running
         ? `<button class="btn-ghost" id="sysStopTosu">Остановить</button>`
-        : `<button class="btn-subtle" id="sysStartTosu">▶ Запустить</button>`) : ""}
-      ${tosu.needs_memory_permission ? `<button class="btn-ghost" id="sysGrantMem">🔓 Права памяти</button>` : ""}
+        : `<button class="btn-subtle btn-with-ic" id="sysStartTosu">${uiIcon("play", 12)}<span>Запустить</span></button>`) : ""}
+      ${tosu.needs_memory_permission ? `<button class="btn-ghost btn-with-ic" id="sysGrantMem">${uiIcon("unlock", 14)}<span>Права памяти</span></button>` : ""}
     </div>
     <div class="sys-item">
       <span>Автозапуск LAZERIQ</span>
       <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="autostartToggle" title="systemd --user"></button>
-      <button class="btn-subtle" id="btnRestartService" title="Перезапустить фоновый сервис osu-coach.service">↻ Перезапустить сервис</button>
+      <button class="btn-subtle btn-with-ic" id="btnRestartService" title="Перезапустить фоновый сервис osu-coach.service">${uiIcon("refresh", 13)}<span>Перезапустить сервис</span></button>
     </div>
   `;
 
@@ -1611,7 +1644,7 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">За 7 дней</span></div>
       <div class="metric-val">${m.plays ?? 0}</div>
-      <div class="metric-foot">${m.sessions ?? 0} сессий · ${m.hours ?? 0} ч · ${m.s_ranks ?? 0} S-рангов</div>
+      <div class="metric-foot">${metaRowHtml([`${m.sessions ?? 0} сессий`, `${m.hours ?? 0} ч`, `${m.s_ranks ?? 0} S-рангов`])}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Точность</span></div>
@@ -1621,18 +1654,18 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Миссов на карту</span></div>
       <div class="metric-val">${m.avg_misses != null ? m.avg_misses.toFixed(1) : "—"}</div>
-      <div class="metric-foot">${fmtDeltaBadge(m.misses_delta, "", true)}${m.s_rate != null ? ` · S ${m.s_rate}%` : ""}</div>
+      <div class="metric-foot">${metaRowHtml([fmtDeltaBadge(m.misses_delta, "", true), m.s_rate != null ? `S ${m.s_rate}%` : ""])}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Средняя сложность</span></div>
-      <div class="metric-val">${m.avg_sr != null ? m.avg_sr.toFixed(2) + "★" : "—"}</div>
-      <div class="metric-foot">${fmtDeltaBadge(m.sr_delta, "★", false)}${m.avg_ur ? ` · ${m.avg_ur} UR` : ""}</div>
+      <div class="metric-val">${m.avg_sr != null ? `<span class="inline-sr">${m.avg_sr.toFixed(2)}${uiIcon("star", 16)}</span>` : "—"}</div>
+      <div class="metric-foot">${metaRowHtml([fmtDeltaBadge(m.sr_delta, " SR", false), m.avg_ur ? `${m.avg_ur} UR` : ""])}</div>
     </div>
   `;
 
   const chips = [
-    ...(data.rising || []).slice(0, 2).map(r => `<span class="chip-hot">▲ ${esc(cleanColName(r.collection))}</span>`),
-    ...(data.declining || []).slice(0, 2).map(c => `<span class="chip-cold">▼ ${esc(cleanColName(c.collection))}</span>`),
+    ...(data.rising || []).slice(0, 2).map(r => `<span class="chip-hot btn-with-ic">${uiIcon("arrowUp", 12)}<span>${esc(cleanColName(r.collection))}</span></span>`),
+    ...(data.declining || []).slice(0, 2).map(c => `<span class="chip-cold btn-with-ic">${uiIcon("arrowDown", 12)}<span>${esc(cleanColName(c.collection))}</span></span>`),
   ];
   document.getElementById("coachFormChips").innerHTML = chips.join("");
 
@@ -1644,7 +1677,7 @@ async function loadCoachWeekly() {
         <div class="prio-title">${esc(p.title)}</div>
         <div class="prio-text" style="margin-top:8px">${esc(p.text)}</div>
       </div>
-      <div class="prio-cta">→ Подобрать тренировку</div>
+      <div class="prio-cta btn-with-ic">${uiIcon("arrowRight", 13)}<span>Подобрать тренировку</span></div>
     </div>
   `).join("");
 
@@ -1671,14 +1704,18 @@ async function loadCoachDebrief(sessionId = null) {
 
   const s = data.session;
   state.coachDebriefSid = s.session_id;
-  document.getElementById("debriefSub").textContent =
-    `${fmtDateTime(s.started_at)} · ${s.plays_count} карт · ${Math.round(s.duration_min)} мин · ${cleanColName(s.dominant_collection || "смешанная")}`;
+  document.getElementById("debriefSub").innerHTML = metaRowHtml([
+    fmtDateTime(s.started_at),
+    `${s.plays_count} карт`,
+    `${Math.round(s.duration_min)} мин`,
+    esc(cleanColName(s.dominant_collection || "смешанная")),
+  ]);
 
   const sel = document.getElementById("debriefSessionSelect");
   if (sel && data.recent_sessions) {
     sel.innerHTML = data.recent_sessions.map(rs => `
       <option value="${rs.session_id}" ${rs.session_id === s.session_id ? "selected" : ""}>
-        ${fmtDateTime(rs.started_at)} · ${rs.plays_count} карт (${Math.round(rs.duration_min)}м)
+        ${fmtDateTime(rs.started_at)} — ${rs.plays_count} карт (${Math.round(rs.duration_min)}м)
       </option>
     `).join("");
   }
@@ -1692,15 +1729,15 @@ async function loadCoachDebrief(sessionId = null) {
           <span class="grade-box ${gradeClass(bp.grade)}">${esc(bp.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(bp.title || "?")}</div>
-            <div class="mc-sub">[${esc(bp.diff_name || "")}] · +${esc(bp.mods)} · ${(bp.star_rating || 0).toFixed(2)}★</div>
+            <div class="mc-sub">${metaRowHtml([`[${esc(bp.diff_name || "")}]`, modBadgesHtml(bp.mods, bp.mods_raw, { compact: true }), `<span class="inline-sr">${(bp.star_rating || 0).toFixed(2)}${uiIcon("star", 11)}</span>`])}</div>
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top">${(bp.acc || 0).toFixed(2)}%</div>
-            <div class="mc-stat-sub">${bp.ur ? bp.ur + " UR" : "—"} · ${bp.nmiss}m</div>
+            <div class="mc-stat-sub">${metaRowHtml([bp.ur ? `${bp.ur} UR` : "", fmtMisses(bp.nmiss)])}</div>
           </div>
-          <button class="play-game-btn" data-open-score="${esc(bp.score_id)}" title="Открыть результат в osu!lazer">▶ В игру</button>
+          <button class="play-game-btn btn-with-ic" data-open-score="${esc(bp.score_id)}" title="Открыть результат в osu!lazer">${uiIcon("play", 11)}<span>В игру</span></button>
         </div>
       </div>
     </div>
@@ -1711,10 +1748,10 @@ async function loadCoachDebrief(sessionId = null) {
     <div class="map-card" style="${bgStyle(m.md5)}" data-open-replay="${esc(m.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
-          <button class="ts-btn" data-play-score="${esc(m.score_id)}" data-ts="${esc(m.timestamp)}" title="Посмотреть этот момент в плеере">▶ ${esc(m.timestamp)}</button>
+          <button class="ts-btn btn-with-ic" data-play-score="${esc(m.score_id)}" data-ts="${esc(m.timestamp)}" title="Посмотреть этот момент в плеере">${uiIcon("play", 11)}<span>${esc(m.timestamp)}</span></button>
           <div class="mc-text">
             <div class="mc-title">${esc(m.title)}</div>
-            <div class="mc-sub">${esc(m.reason_ru)} · ${esc(m.pattern)} · ${m.acc}% · ${m.star_rating}★</div>
+            <div class="mc-sub">${metaRowHtml([esc(m.reason_ru), esc(m.pattern), `${m.acc}%`, `<span class="inline-sr">${m.star_rating}${uiIcon("star", 11)}</span>`])}</div>
           </div>
         </div>
         <div class="mc-right">
@@ -1742,11 +1779,11 @@ async function loadCoachDebrief(sessionId = null) {
           </div>
           <div class="ds-cell">
             <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
-            <div class="l">Миссов/карту · ${s.s_ranks ?? 0} S</div>
+            <div class="l">Миссов/карту (${s.s_ranks ?? 0} S)</div>
           </div>
           <div class="ds-cell">
-            <div class="v">${(s.avg_sr || 0).toFixed(2)}★</div>
-            <div class="l">SR${s.avg_ur ? ` · ${s.avg_ur} UR` : ""}</div>
+            <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
+            <div class="l">${s.avg_ur ? `SR, ${s.avg_ur} UR` : "Средний SR"}</div>
           </div>
         </div>
       </div>
@@ -1776,9 +1813,73 @@ async function loadCoachDebrief(sessionId = null) {
   });
 }
 
+async function submitWorkoutFeedback(md5, collection, vote) {
+  try {
+    const r = await fetch("/api/coach/workout/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        md5,
+        goal: state.coachGoal,
+        duration_min: state.coachDur,
+        vote,
+        collection,
+      }),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      showToast(d.error || "Не удалось сохранить оценку");
+      return;
+    }
+    if (d.workout) renderCoachWorkout(d.workout);
+    if (d.vote === -1) {
+      showToast("Карта убрана из подборки и исключена на будущее");
+    } else if (d.vote === 1) {
+      showToast("Учту — похожих карт будет больше");
+    } else {
+      showToast("Лайк снят");
+    }
+  } catch {
+    showToast("Ошибка связи с сервером");
+  }
+}
+
+async function expandWorkoutPool(phaseId = null) {
+  try {
+    const r = await fetch("/api/coach/workout/expand", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        goal: state.coachGoal,
+        duration_min: state.coachDur,
+        phase_id: phaseId,
+        count: phaseId ? 2 : 1,
+      }),
+    });
+    const d = await r.json();
+    if (!d.ok) {
+      showToast(d.error || "Не удалось расширить пул карт");
+      return;
+    }
+    if (d.workout) renderCoachWorkout(d.workout);
+    const added = Number(d.added ?? d.added_count ?? 0);
+    if (added > 0) {
+      showToast(`Добавлено карт: ${added}`);
+    } else {
+      showToast("Подходящих новых карт в этом диапазоне больше нет");
+    }
+  } catch {
+    showToast("Ошибка связи с сервером");
+  }
+}
+
 async function loadCoachWorkout(refresh = false) {
   const url = `/api/coach/workout?goal=${encodeURIComponent(state.coachGoal)}&duration_min=${state.coachDur}&refresh=${refresh ? "true" : "false"}`;
   const w = await apiGet(url);
+  renderCoachWorkout(w);
+}
+
+function renderCoachWorkout(w) {
   state.coachWorkout = w;
 
   const doneCnt = Number(w.completed_maps || 0);
@@ -1786,7 +1887,7 @@ async function loadCoachWorkout(refresh = false) {
   const totCnt = Number(w.total_maps || 0);
   const exportColName = w.export_collection_name || "*coach/today";
   const expBtn = document.getElementById("btnExportWorkout");
-  if (expBtn) expBtn.textContent = `★ Сохранить в ${exportColName}`;
+  if (expBtn) expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>Сохранить в ${esc(exportColName)}</span>`;
   const hl = w.highlight || {};
   state.warnThresholds = {
     warn_ar_below: hl.warn_ar_below ?? 9.0,
@@ -1795,14 +1896,17 @@ async function loadCoachWorkout(refresh = false) {
   };
 
   const adapt = w.adaptation || {};
-  const adaptBit = adapt.label ? ` · ${adapt.label}` : "";
-  document.getElementById("workoutReason").textContent =
-    `${w.reason} · ~${w.estimated_min} мин · ${totCnt} карт (база ${w.base_sr}★)${adaptBit}`;
+  document.getElementById("workoutReason").innerHTML = metaRowHtml([
+    esc(w.reason),
+    `~${w.estimated_min} мин`,
+    `${totCnt} карт (база <span class="inline-sr">${w.base_sr}${uiIcon("star", 11)}</span>)`,
+    adapt.label ? esc(adapt.label) : "",
+  ]);
 
   const progEl = document.getElementById("workoutProgressBar");
   if (progEl && totCnt > 0) {
     const pct = Math.round((doneCnt / totCnt) * 100);
-    const attBit = playedCnt > doneCnt ? ` · попыток на ${playedCnt} из ${totCnt} карт` : "";
+    const attBit = playedCnt > doneCnt ? ` (попыток на ${playedCnt} из ${totCnt} карт)` : "";
     progEl.classList.remove("hidden");
     progEl.innerHTML = `
       <div class="wo-prog-top">
@@ -1817,11 +1921,16 @@ async function loadCoachWorkout(refresh = false) {
   phasesEl.innerHTML = (w.phases || []).map(ph => {
     const phDone = (ph.maps || []).filter(m => m.challenge_passed).length;
     const phTot = (ph.maps || []).length;
+    const srTxt = String(ph.target_sr || "").replace(/\s*SR$/i, "").trim();
     return `
     <div class="workout-phase">
       <div class="wp-head">
         <span class="wp-title">${esc(ph.title)}</span>
-        <span class="panel-pill">${esc(ph.target_sr)} · ${phDone}/${phTot} закрыто</span>
+        <div class="wp-head-right">
+          <span class="panel-pill inline-sr">${esc(srTxt)}${uiIcon("star", 11)}</span>
+          <span class="panel-pill">${phDone}/${phTot} закрыто</span>
+          <button class="btn-ghost btn-expand-phase btn-with-ic" data-expand-phase="${esc(ph.id)}" title="Добавить ещё карты в эту фазу без потери текущих">${uiIcon("plus", 13)}<span>Ещё</span></button>
+        </div>
       </div>
       <div class="wp-cards">
         ${phTot ? ph.maps.map(m => {
@@ -1829,10 +1938,10 @@ async function loadCoachWorkout(refresh = false) {
           const ch = m.challenge || {};
           const st = m.status || (m.challenge_passed ? "completed" : (m.played ? "attempted" : "pending"));
           const cardCls = st === "completed" ? "wo-done" : (st === "attempted" ? "wo-tried" : "");
-          const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${fmtMisses(ch.prev_best.nmiss)})` : "";
+          const pbHint = ch.prev_best ? `прошлый: ${ch.prev_best.acc.toFixed(1)}%, ${fmtMisses(ch.prev_best.nmiss)}` : "";
           const goalLine = ch.label
             ? `<div class="wo-goal-row">
-                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">🎯 Цель: ${esc(ch.label)}</span>
+                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">${uiIcon("target", 13)}<span>Цель: ${esc(ch.label)}</span></span>
                 ${st === "attempted" && m.gap_text ? `<span class="wo-gap-txt">${esc(m.gap_text)}</span>` : ""}
                 ${st === "pending" && pbHint ? `<span class="wo-pb-txt">${esc(pbHint)}</span>` : ""}
               </div>`
@@ -1840,10 +1949,12 @@ async function loadCoachWorkout(refresh = false) {
 
           let resultBadge = "";
           if (st === "completed" && pr) {
-            resultBadge = `<span class="wo-done-pill" title="Челлендж выполнен!">✓ ${pr.acc.toFixed(1)}% · ${fmtMisses(pr.nmiss)}</span>`;
+            resultBadge = `<span class="wo-done-pill btn-with-ic" title="Челлендж выполнен">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
           } else if (st === "attempted" && pr) {
-            resultBadge = `<span class="wo-tried-pill" title="Карта сыграна, но цель ещё не закрыта">↻ ${pr.acc.toFixed(1)}% · ${fmtMisses(pr.nmiss)}</span>`;
+            resultBadge = `<span class="wo-tried-pill btn-with-ic" title="Карта сыграна, но цель ещё не закрыта">${uiIcon("refresh", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
           }
+
+          const likedCls = Number(m.vote || 0) === 1 ? "active" : "";
 
           return `
           <div class="map-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
@@ -1851,14 +1962,18 @@ async function loadCoachWorkout(refresh = false) {
               <div class="mc-left">
                 <div class="mc-text">
                   <div class="mc-title">${esc(m.title)}</div>
-                  <div class="mc-sub">[${esc(m.diff_name)}] · ${m.duration_min}м · ${esc(cleanColName(m.collection))}</div>
+                  <div class="mc-sub">${metaRowHtml([`[${esc(m.diff_name)}]`, `${m.duration_min}м`, esc(cleanColName(m.collection))])}</div>
                   ${renderStatChips(m, { highlight: hl })}
                   ${goalLine}
                 </div>
               </div>
               <div class="mc-right">
                 ${resultBadge}
-                <button class="play-game-btn" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">↗ В игру</button>
+                <div class="wo-fb-group">
+                  <button class="wo-fb-btn like ${likedCls}" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="1" title="Подходит — предлагать больше похожих карт" aria-label="Нравится">${uiIcon("thumbUp", 14)}</button>
+                  <button class="wo-fb-btn dislike" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="-1" title="Не подходит под этот скиллсет — убрать и запомнить" aria-label="Не подходит">${uiIcon("thumbDown", 14)}</button>
+                </div>
+                <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">${uiIcon("external", 12)}<span>В игру</span></button>
               </div>
             </div>
           </div>
@@ -1867,10 +1982,32 @@ async function loadCoachWorkout(refresh = false) {
       </div>
     </div>
     `;
-  }).join("");
+  }).join("") + `
+    <div class="wo-expand-bar">
+      <button class="btn-subtle btn-with-ic" id="btnExpandAllPhases">${uiIcon("plus", 14)}<span>Ещё карты во все фазы (не сбрасывая текущие)</span></button>
+    </div>
+  `;
 
   phasesEl.querySelectorAll("[data-open-map]").forEach(btn => {
     btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.openMap, ev));
+  });
+  phasesEl.querySelectorAll("[data-fb-md5]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      submitWorkoutFeedback(btn.dataset.fbMd5, btn.dataset.fbCol, Number(btn.dataset.fbVote));
+    });
+  });
+  phasesEl.querySelectorAll("[data-expand-phase]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      btn.disabled = true;
+      expandWorkoutPool(btn.dataset.expandPhase).finally(() => { btn.disabled = false; });
+    });
+  });
+  document.getElementById("btnExpandAllPhases")?.addEventListener("click", ev => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    expandWorkoutPool(null).finally(() => { btn.disabled = false; });
   });
   phasesEl.querySelectorAll(".wo-goal-pill[data-goal-basis]").forEach(pill => {
     pill.addEventListener("mouseenter", ev => {
@@ -1930,11 +2067,11 @@ async function exportWorkoutToRealm() {
     banner.classList.remove("hidden", "ok", "warn", "err");
     if (d.ok) {
       banner.classList.add("ok");
-      banner.textContent = `✓ Коллекция ${d.collection} сохранена (${d.maps_count} карт). Запускай osu!lazer — карты уже ждут тебя в коллекциях! (резервная копия создана)`;
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("check", 15)}<span>Коллекция ${esc(d.collection)} сохранена (${d.maps_count} карт). Запускай osu!lazer — карты уже ждут тебя в коллекциях! (резервная копия создана)</span></span>`;
       showToast(`Сохранено в ${d.collection} (${d.maps_count} карт)`);
     } else if (d.osu_running) {
       banner.classList.add("warn");
-      banner.textContent = `⚠ ${d.error}`;
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("alert", 15)}<span>${esc(d.error)}</span></span>`;
       showToast("Закрой osu!lazer на 3 секунды для сохранения коллекции");
     } else {
       banner.classList.add("err");
@@ -1944,10 +2081,10 @@ async function exportWorkoutToRealm() {
   } catch {
     banner.classList.remove("hidden", "ok", "warn");
     banner.classList.add("err");
-    banner.textContent = "Ошибка связи с сервером osu! Coach.";
+    banner.textContent = "Ошибка связи с сервером LAZERIQ.";
   } finally {
     btn.disabled = false;
-    btn.textContent = `★ Сохранить в ${w.export_collection_name || "*coach/today"}`;
+    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>Сохранить в ${esc(w.export_collection_name || "*coach/today")}</span>`;
   }
 }
 
@@ -2088,12 +2225,12 @@ function renderSettingsBody() {
         if (res.ok) {
           d.profile.user_id = res.user_id;
           d.profile.username = res.username;
-          settingsUI.profileCheckMsg = `<span class="s-pill-ok">✓ ${esc(res.username)} (ID ${res.user_id}) · #${res.global_rank.toLocaleString()} · ${Math.round(res.pp).toLocaleString()} pp</span>`;
+          settingsUI.profileCheckMsg = `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>${esc(res.username)} (ID ${res.user_id}), #${res.global_rank.toLocaleString()}, ${Math.round(res.pp).toLocaleString()} pp</span></span>`;
         } else {
-          settingsUI.profileCheckMsg = `<span class="s-pill-warn">⚠ ${esc(res.error || "Не найден")}</span>`;
+          settingsUI.profileCheckMsg = `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(res.error || "Не найден")}</span></span>`;
         }
       } catch {
-        settingsUI.profileCheckMsg = `<span class="s-pill-warn">⚠ Ошибка сети</span>`;
+        settingsUI.profileCheckMsg = `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>Ошибка сети</span></span>`;
       }
       renderSettingsBody();
     });
@@ -2116,17 +2253,17 @@ function renderSettingsBody() {
         </div>
         <div class="s-row">
           ${env.realm_exists
-            ? `<span class="s-pill-ok">✓ client.realm найден (${env.realm_size_mb} МБ) · в базе ${(st.beatmaps || 0).toLocaleString()} карт</span>`
-            : `<span class="s-pill-warn">⚠ client.realm не найден по этому пути</span>`}
+            ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>client.realm найден (${env.realm_size_mb} МБ), в базе ${(st.beatmaps || 0).toLocaleString()} карт</span></span>`
+            : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>client.realm не найден по этому пути</span></span>`}
         </div>
         <div class="s-field">
-          <label>Команда запуска игры (для кнопок «▶ В игру» и «↗ Карта»)</label>
+          <label>Команда запуска игры (для кнопок «В игру» и «Карта»)</label>
           <input id="sOsuLauncher" class="s-input" value="${esc(pa.osu_launcher || "")}" placeholder="osu-lazer или /путь/к/osu.AppImage"/>
         </div>
         <div>
           ${env.launcher_ok
-            ? `<span class="s-pill-ok">✓ Команда запуска доступна</span>`
-            : `<span class="s-pill-warn">⚠ Исполняемый файл не найден в системе</span>`}
+            ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>Команда запуска доступна</span></span>`
+            : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>Исполняемый файл не найден в системе</span></span>`}
         </div>
       </div>
 
@@ -2233,7 +2370,7 @@ function renderSettingsBody() {
         </div>
         <div class="s-grid-3">
           <div class="s-field">
-            <label>Сдвиг базового SR (★)</label>
+            <label>Сдвиг базового SR</label>
             <input id="sSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(w.sr_offset ?? 0)}"/>
           </div>
           <div class="s-field">
@@ -2291,9 +2428,9 @@ function renderSettingsBody() {
         <div class="s-row">
           <div class="s-group-title">Скин плеера</div>
           <div class="head-actions">
-            <button id="btnRefreshSkins" class="btn-ghost" title="Обновить список скинов из osu!lazer">↻ Из игры</button>
-            <label class="btn-subtle" style="cursor:pointer">
-              ⬆ Импорт .osk
+            <button id="btnRefreshSkins" class="btn-ghost btn-with-ic" title="Обновить список скинов из osu!lazer">${uiIcon("refresh", 13)}<span>Из игры</span></button>
+            <label class="btn-subtle btn-with-ic" style="cursor:pointer">
+              ${uiIcon("upload", 14)}<span>Импорт .osk</span>
               <input id="sOskUpload" type="file" accept=".osk,.zip" class="hidden"/>
             </label>
           </div>
@@ -2430,13 +2567,13 @@ function renderSettingsBody() {
           settingsUI.skins = skList.skins || [];
           d.player.skin_id = res.skin_id;
           window.OsuReplayPlayer?.invalidateSkinCache(res.skin_id);
-          settingsUI.skinImportMsg = `<span class="s-pill-ok">✓ Импортирован: ${esc(res.name)} (${res.files_extracted} файлов)</span>`;
+          settingsUI.skinImportMsg = `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>Импортирован: ${esc(res.name)} (${res.files_extracted} файлов)</span></span>`;
           showToast(`Скин «${res.name}» импортирован!`);
         } else {
-          settingsUI.skinImportMsg = `<span class="s-pill-warn">⚠ ${esc(res.error || "Ошибка импорта")}</span>`;
+          settingsUI.skinImportMsg = `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(res.error || "Ошибка импорта")}</span></span>`;
         }
       } catch {
-        settingsUI.skinImportMsg = `<span class="s-pill-warn">⚠ Ошибка загрузки файла</span>`;
+        settingsUI.skinImportMsg = `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>Ошибка загрузки файла</span></span>`;
       }
       renderSettingsBody();
     });
@@ -2505,7 +2642,7 @@ function renderSettingsBody() {
           <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
         </div>
         <div class="s-row" style="margin-top:4px">
-          <button id="sBtnRestart" class="btn-subtle">↻ Перезапустить сервис</button>
+          <button id="sBtnRestart" class="btn-subtle btn-with-ic">${uiIcon("refresh", 13)}<span>Перезапустить сервис</span></button>
           <button id="sBtnReanalyze" class="btn-ghost">Переразобрать все реплеи (${(settingsUI.stats.analyzed_replays || 0).toLocaleString()})</button>
         </div>
       </div>
