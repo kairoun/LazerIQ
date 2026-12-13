@@ -158,3 +158,32 @@ def test_appimage_writable_data_dir_resolution(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
     resolved = settings.resolve_data_dir()
     assert resolved == tmp_path / "xdg_data" / "lazeriq" / "data"
+
+
+def test_parse_launcher_command_env_vars_and_appimage_env_cleanup(tmp_path: Path, monkeypatch):
+    from backend import api as api_mod
+
+    fake_app = tmp_path / "osu.AppImage"
+    fake_app.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # 1. `/usr/bin/env PIPEWIRE_LATENCY=32/44100 /path/osu.AppImage %u`
+    env1, argv1, res1 = settings.parse_launcher_command(f"/usr/bin/env PIPEWIRE_LATENCY=32/44100 {fake_app} %u")
+    assert env1 == {"PIPEWIRE_LATENCY": "32/44100"}
+    assert argv1 == [str(fake_app)]
+    assert res1 == str(fake_app)
+
+    # 2. Direct `PIPEWIRE_LATENCY=32/44100 /path/osu.AppImage` without `/usr/bin/env`
+    env2, argv2, res2 = settings.parse_launcher_command(f"PIPEWIRE_LATENCY=32/44100 {fake_app}")
+    assert env2 == {"PIPEWIRE_LATENCY": "32/44100"}
+    assert argv2 == [str(fake_app)]
+    assert res2 == str(fake_app)
+
+    # 3. Clean AppImage env strips LAZERIQ's APPDIR/LD_LIBRARY_PATH while preserving extra_env
+    monkeypatch.setenv("APPDIR", "/tmp/.mount_LAZERI123")
+    monkeypatch.setenv("APPIMAGE", "/home/user/LAZERIQ.AppImage")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_LAZERI123/usr/lib:/usr/local/lib")
+    cleaned = api_mod._clean_external_launch_env(env1)
+    assert "APPDIR" not in cleaned
+    assert "APPIMAGE" not in cleaned
+    assert cleaned["LD_LIBRARY_PATH"] == "/usr/local/lib"
+    assert cleaned["PIPEWIRE_LATENCY"] == "32/44100"

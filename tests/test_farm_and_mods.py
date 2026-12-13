@@ -214,3 +214,96 @@ def test_onboarding_and_farm_api_endpoints(tmp_path: Path, monkeypatch: pytest.M
     body = r_farm.json()
     assert body["mods"] == "NM"
     assert len(body["sections"]) == 3
+
+
+def test_sync_preserves_local_skillsets_and_auto_tags_without_realm_collections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from backend import sync as sync_mod
+
+    db_path = tmp_path / "no_col_user.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    init_db(conn)
+
+    # Simulate a user who refuses to create `*` collections in osu!lazer (only Favorites + exported *coach/today)
+    fake_snap = {
+        "beatmaps": [
+            {
+                "md5": f"nc_m_{i}",
+                "hash": "",
+                "bgHash": "",
+                "audioHash": "",
+                "onlineId": 5000 + i,
+                "setOnlineId": 500 + i,
+                "status": 1,
+                "artist": "Artist",
+                "title": f"NoCol Map {i}",
+                "diffName": "Extra",
+                "creator": "Mapper",
+                "starRating": 4.8 + (i % 6) * 0.45,
+                "bpm": 180.0 + (i % 4) * 10.0,
+                "ar": 9.2,
+                "cs": 4.0,
+                "od": 8.5,
+                "hp": 5.0,
+                "sliderMult": 1.4,
+                "lengthMs": 135000.0,
+                "totalObjects": 550,
+                "userTags": [],
+            }
+            for i in range(18)
+        ],
+        "collections": [
+            {"name": "Favorites", "md5s": ["nc_m_0", "nc_m_1"]},
+            {"name": "*coach/today", "md5s": ["nc_m_2"]},
+        ],
+        "scores": [],
+    }
+    monkeypatch.setattr(sync_mod, "export_realm_snapshot", lambda **kwargs: fake_snap)
+
+    try:
+        # 1st sync: auto-tags all 18 maps locally in SQLite without touching client.realm
+        res1 = sync_mod.sync_from_realm(conn, fetch_online=False)
+        assert res1["beatmaps"] == 18
+        assert res1["auto_tagged"] == 18
+        star_cnt_1 = conn.execute(
+            "SELECT COUNT(*) FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'"
+        ).fetchone()[0]
+        assert star_cnt_1 >= 18
+
+        # 2nd sync (user clicks "Обновить" or Live auto-sync runs): local `*` tags MUST survive!
+        res2 = sync_mod.sync_from_realm(conn, fetch_online=False)
+        assert res2["auto_tagged"] == 0
+        star_cnt_2 = conn.execute(
+            "SELECT COUNT(*) FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'"
+        ).fetchone()[0]
+        assert star_cnt_2 == star_cnt_1
+
+        # Coach produces a populated workout with zero Realm skillset collections
+        w = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30)
+        assert w["total_maps"] > 0
+    finally:
+        conn.close()
+
+
+def test_coach_works_with_zero_collections_and_ignores_empty_cache(tmp_path: Path):
+    import json
+
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        # Wipe all collections completely and plant a stale empty workout in active_workouts
+        with conn:
+            conn.execute("DELETE FROM collections")
+            conn.execute("DELETE FROM beatmap_collections")
+            today = datetime.now().date().isoformat()
+            empty_wo = {"goal": "auto", "total_maps": 0, "md5s": [], "phases": [{"id": "warmup", "title": "1", "maps": []}]}
+            conn.execute(
+                "INSERT OR REPLACE INTO active_workouts (workout_key, created_at, workout_json) VALUES (?, ?, ?)",
+                (f"{today}:auto:30", datetime.now(timezone.utc).isoformat(), json.dumps(empty_wo)),
+            )
+
+        w = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30)
+        assert w["total_maps"] > 0
+    finally:
+        conn.close()

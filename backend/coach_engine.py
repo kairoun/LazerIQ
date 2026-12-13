@@ -645,6 +645,25 @@ def _query_phase_maps(
         params,
     ).fetchall()
 
+    # Fallback: if the user has no `*` skillset collections at all (or none match this phase),
+    # pick directly from `beatmaps` by SR / length / AR / CS / BPM so Coach NEVER goes empty!
+    if not rows:
+        fb_clauses = clauses[1:]
+        fb_params = params[len(active_cols):]
+        rows = conn.execute(
+            f"""
+            SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+                   b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
+                   COALESCE((SELECT bc2.collection_name FROM beatmap_collections bc2
+                             WHERE bc2.md5 = b.md5 AND bc2.collection_name LIKE '*%'
+                             AND LOWER(bc2.collection_name) NOT LIKE '*coach/%' LIMIT 1), '') AS collection_name
+            FROM beatmaps b
+            WHERE {' AND '.join(fb_clauses)}
+            LIMIT 500
+            """,
+            fb_params,
+        ).fetchall()
+
     disliked = fb_profile.get("disliked_md5s") or set()
     liked_feats = fb_profile.get("liked_feats") or []
     disliked_feats = fb_profile.get("disliked_feats") or []
@@ -1668,14 +1687,16 @@ def get_or_create_workout(
         if row:
             try:
                 saved = json.loads(row["workout_json"])
-                return _annotate_workout_progress(conn, saved, row["created_at"], workout_key=wkey)
+                saved_cnt = sum(len(ph.get("maps") or []) for ph in (saved.get("phases") or []))
+                if saved_cnt > 0:
+                    return _annotate_workout_progress(conn, saved, row["created_at"], workout_key=wkey)
             except Exception:
                 pass
 
     workout = generate_workout(conn, goal=goal, duration_min=dur, seed=seed, mods=mods_key)
     now_utc = datetime.now(timezone.utc).isoformat()
     annotated = _annotate_workout_progress(conn, workout, now_utc, workout_key=None)
-    if seed is None:
+    if seed is None and int(annotated.get("total_maps") or 0) > 0:
         with conn:
             conn.execute(
                 """

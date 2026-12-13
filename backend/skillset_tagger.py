@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import math
+import os
 import sqlite3
 from collections import Counter
-from multiprocessing import Pool, cpu_count
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -182,7 +183,9 @@ def tag_beatmaps_locally(conn: sqlite3.Connection, overwrite_existing: bool = Fa
             FROM beatmaps b
             WHERE NOT EXISTS (
                 SELECT 1 FROM beatmap_collections bc
-                WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%'
+                WHERE bc.md5 = b.md5
+                  AND bc.collection_name LIKE '*%'
+                  AND LOWER(bc.collection_name) NOT LIKE '*coach/%'
             )
             """
         ).fetchall()
@@ -205,12 +208,12 @@ def tag_beatmaps_locally(conn: sqlite3.Connection, overwrite_existing: bool = Fa
     if not tasks:
         return {"ok": True, "classified": 0, "collections_updated": 0, "message": "Все карты уже размечены скиллсетами."}
 
-    workers = max(1, min(cpu_count(), 8))
+    workers = max(1, min(os.cpu_count() or 4, 6))
     if len(tasks) < 64 or workers == 1:
         results = [_classify_single_map(t) for t in tasks]
     else:
-        with Pool(workers) as pool:
-            results = pool.map(_classify_single_map, tasks, chunksize=64)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_classify_single_map, tasks))
 
     pairs: list[tuple[str, str]] = []
     col_counts: Counter[str] = Counter()
@@ -221,18 +224,18 @@ def tag_beatmaps_locally(conn: sqlite3.Connection, overwrite_existing: bool = Fa
 
     with conn:
         if overwrite_existing:
-            conn.execute("DELETE FROM beatmap_collections WHERE collection_name LIKE '*%'")
-            conn.execute("DELETE FROM collections WHERE is_coach_tag = 1")
+            conn.execute("DELETE FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'")
+            conn.execute("DELETE FROM collections WHERE is_coach_tag = 1 AND LOWER(name) NOT LIKE '*coach/%'")
         conn.executemany(
             "INSERT OR IGNORE INTO beatmap_collections (md5, collection_name) VALUES (?, ?)",
             pairs,
         )
-        # Recompute counts for all `*` collections
+        # Recompute counts for all `*` skillset collections (excluding exported `*coach/*` playlists)
         all_star_counts = conn.execute(
             """
             SELECT collection_name, COUNT(*) AS cnt
             FROM beatmap_collections
-            WHERE collection_name LIKE '*%'
+            WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
             GROUP BY collection_name
             """
         ).fetchall()

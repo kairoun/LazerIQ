@@ -5,6 +5,7 @@ import html
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import threading
@@ -60,24 +61,163 @@ def detect_osu_dir() -> str:
     return str(home / ".local" / "share" / "osu")
 
 
+_ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$")
+_DESKTOP_PLACEHOLDERS = {"%u", "%U", "%f", "%F", "%i", "%c", "%k"}
+
+
+def parse_launcher_command(cmd_str: str) -> tuple[dict[str, str], list[str], str | None]:
+    """Parse a launcher command that may contain leading `/usr/bin/env`, `KEY=VALUE` env vars,
+    `~` home paths, or `.desktop` Exec placeholders (%u/%f).
+
+    Returns (extra_env, argv_without_resolved_exe_replaced, resolved_exe_path_or_none).
+    """
+    raw = (cmd_str or "").strip()
+    if not raw:
+        return {}, [], None
+    try:
+        tokens = shlex.split(raw)
+    except ValueError:
+        tokens = raw.split()
+
+    tokens = [t for t in tokens if t not in _DESKTOP_PLACEHOLDERS]
+    if not tokens:
+        return {}, [], None
+
+    extra_env: dict[str, str] = {}
+    idx = 0
+    # Strip leading `env` or `/usr/bin/env`
+    if idx < len(tokens) and os.path.basename(tokens[idx]) == "env":
+        idx += 1
+        while idx < len(tokens) and tokens[idx].startswith("-"):
+            idx += 1
+
+    # Collect leading KEY=VALUE environment assignments (e.g. PIPEWIRE_LATENCY=32/44100)
+    while idx < len(tokens):
+        m = _ENV_VAR_RE.match(tokens[idx])
+        if not m:
+            break
+        k, v = tokens[idx].split("=", 1)
+        extra_env[k] = v
+        idx += 1
+
+    rest = tokens[idx:]
+    if not rest:
+        return extra_env, [], None
+
+    exe_raw = os.path.expanduser(rest[0])
+    args = [os.path.expanduser(a) if a.startswith("~/") else a for a in rest[1:]]
+    resolved: str | None = None
+    if os.path.isfile(exe_raw):
+        resolved = exe_raw
+    else:
+        resolved = shutil.which(exe_raw)
+
+    return extra_env, [resolved or exe_raw, *args], resolved
+
+
+def _detect_launcher_from_proc() -> str | None:
+    """If osu!lazer is currently running, recover its exact executable / AppImage path from /proc."""
+    proc_root = Path("/proc")
+    if not proc_root.exists():
+        return None
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw_cmd = (entry / "cmdline").read_bytes()
+            if not raw_cmd:
+                continue
+            parts = [p.decode("utf-8", errors="ignore") for p in raw_cmd.split(b"\x00") if p]
+            if not parts:
+                continue
+            joined = " ".join(parts).lower()
+            if "osu-coach" in joined or "lazeriq" in joined or "realmbridge" in joined:
+                continue
+            if "osu.appimage" in joined or "/osu!" in joined or os.path.basename(parts[0]).lower() in ("osu!", "osu-lazer"):
+                # Prefer APPIMAGE env var for mounted AppImages so we don't capture temporary /tmp/.mount_... paths
+                try:
+                    env_bytes = (entry / "environ").read_bytes()
+                    for item in env_bytes.split(b"\x00"):
+                        if item.startswith(b"APPIMAGE="):
+                            ap = item.split(b"=", 1)[1].decode("utf-8", errors="ignore").strip()
+                            if ap and os.path.isfile(ap):
+                                return ap
+                except Exception:
+                    pass
+                cand = parts[0]
+                if os.path.isfile(cand) and "/tmp/.mount_" not in cand:
+                    return cand
+        except Exception:
+            continue
+    return None
+
+
+def _detect_launcher_from_desktop_files() -> str | None:
+    """Scan user and system .desktop entries for an osu!lazer launcher (preserving env vars like PIPEWIRE_LATENCY)."""
+    home = Path.home()
+    dirs = (
+        home / ".local" / "share" / "applications",
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+    )
+    for d in dirs:
+        if not d.exists():
+            continue
+        try:
+            for fp in sorted(d.glob("*.desktop")):
+                fname = fp.name.lower()
+                if "lazeriq" in fname or "osu-coach" in fname:
+                    continue
+                if "osu" not in fname:
+                    continue
+                text = fp.read_text(encoding="utf-8", errors="ignore")
+                for line in text.splitlines():
+                    if line.startswith("Exec="):
+                        exec_val = line.split("=", 1)[1].strip()
+                        # Remove desktop placeholders like %u / %U / %f
+                        clean_tokens = [t for t in shlex.split(exec_val) if t not in _DESKTOP_PLACEHOLDERS]
+                        clean_cmd = shlex.join(clean_tokens)
+                        _, _, resolved = parse_launcher_command(clean_cmd)
+                        if resolved:
+                            return clean_cmd
+        except Exception:
+            continue
+    return None
+
+
 def detect_osu_launcher() -> str:
     """Auto-detect command or executable used to open osu!lazer."""
+    # 1. Running osu!lazer process (exact AppImage / binary path)
+    from_proc = _detect_launcher_from_proc()
+    if from_proc:
+        return from_proc
+
+    # 2. User/system .desktop entry (preserves custom env vars like PIPEWIRE_LATENCY=32/44100!)
+    from_desktop = _detect_launcher_from_desktop_files()
+    if from_desktop:
+        return from_desktop
+
+    # 3. Direct PATH binaries
     for name in ("osu-lazer", "osu!"):
         found = shutil.which(name)
         if found:
             return found
 
+    # 4. Common AppImage locations
     home = Path.home()
     for p in (
         Path("/usr/bin/osu-lazer"),
         home / ".local" / "bin" / "osu.AppImage",
         home / "Applications" / "osu.AppImage",
         home / "Downloads" / "osu.AppImage",
+        home / "Games" / "osu.AppImage",
+        home / "osu" / "osu.AppImage",
+        home / "osu.AppImage",
     ):
         if p.exists():
             return str(p)
 
-    # Flatpak check
+    # 5. Flatpak check
     if shutil.which("flatpak"):
         for fp_root in (Path("/var/lib/flatpak/app/sh.ppy.osu"), home / ".local/share/flatpak/app/sh.ppy.osu"):
             if fp_root.exists():
@@ -426,8 +566,8 @@ def validate_environment(settings: dict[str, Any] | None = None) -> dict[str, An
     files_dir = osu_dir / "files"
 
     launcher_cmd = str(cfg["paths"]["osu_launcher"] or "").strip()
-    launcher_bin = launcher_cmd.split()[0] if launcher_cmd else ""
-    launcher_ok = bool(launcher_bin and (Path(launcher_bin).exists() or shutil.which(launcher_bin)))
+    _, _, resolved_bin = parse_launcher_command(launcher_cmd)
+    launcher_ok = bool(resolved_bin)
 
     return {
         "osu_dir_exists": osu_dir.exists(),

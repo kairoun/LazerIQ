@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import skillset_tagger
 from .config import DATA_DIR, REALM_BRIDGE_BIN
 from .db import get_conn, init_db
 from .settings import (
@@ -212,9 +213,23 @@ def sync_from_realm(
             bm_rows,
         )
 
-        # 2. Refresh collections snapshot
-        conn.execute("DELETE FROM collections")
-        conn.execute("DELETE FROM beatmap_collections")
+        # 2. Refresh collections snapshot without wiping local auto-tagged `*` skillsets
+        # Ignore exported playlists like `*coach/today` or `*coach/farm` when checking if Realm has real `*` skillset collections.
+        realm_skillset_cols = [
+            c for c in collections
+            if (c.get("name") or "").startswith("*") and not (c.get("name") or "").lower().startswith("*coach/")
+        ]
+        has_realm_skillset_tags = len(realm_skillset_cols) >= 3
+
+        if has_realm_skillset_tags:
+            conn.execute("DELETE FROM collections")
+            conn.execute("DELETE FROM beatmap_collections")
+        else:
+            # Preserve local SQLite-only skillset tags (`*streams/...`, `*jumps/...`, etc.) across syncs
+            conn.execute("DELETE FROM collections WHERE is_coach_tag = 0 OR LOWER(name) LIKE '*coach/%'")
+            conn.execute("DELETE FROM beatmap_collections WHERE collection_name NOT LIKE '*%' OR LOWER(collection_name) LIKE '*coach/%'")
+            conn.execute("DELETE FROM beatmap_collections WHERE md5 NOT IN (SELECT md5 FROM beatmaps)")
+
         col_rows = []
         bc_rows = []
         for col in collections:
@@ -222,7 +237,7 @@ def sync_from_realm(
             if not cname:
                 continue
             md5s = list(dict.fromkeys(m for m in (col.get("md5s") or []) if m))
-            is_coach = 1 if cname.startswith("*") else 0
+            is_coach = 1 if (cname.startswith("*") and not cname.lower().startswith("*coach/")) else 0
             col_rows.append((cname, is_coach, len(md5s)))
             for m in md5s:
                 bc_rows.append((m, cname))
@@ -368,6 +383,15 @@ def sync_from_realm(
                             )
                             online_matched += 1
 
+    # If user does not keep `*` skillset collections inside client.realm, auto-tag any newly added maps locally in SQLite
+    auto_tagged = 0
+    if not has_realm_skillset_tags and bm_rows:
+        try:
+            tag_res = skillset_tagger.tag_beatmaps_locally(conn, overwrite_existing=False)
+            auto_tagged = int(tag_res.get("classified") or 0)
+        except Exception:
+            pass
+
     sessions_count = rebuild_sessions(conn)
     return {
         "beatmaps": len(bm_rows),
@@ -376,6 +400,7 @@ def sync_from_realm(
         "online_top100_matched": online_matched,
         "profile_saved": profile_saved,
         "sessions_rebuilt": sessions_count,
+        "auto_tagged": auto_tagged,
     }
 
 

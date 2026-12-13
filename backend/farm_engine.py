@@ -965,16 +965,18 @@ def get_or_create_farm(
         if row:
             try:
                 saved = json.loads(row["workout_json"])
-                # Refresh form summary live so session changes reflect immediately, while keeping map list pinned
-                saved["form"] = _analyze_farm_form(conn)
-                return _annotate_farm_votes_and_progress(conn, saved, row["created_at"])
+                saved_cnt = sum(len(s.get("maps") or []) for s in (saved.get("sections") or []))
+                if saved_cnt > 0:
+                    # Refresh form summary live so session changes reflect immediately, while keeping map list pinned
+                    saved["form"] = _analyze_farm_form(conn)
+                    return _annotate_farm_votes_and_progress(conn, saved, row["created_at"])
             except Exception:
                 pass
 
     data = generate_farm_recommendations(conn, mods=mods_key, seed=seed)
     now_utc = datetime.now(timezone.utc).isoformat()
     annotated = _annotate_farm_votes_and_progress(conn, data, now_utc)
-    if seed is None:
+    if seed is None and int(annotated.get("total_maps") or 0) > 0:
         with conn:
             conn.execute(
                 """

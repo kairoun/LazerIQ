@@ -857,15 +857,41 @@ def api_beatmap_bg(md5: str) -> Response:
     )
 
 
+def _clean_external_launch_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Strip LAZERIQ AppImage runtime variables so launching osu.AppImage / system binaries never inherits our mount."""
+    env = dict(os.environ)
+    appdir = env.get("APPDIR", "")
+    for key in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"):
+        env.pop(key, None)
+    if appdir and "LD_LIBRARY_PATH" in env:
+        kept = [p for p in env["LD_LIBRARY_PATH"].split(":") if p and not p.startswith(appdir)]
+        if kept:
+            env["LD_LIBRARY_PATH"] = ":".join(kept)
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    if extra_env:
+        env.update(extra_env)
+    return env
+
+
 def _launch_osu_lazer(arg: str) -> None:
     cmd_str = settings.get_osu_launcher()
-    parts = shlex.split(cmd_str) if cmd_str else ["osu-lazer"]
-    exe = parts[0]
-    resolved = exe if os.path.exists(exe) else shutil.which(exe)
+    extra_env, argv, resolved = settings.parse_launcher_command(cmd_str)
     if not resolved:
-        raise HTTPException(status_code=500, detail=f"Команда запуска игры не найдена: {exe}. Укажи путь в Настройках.")
+        # Auto-fallback: if saved path is stale (e.g. /usr/bin/osu-lazer), re-detect from /proc or .desktop
+        detected = settings.detect_osu_launcher()
+        det_env, det_argv, det_resolved = settings.parse_launcher_command(detected)
+        if det_resolved:
+            extra_env, argv, resolved = det_env, det_argv, det_resolved
+        else:
+            shown = argv[0] if argv else (cmd_str or "osu-lazer")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Команда запуска игры не найдена: {shown}. Укажи путь к osu.AppImage в Настройках → Игра и пути.",
+            )
     subprocess.Popen(
-        [resolved, *parts[1:], arg],
+        [*argv, arg],
+        env=_clean_external_launch_env(extra_env),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
