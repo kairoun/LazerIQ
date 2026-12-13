@@ -914,33 +914,50 @@
         ctx.fill();
       }
       ctx.restore();
-
-      // 4e. K1 / K2 Live Key Overlay
-      if (playerCfg.coach_overlay !== false) {
-        ctx.save();
-        const drawKey = (label, down, x, y, activeCol) => {
-          ctx.fillStyle = down ? activeCol : "rgba(22, 19, 28, 0.72)";
-          ctx.strokeStyle = down ? "#ffffff" : "rgba(255, 255, 255, 0.2)";
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.roundRect(x, y, 36, 30, 6);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = down ? "#15121a" : "#d0cadf";
-          ctx.font = `800 12px "Noto Sans", sans-serif`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(label, x + 18, y + 15.5);
-        };
-        drawKey("K1", k1Down, 468, 308, "#e866a0");
-        drawKey("K2", k2Down, 468, 344, "#deb24c");
-        ctx.restore();
-      }
     }
 
     ctx.restore();
 
-    // 5. Widescreen Gameplay HUD (Accuracy top-right, Combo bottom-left, Hit-Error Bar bottom-center)
+    // 5. Widescreen Gameplay HUD (Accuracy top-right, K1/K2 right-edge aligned with Accuracy, Combo bottom-left, Hit-Error Bar bottom-center)
+    const uiScale = Math.max(0.75, Math.min(1.6, h / 480));
+    const padX = Math.round(22 * uiScale);
+    const padY = Math.round(14 * uiScale);
+
+    // 5a. K1 / K2 Live Key Overlay pinned to right edge (aligned with Accuracy %)
+    if (playerCfg.coach_overlay !== false && fr && fr.t && fr.t.length > 0) {
+      const kIdx = clamp(lowerBound(fr.t, curTimeMs), 0, fr.t.length - 1);
+      const kBits = fr.k[kIdx];
+      const k1Down = (kBits & 5) !== 0;
+      const k2Down = (kBits & 10) !== 0;
+      const keyW = Math.round(44 * uiScale);
+      const keyH = Math.round(36 * uiScale);
+      const keyGap = Math.round(8 * uiScale);
+      const keyX = w - padX - keyW;
+      const keyY1 = Math.round(h * 0.5 - keyH - keyGap / 2);
+      const keyY2 = keyY1 + keyH + keyGap;
+      const keyR = Math.round(7 * uiScale);
+      const keyFs = Math.round(13.5 * uiScale);
+
+      ctx.save();
+      const drawKey = (label, down, x, y, activeCol) => {
+        ctx.fillStyle = down ? activeCol : "rgba(22, 19, 28, 0.78)";
+        ctx.strokeStyle = down ? "#ffffff" : "rgba(255, 255, 255, 0.24)";
+        ctx.lineWidth = Math.max(1.5, 1.8 * uiScale);
+        ctx.beginPath();
+        ctx.roundRect(x, y, keyW, keyH, keyR);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = down ? "#15121a" : "#e2ddf0";
+        ctx.font = `800 ${keyFs}px "Noto Sans", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x + keyW / 2, y + keyH / 2 + 0.5);
+      };
+      drawKey("K1", k1Down, keyX, keyY1, "#e866a0");
+      drawKey("K2", k2Down, keyX, keyY2, "#deb24c");
+      ctx.restore();
+    }
+
     const hud = scene._hudTimeline;
     if (hud && hud.length > 0) {
       let loH = 0, hiH = hud.length;
@@ -952,12 +969,9 @@
       const lastIdx = loH - 1;
       const curCombo = lastIdx >= 0 ? hud[lastIdx].combo : 0;
       const curAcc = lastIdx >= 0 ? hud[lastIdx].acc : 100.0;
-      const uiScale = Math.max(0.75, Math.min(1.6, h / 480));
 
       ctx.save();
       const accFs = Math.round(24 * uiScale);
-      const padX = Math.round(22 * uiScale);
-      const padY = Math.round(14 * uiScale);
       ctx.font = `800 ${accFs}px "Noto Sans", sans-serif`;
       ctx.textAlign = "right";
       ctx.textBaseline = "top";

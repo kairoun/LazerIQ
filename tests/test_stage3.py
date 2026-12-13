@@ -170,24 +170,46 @@ def test_workout_persistence_and_played_tracking(tmp_path: Path):
         md5_first = w1["md5s"][0]
         assert w1["completed_maps"] == 0
 
-        # Simulate user finishing the first map 5 seconds after workout creation
-        future_ts = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+        # First simulate a messy pass that FAILS the map's challenge -> attempted, NOT completed!
+        ts_fail = (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat()
         with conn:
             conn.execute(
                 """
                 INSERT INTO scores (score_id, date_utc, md5, acc, grade, nmiss, source)
                 VALUES (?, ?, ?, ?, ?, ?, 'local')
                 """,
-                ("test-wo-score-1", future_ts, md5_first, 98.75, "A", 1),
+                ("test-wo-score-0", ts_fail, md5_first, 91.5, "B", 11),
             )
 
-        # Reloading the workout MUST keep the exact same md5 list and mark the first map played!
+        w_try = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=False)
+        assert w_try["md5s"] == w1["md5s"]
+        assert w_try["completed_maps"] == 0
+        assert w_try["played_maps"] == 1
+        tried_map = [m for ph in w_try["phases"] for m in ph["maps"] if m["md5"] == md5_first][0]
+        assert tried_map["status"] == "attempted"
+        assert tried_map["challenge_passed"] is False
+        assert tried_map["gap_text"]
+
+        # Now simulate a clean pass meeting the challenge -> completed!
+        future_ts = (datetime.now(timezone.utc) + timedelta(seconds=6)).isoformat()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO scores (score_id, date_utc, md5, acc, grade, nmiss, source)
+                VALUES (?, ?, ?, ?, ?, ?, 'local')
+                """,
+                ("test-wo-score-1", future_ts, md5_first, 99.4, "S", 0),
+            )
+
+        # Reloading the workout MUST keep the exact same md5 list and mark the first map completed!
         w2 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=False)
         assert w2["md5s"] == w1["md5s"]
         assert w2["completed_maps"] == 1
         played_map = [m for ph in w2["phases"] for m in ph["maps"] if m["md5"] == md5_first][0]
         assert played_map["played"] is True
-        assert played_map["play_result"]["acc"] == 98.75
+        assert played_map["challenge_passed"] is True
+        assert played_map["status"] == "completed"
+        assert played_map["play_result"]["acc"] == 99.4
 
         # Explicit refresh=True generates a new workout
         w3 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=True)

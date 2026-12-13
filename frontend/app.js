@@ -12,8 +12,15 @@ const state = {
   selectedScoreId: null,
   pinnedScoreId: null,
   userChoseGroup: false,
-  showAllForm: false,
   lastFormItems: [],
+  lastFatigueCurve: [],
+  lastPeakWindow: null,
+  fatigueMode: "misses",
+  trendMetric: "avg_acc",
+  trendGroup: "week",
+  expandedLiveKey: null,
+  lastLiveAttemptsSig: "",
+  warnThresholds: { warn_ar_below: 9.0, warn_cs_above: 5.0, warn_cs_below: 3.0 },
   coachGoal: "auto",
   coachDur: 45,
   coachSeed: null,
@@ -129,34 +136,59 @@ async function openBeatmapInGame(md5, ev) {
   }
 }
 
-// ---------------- VISUAL SVG CHARTS ----------------
-function renderDonut(slices, totalLabel) {
-  const size = 160, cx = 80, cy = 80, r = 56, sw = 18;
-  const circ = 2 * Math.PI * r;
-  const total = slices.reduce((a, b) => a + b.value, 0);
-  if (!total) {
-    return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="${sw}"/><text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#a6a1b5" font-size="13">0</text></svg>`;
-  }
-  let offset = 0;
-  let segs = "";
-  slices.forEach(s => {
-    if (s.value <= 0) return;
-    const len = (s.value / total) * circ;
-    segs += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.color}" stroke-width="${sw}" stroke-dasharray="${len.toFixed(1)} ${(circ - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(s.label)}: ${s.value.toLocaleString()}</title></circle>`;
-    offset += len;
-  });
-  return `
-    <svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
-      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="${sw}"/>
-      ${segs}
-      <text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#ffffff" font-size="20" font-weight="800">${total.toLocaleString()}</text>
-      <text x="${cx}" y="${cy + 16}" text-anchor="middle" fill="#a6a1b5" font-size="11">${esc(totalLabel)}</text>
-    </svg>
-  `;
+function renderStatChips(m, opts = {}) {
+  const hl = opts.highlight || state.warnThresholds || {};
+  const warnArBelow = hl.warn_ar_below ?? 9.0;
+  const warnCsAbove = hl.warn_cs_above ?? 5.0;
+  const warnCsBelow = hl.warn_cs_below ?? 3.0;
+  const sr = m.star_rating != null ? Number(m.star_rating) : null;
+  const bpm = m.bpm != null && Number(m.bpm) > 0 ? Math.round(Number(m.bpm)) : null;
+  const ar = m.ar != null && Number(m.ar) > 0 ? Number(m.ar) : null;
+  const cs = m.cs != null && Number(m.cs) > 0 ? Number(m.cs) : null;
+  const od = m.od != null && Number(m.od) > 0 ? Number(m.od) : null;
+  const hp = m.hp != null && Number(m.hp) > 0 ? Number(m.hp) : null;
+  const arWarn = ar != null && warnArBelow != null && ar < warnArBelow ? " warn" : "";
+  const csWarn = cs != null && ((warnCsAbove != null && cs >= warnCsAbove) || (warnCsBelow != null && cs <= warnCsBelow)) ? " warn" : "";
+  const chips = [];
+  if (sr != null && sr > 0 && !opts.hideSr) chips.push(`<span class="wo-stat sr">${sr.toFixed(2)}★</span>`);
+  if (bpm != null) chips.push(`<span class="wo-stat">${bpm} BPM</span>`);
+  if (ar != null) chips.push(`<span class="wo-stat${arWarn}">AR ${ar.toFixed(1).replace(/\.0$/, "")}</span>`);
+  if (cs != null) chips.push(`<span class="wo-stat${csWarn}">CS ${cs.toFixed(1).replace(/\.0$/, "")}</span>`);
+  if (od != null) chips.push(`<span class="wo-stat">OD ${od.toFixed(1).replace(/\.0$/, "")}</span>`);
+  if (hp != null) chips.push(`<span class="wo-stat">HP ${hp.toFixed(1).replace(/\.0$/, "")}</span>`);
+  if (!chips.length) return "";
+  return `<div class="wo-stats${opts.compact ? " compact" : ""}">${chips.join("")}</div>`;
 }
 
+// ---------------- INSTANT FLOATING CHART TOOLTIP ----------------
+function showChartTooltip(html, ev) {
+  const el = document.getElementById("chartTooltip");
+  if (!el) return;
+  el.innerHTML = html;
+  el.classList.remove("hidden");
+  positionChartTooltip(ev);
+}
+function positionChartTooltip(ev) {
+  const el = document.getElementById("chartTooltip");
+  if (!el || el.classList.contains("hidden") || !ev) return;
+  const pad = 14;
+  const rect = el.getBoundingClientRect();
+  let x = ev.clientX + pad;
+  let y = ev.clientY - rect.height - 12;
+  if (x + rect.width > window.innerWidth - 10) x = ev.clientX - rect.width - pad;
+  if (y < 10) y = ev.clientY + 16;
+  el.style.left = `${Math.max(8, x)}px`;
+  el.style.top = `${Math.max(8, y)}px`;
+}
+function hideChartTooltip() {
+  document.getElementById("chartTooltip")?.classList.add("hidden");
+}
+
+// ---------------- VISUAL SVG CHARTS ----------------
 function renderLineChart(container, points, opts) {
-  const W = 1140, H = 265, padL = 60, padR = 24, padT = 20, padB = 38;
+  const W = opts.width || 1140;
+  const H = opts.height || 275;
+  const padL = 62, padR = 40, padT = 22, padB = 38;
   const valid = points.filter(p => p[opts.key] !== null && p[opts.key] !== undefined);
   if (valid.length === 0) {
     container.innerHTML = `<div class="empty-msg">Нет данных за выбранный период.</div>`;
@@ -179,7 +211,7 @@ function renderLineChart(container, points, opts) {
   const sx = i => padL + (i / (valid.length - 1)) * pw;
   const sy = v => padT + ((vmax - v) / (vmax - vmin)) * ph;
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   for (let k = 0; k <= 3; k++) {
     const v = vmin + (vmax - vmin) * (k / 3);
     const y = sy(v);
@@ -194,97 +226,236 @@ function renderLineChart(container, points, opts) {
 
   const linePts = valid.map((p, i) => `${sx(i).toFixed(1)},${sy(Number(p[opts.key])).toFixed(1)}`).join(" ");
   const areaPts = `${sx(0).toFixed(1)},${(H - padB).toFixed(1)} ${linePts} ${sx(valid.length - 1).toFixed(1)},${(H - padB).toFixed(1)}`;
-  svg += `<polygon points="${areaPts}" fill="${opts.color}" fill-opacity="0.10"/>`;
+  svg += `<polygon points="${areaPts}" fill="${opts.color}" fill-opacity="0.11"/>`;
   svg += `<polyline points="${linePts}" fill="none" stroke="${opts.color}" stroke-width="2.8" stroke-linejoin="round"/>`;
 
+  // Optional smoothed moving average trend line
+  if (opts.showTrend && valid.length >= 4) {
+    const win = Math.max(3, Math.min(5, Math.floor(valid.length / 3)));
+    const maPts = valid.map((_, i) => {
+      const a = Math.max(0, i - Math.floor(win / 2));
+      const b = Math.min(valid.length - 1, a + win - 1);
+      let s = 0;
+      for (let k = a; k <= b; k++) s += vals[k];
+      return `${sx(i).toFixed(1)},${sy(s / (b - a + 1)).toFixed(1)}`;
+    }).join(" ");
+    svg += `<polyline points="${maPts}" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="6,5" stroke-linejoin="round"/>`;
+  }
+
+  // Vertical hover guide line (hidden until hover)
+  svg += `<line class="chart-guide" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="3,3" visibility="hidden"/>`;
+
   const stepLbl = Math.max(1, Math.ceil(valid.length / 8));
+  const dotR = opts.pointRadius || 6.0;
   valid.forEach((p, i) => {
     const x = sx(i), y = sy(Number(p[opts.key]));
     const lbl = p[opts.xKey].length === 10 && p[opts.xKey][4] === "-" ? fmtRuDate(p[opts.xKey]).slice(0, 5) : p[opts.xKey];
-    const tip = `${p[opts.xKey]}: ${Number(p[opts.key]).toFixed(opts.dec ?? 1)}${opts.unit || ""}`;
-    svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5" fill="${opts.color}" stroke="#272430" stroke-width="1.8"><title>${esc(tip)}</title></circle>`;
+    svg += `<circle class="chart-pt-halo" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(dotR + 5).toFixed(1)}" fill="${opts.color}" fill-opacity="0" pointer-events="none"/>`;
+    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
     if (i % stepLbl === 0 || i === valid.length - 1) {
       svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#9a95ab" font-size="12">${esc(lbl)}</text>`;
     }
   });
+
+  // Full-column invisible hover hitboxes — impossible to miss with the mouse!
+  valid.forEach((p, i) => {
+    const x = sx(i);
+    const xLeft = i === 0 ? padL : (sx(i - 1) + x) / 2;
+    const xRight = i === valid.length - 1 ? W - padR : (x + sx(i + 1)) / 2;
+    const cls = opts.onClick ? "chart-hit clickable" : "chart-hit";
+    svg += `<rect class="${cls}" data-idx="${i}" x="${xLeft.toFixed(1)}" y="${padT}" width="${Math.max(8, xRight - xLeft).toFixed(1)}" height="${ph}" fill="transparent"/>`;
+  });
+
   svg += `</svg>`;
   container.innerHTML = svg;
+
+  const svgEl = container.querySelector("svg");
+  const guide = svgEl?.querySelector(".chart-guide");
+  const ptsEls = svgEl?.querySelectorAll(".chart-pt");
+  const haloEls = svgEl?.querySelectorAll(".chart-pt-halo");
+
+  svgEl?.querySelectorAll(".chart-hit").forEach(rect => {
+    const idx = Number(rect.dataset.idx);
+    const p = valid[idx];
+    const x = sx(idx);
+    rect.addEventListener("mouseenter", ev => {
+      if (guide) {
+        guide.setAttribute("x1", x.toFixed(1));
+        guide.setAttribute("x2", x.toFixed(1));
+        guide.setAttribute("visibility", "visible");
+      }
+      ptsEls?.[idx]?.setAttribute("r", (dotR + 2.4).toFixed(1));
+      haloEls?.[idx]?.setAttribute("fill-opacity", "0.24");
+      const html = opts.tooltipHtml
+        ? opts.tooltipHtml(p, idx)
+        : `<div class="ct-title">${esc(p[opts.xKey])}</div><div class="ct-row"><span>Значение</span><strong>${Number(p[opts.key]).toFixed(opts.dec ?? 1)}${opts.unit || ""}</strong></div>`;
+      showChartTooltip(html, ev);
+    });
+    rect.addEventListener("mousemove", positionChartTooltip);
+    rect.addEventListener("mouseleave", () => {
+      if (guide) guide.setAttribute("visibility", "hidden");
+      ptsEls?.[idx]?.setAttribute("r", dotR.toFixed(1));
+      haloEls?.[idx]?.setAttribute("fill-opacity", "0");
+      hideChartTooltip();
+    });
+    if (opts.onClick) {
+      rect.addEventListener("click", () => {
+        hideChartTooltip();
+        opts.onClick(p, idx);
+      });
+    }
+  });
 }
 
-function renderFatigueChart(container, curve) {
-  const W = 560, H = 250, padL = 52, padR = 54, padT = 22, padB = 46;
-  const valid = curve.filter(b => b.plays > 0);
+function renderFatigueChart(container, curve, mode = "misses", peakWindow = null) {
+  const W = 1140, H = 290, padL = 62, padR = 64, padT = 24, padB = 54;
+  const valid = (curve || []).filter(b => b.plays > 0);
+  const legEl = document.getElementById("fatigueLegend");
   if (!valid.length) {
-    container.innerHTML = `<div class="empty-msg">Нет длинных сессий за этот период.</div>`;
+    container.innerHTML = `<div class="empty-msg">Нет длинных сессий (4+ карты) за этот период.</div>`;
+    if (legEl) legEl.innerHTML = "";
     return;
   }
+
+  const useUr = mode === "ur";
   const pw = W - padL - padR, ph = H - padT - padB;
-  const accs = valid.map(b => b.avg_acc || 95);
-  const urs = valid.map(b => b.avg_ur).filter(Boolean);
-  const accMin = Math.floor(Math.min(...accs) - 0.6), accMax = Math.ceil(Math.max(...accs) + 0.5);
-  const urMin = urs.length ? Math.floor(Math.min(...urs) - 8) : 70;
-  const urMax = urs.length ? Math.ceil(Math.max(...urs) + 8) : 140;
+  const accs = valid.map(b => b.avg_acc ?? 95);
+  const accMin = Math.floor((Math.min(...accs) - 0.6) * 2) / 2;
+  const accMax = Math.ceil((Math.max(...accs) + 0.5) * 2) / 2;
+
+  const secVals = valid.map(b => useUr ? b.avg_ur : b.avg_misses).filter(v => v !== null && v !== undefined);
+  const secMin = useUr
+    ? (secVals.length ? Math.floor(Math.min(...secVals) - 8) : 70)
+    : 0;
+  const secMax = useUr
+    ? (secVals.length ? Math.ceil(Math.max(...secVals) + 8) : 140)
+    : (secVals.length ? Math.max(3, Math.ceil(Math.max(...secVals) + 1)) : 8);
+  const secColor = useUr ? "#5ea9e6" : "#de6e6e";
 
   const sx = i => padL + (valid.length === 1 ? pw / 2 : (i / (valid.length - 1)) * pw);
   const syAcc = v => padT + ((accMax - v) / Math.max(0.5, accMax - accMin)) * ph;
-  const syUr = v => padT + ((urMax - v) / Math.max(1, urMax - urMin)) * ph;
+  const sySec = v => padT + ((secMax - v) / Math.max(0.5, secMax - secMin)) * ph;
 
-  // Highlight lowest-UR peak bucket subtly
-  let bestIdx = -1, bestUr = 9999;
-  valid.forEach((b, i) => { if (b.avg_ur && b.plays >= 5 && b.avg_ur < bestUr) { bestUr = b.avg_ur; bestIdx = i; } });
+  // Find peak bucket matching peakWindow or best balanced accuracy/misses
+  let bestIdx = -1;
+  if (peakWindow?.peak_bucket) {
+    bestIdx = valid.findIndex(b => b.bucket.startsWith(peakWindow.peak_bucket));
+  }
+  if (bestIdx < 0) {
+    let bestScore = -1e9;
+    valid.forEach((b, i) => {
+      if (b.plays >= 4 && b.avg_acc != null) {
+        const sc = b.avg_acc * 2.0 - (b.avg_misses || 0) * 0.45;
+        if (sc > bestScore) { bestScore = sc; bestIdx = i; }
+      }
+    });
+  }
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   if (bestIdx >= 0 && valid.length >= 2) {
     const bx = sx(bestIdx);
-    svg += `<rect x="${(bx - 34).toFixed(1)}" y="${padT}" width="68" height="${ph}" rx="8" fill="rgba(130, 196, 76, 0.08)"/>`;
+    svg += `<rect x="${(bx - 64).toFixed(1)}" y="${padT}" width="128" height="${ph}" rx="10" fill="rgba(130, 196, 76, 0.09)"/>`;
+    svg += `<text x="${bx.toFixed(1)}" y="${padT + 15}" text-anchor="middle" fill="#9fd86f" font-size="11.5" font-weight="700">ПИК ФОРМЫ</text>`;
   }
 
   for (let k = 0; k <= 3; k++) {
     const y = padT + (k / 3) * ph;
     const va = accMax - (accMax - accMin) * (k / 3);
-    const vu = urMax - (urMax - urMin) * (k / 3);
+    const vs = secMax - (secMax - secMin) * (k / 3);
     svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
-    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#82c44c" font-size="11.5">${va.toFixed(1)}%</text>`;
-    svg += `<text x="${W - padR + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="#5ea9e6" font-size="11.5">${vu.toFixed(0)}</text>`;
+    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#82c44c" font-size="12">${va.toFixed(1)}%</text>`;
+    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + "m"}</text>`;
   }
 
   if (valid.length >= 2) {
     const accPts = valid.map((b, i) => `${sx(i).toFixed(1)},${syAcc(b.avg_acc).toFixed(1)}`).join(" ");
-    svg += `<polyline points="${accPts}" fill="none" stroke="#82c44c" stroke-width="2.8"/>`;
-    const urPts = valid.map((b, i) => b.avg_ur ? `${sx(i).toFixed(1)},${syUr(b.avg_ur).toFixed(1)}` : null).filter(Boolean).join(" ");
-    if (urPts) svg += `<polyline points="${urPts}" fill="none" stroke="#5ea9e6" stroke-width="2.6" stroke-dasharray="6,4"/>`;
+    svg += `<polyline points="${accPts}" fill="none" stroke="#82c44c" stroke-width="3" stroke-linejoin="round"/>`;
+    const secPts = valid.map((b, i) => {
+      const sv = useUr ? b.avg_ur : b.avg_misses;
+      return sv != null ? `${sx(i).toFixed(1)},${sySec(sv).toFixed(1)}` : null;
+    }).filter(Boolean).join(" ");
+    if (secPts) {
+      svg += `<polyline points="${secPts}" fill="none" stroke="${secColor}" stroke-width="2.6" stroke-dasharray="6,4" stroke-linejoin="round"/>`;
+    }
   }
 
   valid.forEach((b, i) => {
     const x = sx(i);
-    svg += `<circle cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="4.8" fill="#82c44c" stroke="#272430" stroke-width="1.8"><title>${esc(b.bucket)}: ${b.avg_acc}%</title></circle>`;
-    if (b.avg_ur) {
-      svg += `<circle cx="${x.toFixed(1)}" cy="${syUr(b.avg_ur).toFixed(1)}" r="4.8" fill="#5ea9e6" stroke="#272430" stroke-width="1.8"><title>${esc(b.bucket)}: ${b.avg_ur} UR</title></circle>`;
+    const sv = useUr ? b.avg_ur : b.avg_misses;
+    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="6.2" fill="#82c44c" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
+    if (sv != null) {
+      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="6.2" fill="${secColor}" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
     }
-    svg += `<text x="${x.toFixed(1)}" y="${H - 22}" text-anchor="middle" fill="#ded9e8" font-size="12" font-weight="600">${esc(b.bucket.split(" ")[0])}</text>`;
-    svg += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#736e82" font-size="11">${b.plays}</text>`;
+    svg += `<text x="${x.toFixed(1)}" y="${H - 28}" text-anchor="middle" fill="#e5e1f0" font-size="13" font-weight="700">${esc(b.bucket.split(" ")[0])}</text>`;
+    svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#9a95ab" font-size="11.5">${b.plays} карт</text>`;
   });
+
+  // Wide hover columns for effortless tooltip inspection
+  valid.forEach((b, i) => {
+    const x = sx(i);
+    const xLeft = i === 0 ? padL : (sx(i - 1) + x) / 2;
+    const xRight = i === valid.length - 1 ? W - padR : (x + sx(i + 1)) / 2;
+    svg += `<rect class="chart-hit" data-idx="${i}" x="${xLeft.toFixed(1)}" y="${padT}" width="${Math.max(24, xRight - xLeft).toFixed(1)}" height="${ph}" fill="transparent"/>`;
+  });
+
   svg += `</svg>`;
   container.innerHTML = svg;
+
+  if (legEl) {
+    legEl.innerHTML = `
+      <span><i class="swatch" style="background:#82c44c"></i>Точность % (левая ось)</span>
+      <span><i class="swatch" style="background:${secColor}"></i>${useUr ? "Средний UR (правая ось, ниже = стабильнее)" : "Среднее число миссов на карту (правая ось, ниже = чище)"}</span>
+      <span class="fl-note">Под интервалом указано количество сыгранных карт в выборке</span>
+    `;
+  }
+
+  const svgEl = container.querySelector("svg");
+  const accPtsEls = svgEl?.querySelectorAll(".f-pt-acc");
+  const secPtsEls = svgEl?.querySelectorAll(".f-pt-sec");
+  svgEl?.querySelectorAll(".chart-hit").forEach(rect => {
+    const idx = Number(rect.dataset.idx);
+    const b = valid[idx];
+    rect.addEventListener("mouseenter", ev => {
+      accPtsEls?.[idx]?.setAttribute("r", "8.4");
+      secPtsEls?.[idx]?.setAttribute("r", "8.4");
+      const html = `
+        <div class="ct-title">${esc(b.bucket)}</div>
+        <div class="ct-row"><span>Сыграно карт</span><strong>${b.plays}</strong></div>
+        <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
+        <div class="ct-row"><span>Миссов / карту</span><strong style="color:#de6e6e">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
+        <div class="ct-row"><span>S-рангов</span><strong>${b.s_rate != null ? b.s_rate + "%" : "—"}</strong></div>
+        <div class="ct-row"><span>Средний SR</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + "★" : "—"}</strong></div>
+        <div class="ct-row"><span>Средний UR</span><strong style="color:#5ea9e6">${b.avg_ur ?? "—"}</strong></div>
+      `;
+      showChartTooltip(html, ev);
+    });
+    rect.addEventListener("mousemove", positionChartTooltip);
+    rect.addEventListener("mouseleave", () => {
+      accPtsEls?.[idx]?.setAttribute("r", "6.2");
+      secPtsEls?.[idx]?.setAttribute("r", "6.2");
+      hideChartTooltip();
+    });
+  });
 }
 
 function renderDriftChart(container, drift) {
-  const W = 1140, H = 265, padL = 48, padR = 16, padT = 14, padB = 38;
+  const W = 560, H = 250, padL = 44, padR = 14, padT = 14, padB = 34;
   if (!drift.length) {
     container.innerHTML = `<div class="empty-msg">Нет данных за выбранный период.</div>`;
     return;
   }
   const fams = ["jumps", "streams", "marathon", "tech", "alt", "reading/cs", "other"];
+  const famRu = { jumps: "Jumps", streams: "Streams", marathon: "Marathon", tech: "Tech", alt: "Alt", "reading/cs": "Reading / CS", other: "Другое" };
   const pw = W - padL - padR, ph = H - padT - padB;
-  const barW = Math.max(10, Math.min(42, (pw / drift.length) * 0.70));
+  const barW = Math.max(10, Math.min(36, (pw / drift.length) * 0.72));
   const step = pw / drift.length;
-  const lblStep = Math.max(1, Math.ceil(drift.length / 8));
+  const lblStep = Math.max(1, Math.ceil(drift.length / 6));
 
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">`;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   for (const pct of [0, 50, 100]) {
     const y = padT + ((100 - pct) / 100) * ph;
     svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
-    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#9a95ab" font-size="11.5">${pct}%</text>`;
+    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#9a95ab" font-size="11">${pct}%</text>`;
   }
 
   drift.forEach((d, i) => {
@@ -295,15 +466,30 @@ function renderDriftChart(container, drift) {
       if (val <= 0) return;
       const h = (val / 100) * ph;
       yCur -= h;
-      svg += `<rect x="${x.toFixed(1)}" y="${yCur.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${FAM_COLORS[f]}" opacity="0.88"><title>${d.period} • ${f}: ${val}%</title></rect>`;
+      svg += `<rect x="${x.toFixed(1)}" y="${yCur.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${FAM_COLORS[f]}" opacity="0.90" pointer-events="none"/>`;
     });
     if (i % lblStep === 0 || i === drift.length - 1) {
       const lbl = d.period.length === 10 && d.period[4] === "-" ? fmtRuDate(d.period).slice(0, 5) : d.period;
-      svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#9a95ab" font-size="12">${esc(lbl)}</text>`;
+      svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#9a95ab" font-size="11">${esc(lbl)}</text>`;
     }
+    svg += `<rect class="chart-hit" data-idx="${i}" x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${ph}" fill="transparent"/>`;
   });
   svg += `</svg>`;
   container.innerHTML = svg;
+
+  container.querySelectorAll(".chart-hit").forEach(rect => {
+    const d = drift[Number(rect.dataset.idx)];
+    rect.addEventListener("mouseenter", ev => {
+      const rows = fams
+        .filter(f => Number(d[f] || 0) > 0)
+        .sort((a, b) => Number(d[b]) - Number(d[a]))
+        .map(f => `<div class="ct-row"><span><i class="swatch" style="background:${FAM_COLORS[f]}"></i>${famRu[f]}</span><strong>${d[f]}%</strong></div>`)
+        .join("");
+      showChartTooltip(`<div class="ct-title">${esc(d.period)} · ${d.total} тегов</div>${rows}`, ev);
+    });
+    rect.addEventListener("mousemove", positionChartTooltip);
+    rect.addEventListener("mouseleave", hideChartTooltip);
+  });
 }
 
 function renderHistogram(hist, meanOffset) {
@@ -339,10 +525,9 @@ function renderHistogram(hist, meanOffset) {
   return svg;
 }
 
-// ---------------- RENDER FORM CARDS ----------------
+// ---------------- RENDER FORM CARDS (ALL SHOWN IMMEDIATELY, ACC + SR + MISSES FOCUS) ----------------
 function renderFormCards() {
   const items = state.lastFormItems || [];
-  const visible = state.showAllForm ? items : items.slice(0, 9);
   const statusMap = {
     hot: `<span class="st-tag st-hot"><i class="st-dot"></i>Рост</span>`,
     stable: `<span class="st-tag st-stable"><i class="st-dot"></i>Норма</span>`,
@@ -352,15 +537,21 @@ function renderFormCards() {
   };
 
   const grid = document.getElementById("formGrid");
-  grid.innerHTML = visible.map(f => {
+  if (!items.length) {
+    grid.innerHTML = `<div class="empty-msg">Недостаточно данных по коллекциям со звёздочкой (*).</div>`;
+    return;
+  }
+
+  grid.innerHTML = items.map(f => {
     const acc = f.recent.acc ?? f.baseline.acc;
-    const ur = f.recent.ur ?? f.baseline.ur;
     const sr = f.recent.sr ?? f.baseline.sr;
+    const misses = f.recent.misses ?? f.baseline.misses;
+    const sRate = f.recent.s_rate ?? f.baseline.s_rate;
     const dAcc = f.acc_delta != null
       ? `<span class="fc-delta ${f.acc_delta > 0.2 ? "d-pos" : (f.acc_delta < -0.2 ? "d-neg" : "d-neu")}">${f.acc_delta > 0 ? "+" : ""}${f.acc_delta}%</span>`
       : "";
-    const dUr = f.ur_delta != null
-      ? `<span class="${f.ur_delta < -0.5 ? "d-pos" : (f.ur_delta > 0.5 ? "d-neg" : "d-neu")}">${f.ur_delta > 0 ? "+" : ""}${f.ur_delta}</span>`
+    const dMiss = f.misses_delta != null
+      ? `<span class="${f.misses_delta < -0.3 ? "d-pos" : (f.misses_delta > 0.3 ? "d-neg" : "d-neu")}">${f.misses_delta > 0 ? "+" : ""}${f.misses_delta}</span>`
       : "";
     const barColor = f.status === "hot" ? "#82c44c" : (f.status === "cold" ? "#de6e6e" : (f.status === "rusty" ? "#deb24c" : "#5ea9e6"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
@@ -373,11 +564,11 @@ function renderFormCards() {
         </div>
         <div class="fc-nums">
           <div><span class="fc-big">${acc != null ? acc.toFixed(1) + "%" : "—"}</span>${dAcc}</div>
-          <div style="font-size:15px;font-weight:700;color:var(--text-muted)">${ur ?? "—"} UR ${dUr}</div>
+          <div class="fc-sec">${misses != null ? `${misses}m/карту` : "—"} ${dMiss}</div>
         </div>
         <div class="fc-bar"><div class="fc-bar-fill" style="width:${barW.toFixed(0)}%;background:${barColor}"></div></div>
         <div class="fc-foot">
-          <span>${f.recent.plays} игр • ${sr != null ? sr.toFixed(1) + "★" : "—"}</span>
+          <span>${f.recent.plays} игр · ${sr != null ? sr.toFixed(2) + "★" : "—"}${sRate != null ? ` · S ${Math.round(sRate)}%` : ""}</span>
           <span>${f.days_idle === 0 ? "сегодня" : f.days_idle + "д назад"}</span>
         </div>
       </div>
@@ -390,14 +581,6 @@ function renderFormCards() {
       switchTab("trends");
     });
   });
-
-  const btn = document.getElementById("toggleAllFormBtn");
-  if (items.length > 9) {
-    btn.classList.remove("hidden");
-    btn.textContent = state.showAllForm ? "Свернуть" : `Все ${items.length}`;
-  } else {
-    btn.classList.add("hidden");
-  }
 }
 
 // ---------------- LOADERS ----------------
@@ -422,82 +605,36 @@ async function loadOverview() {
   const rangeLabel = win.start && win.end && win.start !== "1970-01-01"
     ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
     : "Вся история";
-  document.getElementById("activeWindowText").textContent = `${rangeLabel} • ${data.range_scores.toLocaleString()} игр`;
-  document.getElementById("formHeading").textContent = `Форма за ${win.form_label || "21 день"}`;
+  const ps = data.period_summary || {};
+  const summaryBit = ps.avg_acc != null ? ` · ср. ${ps.avg_acc.toFixed(1)}% · ${ps.avg_misses ?? "—"}m/карту` : "";
+  document.getElementById("activeWindowText").textContent = `${rangeLabel} • ${data.range_scores.toLocaleString()} игр${summaryBit}`;
+  document.getElementById("formHeading").textContent = `Форма по скиллсетам за ${win.form_label || "21 день"}`;
 
-  const rs = data.replay_summary;
-  const err = rs.errors || {};
-  const totM = (err.aim_misses || 0) + (err.tap_misses || 0);
-  const aimPct = totM ? Math.round((err.aim_misses / totM) * 100) : 50;
-  const offVal = rs.avg_offset_ms;
-  const offPct = offVal == null ? 50 : Math.max(8, Math.min(92, 50 + (offVal / 25) * 42));
-  const offTxt = offVal == null ? "—" : (offVal < 0 ? `${offVal} мс` : `+${offVal} мс`);
-  const nerveTxt = rs.avg_nerve_ratio == null ? "—" : `${rs.avg_nerve_ratio.toFixed(2)}×`;
+  state.lastFatigueCurve = data.fatigue_curve || [];
+  state.lastPeakWindow = data.peak_window || null;
+  renderFatigueChart(
+    document.getElementById("fatigueChart"),
+    state.lastFatigueCurve,
+    state.fatigueMode,
+    state.lastPeakWindow
+  );
 
-  document.getElementById("overviewKpis").innerHTML = `
-    <div class="metric-tile">
-      <div class="metric-top"><span class="metric-lbl">Средний UR</span></div>
-      <div class="metric-val accent">${rs.avg_ur ?? "—"}</div>
-      <div class="metric-foot">Nerve Index: ${nerveTxt}</div>
-    </div>
-    <div class="metric-tile">
-      <div class="metric-top"><span class="metric-lbl">Тайминг</span></div>
-      <div class="metric-val">${offTxt}</div>
-      <div class="offset-track"><div class="offset-mid"></div><div class="offset-dot" style="left:${offPct.toFixed(1)}%"></div></div>
-    </div>
-    <div class="metric-tile">
-      <div class="metric-top"><span class="metric-lbl">Aim / Tap миссы</span></div>
-      <div class="metric-val">${totM ? `${aimPct}% / ${100 - aimPct}%` : "—"}</div>
-      <div class="mini-split">
-        <div style="width:${aimPct}%;background:#e866a0"></div>
-        <div style="width:${100 - aimPct}%;background:#5ea9e6"></div>
-      </div>
-    </div>
-    <div class="metric-tile">
-      <div class="metric-top"><span class="metric-lbl">Игры и сессии</span></div>
-      <div class="metric-val">${data.range_scores.toLocaleString()}</div>
-      <div class="metric-foot">${data.totals.sessions} сессий в базе</div>
-    </div>
-  `;
-
-  document.getElementById("patternUrRow").innerHTML = `
-    <div class="ur-box"><div class="v">${rs.avg_ur_jumps ?? "—"}</div><div class="l">Jumps UR</div></div>
-    <div class="ur-box"><div class="v">${rs.avg_ur_streams ?? "—"}</div><div class="l">Streams UR</div></div>
-    <div class="ur-box"><div class="v">${rs.avg_ur_bursts ?? "—"}</div><div class="l">Bursts UR</div></div>
-  `;
-
-  const slices = [
-    { label: "Рано увёл курсор", value: err.aim_ahead || 0, color: "#e866a0" },
-    { label: "Недолёт / перелёт", value: (err.undershoot || 0) + (err.overshoot || 0), color: "#b55a88" },
-    { label: "Курсор опоздал", value: err.aim_behind || 0, color: "#80496b" },
-    { label: "Tap / чтение", value: err.tap_misses || 0, color: "#5ea9e6" },
-    { label: "Sliderbreaks", value: err.slider_breaks || 0, color: "#deb24c" },
-  ];
-  const sTot = Math.max(1, slices.reduce((a, b) => a + b.value, 0));
-  document.getElementById("missVisual").innerHTML = `
-    <div>${renderDonut(slices, "ошибок")}</div>
-    <div class="miss-legend">
-      ${slices.map(s => `
-        <div class="ml-row">
-          <div class="ml-left"><span class="ml-dot" style="background:${s.color}"></span><span>${s.label}</span></div>
-          <span class="ml-pct">${Math.round(100 * s.value / sTot)}%</span>
-        </div>
-      `).join("")}
-    </div>
-  `;
-
-  renderFatigueChart(document.getElementById("fatigueChart"), data.fatigue_curve);
-  const fcValid = data.fatigue_curve.filter(x => x.plays >= 5 && x.avg_ur);
+  const pw = data.peak_window || {};
   const peakEl = document.getElementById("fatiguePeakBadge");
-  if (fcValid.length) {
-    const best = fcValid.reduce((a, b) => (a.avg_ur < b.avg_ur ? a : b));
-    peakEl.textContent = `Пик: ${best.bucket.split(" ")[0]} (${best.avg_ur} UR)`;
+  if (pw.peak_bucket && pw.peak_acc != null) {
+    peakEl.textContent = `Пик: ${pw.peak_bucket} · ${pw.peak_acc.toFixed(1)}% · ${pw.peak_misses ?? "—"}m`;
   } else {
-    peakEl.textContent = "—";
+    peakEl.textContent = "Мало длинных сессий";
+  }
+  const fatSub = document.getElementById("fatigueSub");
+  if (fatSub) {
+    fatSub.textContent = pw.sessions_analyzed
+      ? `По ${pw.sessions_analyzed} сессиям (от 4 карт) · наводи на любой столбец для подробностей`
+      : "Как меняются точность и число миссов по ходу игровой сессии";
   }
 
-  document.getElementById("neglectedPills").innerHTML = (data.neglected || []).slice(0, 3).map(n =>
-    `<span class="neg-chip">${esc(cleanColName(n.collection))} · ${n.days_idle}д</span>`
+  document.getElementById("neglectedPills").innerHTML = (data.neglected || []).slice(0, 4).map(n =>
+    `<span class="neg-chip">${esc(cleanColName(n.collection))} · ${n.days_idle}д без игр</span>`
   ).join("");
 
   state.lastFormItems = data.form || [];
@@ -506,14 +643,17 @@ async function loadOverview() {
 
 async function loadTrends() {
   const col = document.getElementById("trendCollection").value;
-  let grp = document.getElementById("trendGroup").value;
-  const metric = document.getElementById("trendMetric").value;
+  let grp = state.trendGroup || "week";
+  const metric = state.trendMetric || "avg_acc";
 
   if (!state.userChoseGroup) {
     const isShort = (state.rangeMode === "preset" && state.rangeDays > 0 && state.rangeDays <= 31)
       || (state.rangeMode === "custom" && state.dateFrom && state.dateTo && ((new Date(state.dateTo) - new Date(state.dateFrom)) / 86400000) <= 35);
     grp = isShort ? "day" : "week";
-    document.getElementById("trendGroup").value = grp;
+    state.trendGroup = grp;
+    document.querySelectorAll("#trendGroupBtns .seg-btn").forEach(b =>
+      b.classList.toggle("active", b.dataset.tgrp === grp)
+    );
   }
 
   const data = await apiGet(`/api/trends?${rangeQueryParams()}&group_by=${grp}&collection=${encodeURIComponent(col)}`);
@@ -521,25 +661,126 @@ async function loadTrends() {
   if (!state.collections.length && data.collections.length) {
     state.collections = data.collections;
     const optsHtml = data.collections.map(c => `<option value="${esc(c.name)}">${esc(cleanColName(c.name))} (${c.plays})</option>`).join("");
-    document.getElementById("trendCollection").innerHTML = `<option value="">Все коллекции</option>` + optsHtml;
+    document.getElementById("trendCollection").innerHTML = `<option value="">Все скиллсеты</option>` + optsHtml;
     document.getElementById("scoreCollection").innerHTML = `<option value="">Все коллекции</option>` + optsHtml;
     if (col) document.getElementById("trendCollection").value = col;
   }
 
+  // 1. Delta Summary Strip ("было -> стало")
+  const sd = data.summary_deltas || {};
+  const fmtPairCard = (label, pair, unit, dec, invertGood = false) => {
+    const b = pair?.before, a = pair?.after, d = pair?.delta;
+    const valTxt = a != null ? `${Number(a).toFixed(dec)}${unit}` : "—";
+    let footTxt = "мало игр для сравнения";
+    if (d != null && b != null) {
+      const good = invertGood ? d < -0.1 : d > 0.1;
+      const bad = invertGood ? d > 0.1 : d < -0.1;
+      const cls = good ? "d-pos" : (bad ? "d-neg" : "d-neu");
+      footTxt = `<span class="dt-was">${Number(b).toFixed(dec)}${unit} →</span> <span class="${cls}" style="font-weight:700">${d > 0 ? "+" : ""}${Number(d).toFixed(dec)}${unit}</span>`;
+    }
+    return `
+      <div class="metric-tile">
+        <div class="metric-top"><span class="metric-lbl">${label}</span></div>
+        <div class="metric-val">${valTxt}</div>
+        <div class="metric-foot">${footTxt}</div>
+      </div>
+    `;
+  };
+  document.getElementById("trendDeltaStrip").innerHTML =
+    fmtPairCard("Точность", sd.acc, "%", 2, false) +
+    fmtPairCard("Сложность", sd.sr, "★", 2, false) +
+    fmtPairCard("Миссы / карту", sd.misses, "", 1, true) +
+    fmtPairCard("Доля S-рангов", sd.s_rate, "%", 1, false);
+
+  // 2. Main Interactive Trend Chart (with moving average + full-column tooltip)
   const mCfg = {
-    avg_ur: { title: "Средний UR", color: "#5ea9e6", unit: "", dec: 1 },
-    avg_acc: { title: "Средняя точность", color: "#82c44c", unit: "%", dec: 2 },
-    avg_sr: { title: "Средняя сложность", color: "#e866a0", unit: "★", dec: 2 },
-    avg_offset_ms: { title: "Смещение тайминга", color: "#deb24c", unit: " мс", dec: 1, zeroLine: true },
-    plays: { title: "Количество игр", color: "#9d85d6", unit: "", dec: 0, minZero: true },
-  }[metric];
+    avg_acc: { title: "Динамика точности", color: "#82c44c", unit: "%", dec: 2, minZero: false },
+    avg_sr: { title: "Динамика сложности (SR)", color: "#e866a0", unit: "★", dec: 2, minZero: false },
+    avg_misses: { title: "Миссы в среднем за карту", color: "#de6e6e", unit: "", dec: 1, minZero: true },
+    s_rate: { title: "Доля S-рангов", color: "#deb24c", unit: "%", dec: 1, minZero: true },
+    avg_ur: { title: "Средний UR", color: "#5ea9e6", unit: "", dec: 1, minZero: false },
+    plays: { title: "Количество сыгранных карт", color: "#9d85d6", unit: "", dec: 0, minZero: true },
+  }[metric] || { title: "Динамика точности", color: "#82c44c", unit: "%", dec: 2 };
 
   document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " · " + cleanColName(col) : ""}`;
-  renderLineChart(document.getElementById("trendMainChart"), data.timeline, {
-    key: metric, xKey: "period", color: mCfg.color, unit: mCfg.unit, dec: mCfg.dec,
-    zeroLine: mCfg.zeroLine, minZero: mCfg.minZero,
+  document.getElementById("trendPointsBadge").textContent = `${(data.timeline || []).length} периодов · ${sd.plays || 0} игр`;
+
+  renderLineChart(document.getElementById("trendMainChart"), data.timeline || [], {
+    key: metric,
+    xKey: "period",
+    color: mCfg.color,
+    unit: mCfg.unit,
+    dec: mCfg.dec,
+    minZero: mCfg.minZero,
+    showTrend: true,
+    pointRadius: 6.0,
+    tooltipHtml: p => `
+      <div class="ct-title">${esc(p.period)} · ${p.plays} карт</div>
+      <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${p.avg_acc != null ? p.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
+      <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${p.avg_sr != null ? p.avg_sr.toFixed(2) + "★" : "—"}</strong></div>
+      <div class="ct-row"><span>Миссов / карту</span><strong style="color:#de6e6e">${p.avg_misses != null ? p.avg_misses.toFixed(1) : "—"}</strong></div>
+      <div class="ct-row"><span>S-рангов</span><strong style="color:#deb24c">${p.s_rate != null ? p.s_rate + "%" : "—"}</strong></div>
+      <div class="ct-row"><span>Средний UR</span><strong style="color:#5ea9e6">${p.avg_ur ?? "—"}</strong></div>
+    `,
   });
-  renderDriftChart(document.getElementById("driftChart"), data.focus_drift);
+
+  // 3. Skillset Progress Bars (left bottom)
+  const spEl = document.getElementById("trendSkillProgress");
+  const spItems = data.skillset_progress || [];
+  if (!spItems.length) {
+    spEl.innerHTML = `<div class="empty-msg" style="padding:24px">Недостаточно игр по скиллсетам в этом периоде (нужно от 6 карт в коллекции).</div>`;
+  } else {
+    spEl.innerHTML = spItems.map(item => {
+      const ad = item.acc_delta;
+      const sdVal = item.sr_delta;
+      const md = item.misses_delta;
+      const cls = ad >= 0.35 ? "d-pos" : (ad <= -0.35 ? "d-neg" : "d-neu");
+      const barPct = Math.min(100, Math.abs(ad) * 28);
+      const barCol = ad >= 0 ? "#82c44c" : "#de6e6e";
+      const isSelected = col === item.collection;
+      return `
+        <div class="sp-row ${isSelected ? "selected" : ""}" data-col="${esc(item.collection)}">
+          <div class="sp-head">
+            <span class="sp-name"><i class="swatch" style="background:${FAM_COLORS[item.family] || "#8a8599"}"></i>${esc(cleanColName(item.collection))}</span>
+            <span class="sp-delta ${cls}">${ad > 0 ? "+" : ""}${ad.toFixed(2)}% acc</span>
+          </div>
+          <div class="sp-sub">
+            <span>${item.acc_before.toFixed(1)}% → <strong>${item.acc_after.toFixed(1)}%</strong></span>
+            <span>SR ${item.sr_before ?? "—"} → ${item.sr_after ?? "—"}★${sdVal != null ? ` (${sdVal > 0 ? "+" : ""}${sdVal})` : ""}</span>
+            <span>${md != null ? `Миссы ${md > 0 ? "+" : ""}${md}` : ""} · ${item.plays} игр</span>
+          </div>
+          <div class="sp-bar"><div class="sp-bar-fill" style="width:${Math.max(6, barPct).toFixed(0)}%;background:${barCol}"></div></div>
+        </div>
+      `;
+    }).join("");
+    spEl.querySelectorAll(".sp-row").forEach(row => {
+      row.addEventListener("click", () => {
+        const sel = document.getElementById("trendCollection");
+        sel.value = sel.value === row.dataset.col ? "" : row.dataset.col;
+        loadTrends();
+      });
+    });
+  }
+
+  // 4. Focus Share Proportional Bar + Interactive Stacked Drift Chart (right bottom)
+  const ft = data.focus_totals || [];
+  const famRu = { jumps: "Jumps", streams: "Streams", marathon: "Marathon", tech: "Tech", alt: "Alt", "reading/cs": "Reading", other: "Другое" };
+  const shareEl = document.getElementById("focusShareBar");
+  if (shareEl) {
+    if (ft.length) {
+      shareEl.innerHTML = `
+        <div class="focus-bar-track">
+          ${ft.map(f => `<div class="focus-bar-seg" style="width:${f.pct}%;background:${FAM_COLORS[f.family] || "#595566"}" title="${famRu[f.family] || f.family}: ${f.pct}% (${f.plays})"></div>`).join("")}
+        </div>
+        <div class="focus-bar-legend">
+          ${ft.slice(0, 6).map(f => `<span><i class="swatch" style="background:${FAM_COLORS[f.family] || "#595566"}"></i>${famRu[f.family] || f.family} <strong>${Math.round(f.pct)}%</strong></span>`).join("")}
+        </div>
+      `;
+    } else {
+      shareEl.innerHTML = "";
+    }
+  }
+  renderDriftChart(document.getElementById("driftChart"), data.focus_drift || []);
 }
 
 async function loadSessions() {
@@ -608,9 +849,32 @@ function renderSessionChart() {
     ur: p.ur ?? null,
     sr: p.star_rating ?? null,
     nmiss: p.nmiss ?? 0,
+    play: p,
   }));
   renderLineChart(document.getElementById("sessionTimelineChart"), pts, {
-    key: cfg.key, xKey: "label", color: cfg.color, unit: cfg.unit, dec: cfg.dec, minZero: cfg.minZero,
+    key: cfg.key,
+    xKey: "label",
+    color: cfg.color,
+    unit: cfg.unit,
+    dec: cfg.dec,
+    minZero: cfg.minZero,
+    height: 190,
+    pointRadius: 6.4,
+    tooltipHtml: pt => {
+      const p = pt.play || {};
+      return `
+        <div class="ct-title">${esc(p.title || "?")}</div>
+        <div class="ct-sub">[${esc(p.diff_name || "")}] · +${esc(p.mods || "NM")} · ${pt.label}</div>
+        <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${(p.acc || 0).toFixed(2)}%</strong></div>
+        <div class="ct-row"><span>Миссы</span><strong style="color:${p.nmiss ? "#de6e6e" : "#82c44c"}">${p.nmiss ?? 0}</strong></div>
+        <div class="ct-row"><span>Сложность</span><strong style="color:#e866a0">${(p.star_rating || 0).toFixed(2)}★</strong></div>
+        <div class="ct-row"><span>UR</span><strong style="color:#5ea9e6">${p.ur ?? "—"}</strong></div>
+        <div class="ct-hint">Клик — открыть реплей</div>
+      `;
+    },
+    onClick: pt => {
+      if (pt.play?.score_id) openReplayFromElsewhere(pt.play.score_id);
+    },
   });
 }
 
@@ -636,13 +900,14 @@ async function selectSession(sid) {
           <span class="grade-box ${gradeClass(p.grade)}">${esc(p.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(p.title || "?")}</div>
-            <div class="mc-sub">[${esc(p.diff_name || "")}] · +${esc(p.mods)} · ${(p.star_rating || 0).toFixed(2)}★ · ${p.minute_offset}м</div>
+            <div class="mc-sub">[${esc(p.diff_name || "")}] · +${esc(p.mods)} · ${p.minute_offset}м</div>
+            ${renderStatChips(p, { compact: true })}
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top">${p.acc.toFixed(2)}%</div>
-            <div class="mc-stat-sub">${p.ur ? p.ur + " UR" : "—"} · ${p.nmiss}m</div>
+            <div class="mc-stat-sub">${p.nmiss}m${p.ur ? " · " + p.ur + " UR" : ""}</div>
           </div>
           <button class="play-game-btn" data-open-score="${esc(p.score_id)}" title="Открыть этот результат в osu!lazer">▶ В игру</button>
         </div>
@@ -680,12 +945,13 @@ async function loadScores() {
           <div class="mc-text">
             <div class="mc-title">${esc(s.title || "?")}</div>
             <div class="mc-sub">[${esc(s.diff_name || "")}] · +${esc(s.mods)} · ${fmtDateTime(s.date_utc)}</div>
+            ${renderStatChips(s, { compact: true })}
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
-            <div class="mc-stat-top" style="color:${s.pp ? "var(--accent)" : "#fff"}">${s.pp ? Math.round(s.pp) + " pp" : (s.star_rating || 0).toFixed(2) + "★"}</div>
-            <div class="mc-stat-sub">${s.acc.toFixed(1)}% · ${s.ur ? Math.round(s.ur) + " UR" : "—"}</div>
+            <div class="mc-stat-top" style="color:${s.pp ? "var(--accent)" : "#fff"}">${s.pp ? Math.round(s.pp) + " pp" : (s.acc || 0).toFixed(2) + "%"}</div>
+            <div class="mc-stat-sub">${s.pp ? s.acc.toFixed(1) + "% · " : ""}${s.nmiss}m${s.ur ? " · " + Math.round(s.ur) + " UR" : ""}</div>
           </div>
         </div>
       </div>
@@ -722,8 +988,9 @@ async function selectReplay(scoreId) {
       <div class="replay-hero-inner">
         <div>
           <div class="rh-title">${esc(s.title)}</div>
-          <div class="rh-diff">${esc(s.artist)} · [${esc(s.diff_name)}] · +${esc(s.mods)} · ${(s.star_rating || 0).toFixed(2)}★</div>
-          <div class="rh-tags">${tags}</div>
+          <div class="rh-diff">${esc(s.artist)} · [${esc(s.diff_name)}] · +${esc(s.mods)}</div>
+          ${renderStatChips(s)}
+          ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
         </div>
         <div class="rh-actions">
           <div class="rh-score">${s.acc.toFixed(2)}% ${s.pp ? `<span style="color:var(--accent)">· ${s.pp.toFixed(0)} pp</span>` : ""}</div>
@@ -735,7 +1002,7 @@ async function selectReplay(scoreId) {
         </div>
       </div>
     </div>
-    <div class="inspector-body">
+    <div class="inspector-body flex-inspector-body">
   `;
 
   if (!a) {
@@ -1039,13 +1306,37 @@ function renderLiveSnapshot(snap) {
     mapPanel.classList.add("hidden");
   }
 
-  // 4. Live Session Phase & Counters
+  // 4. Live Session Phase & Counters (REAL dynamic peak_window!)
   const sess = snap.session || {};
   const counts = sess.counts || {};
+  const pw = sess.peak_window || { warmup_end: 30, peak_end: 90, scale_max: 120 };
+  const wEnd = Math.max(10, Number(pw.warmup_end || 30));
+  const pEnd = Math.max(wEnd + 15, Number(pw.peak_end || 90));
+  const scaleMax = Math.max(pEnd + 20, Number(pw.scale_max || 120));
+
   document.getElementById("cntPass").textContent = counts.pass ?? 0;
   document.getElementById("cntRetry").textContent = counts.retry ?? 0;
   document.getElementById("cntQuit").textContent = counts.quit ?? 0;
   document.getElementById("cntFail").textContent = counts.fail ?? 0;
+
+  const segWarm = document.getElementById("phaseSegWarmup");
+  const segPeak = document.getElementById("phaseSegPeak");
+  const segFat = document.getElementById("phaseSegFatigue");
+  if (segWarm && segPeak && segFat) {
+    const wPct = (wEnd / scaleMax) * 100;
+    const pPct = ((pEnd - wEnd) / scaleMax) * 100;
+    const fPct = Math.max(10, 100 - wPct - pPct);
+    segWarm.style.width = wPct.toFixed(1) + "%";
+    segPeak.style.width = pPct.toFixed(1) + "%";
+    segFat.style.width = fPct.toFixed(1) + "%";
+    segWarm.textContent = `Разминка 0–${wEnd}м`;
+    segPeak.textContent = `Твой пик ${wEnd}–${pEnd}м`;
+    segFat.textContent = `Усталость ${pEnd}м+`;
+  }
+  const srcEl = document.getElementById("livePeakSource");
+  if (srcEl) {
+    srcEl.textContent = pw.reason || `Границы: разминка до ${wEnd}м · пик до ${pEnd}м`;
+  }
 
   const phaseLabels = { idle: "Сессия не начата", warmup: "Разминка", peak: "В зоне пика", fatigue: "Зона усталости" };
   const elapsed = sess.elapsed_min || 0;
@@ -1056,37 +1347,109 @@ function renderLiveSnapshot(snap) {
   const marker = document.getElementById("livePhaseMarker");
   if (elapsed > 0) {
     marker.classList.remove("hidden");
-    const posPct = Math.max(1, Math.min(98, (elapsed / 120) * 100));
+    const posPct = Math.max(1, Math.min(98, (elapsed / scaleMax) * 100));
     marker.style.left = posPct.toFixed(1) + "%";
   } else {
     marker.classList.add("hidden");
   }
 
-  // 5. Recent Attempts Feed
+  // 5. Recent Attempts Feed (clickable to expand full details; skip DOM rebuild if unchanged!)
   const atts = snap.recent_attempts || [];
   document.getElementById("liveAttemptsCount").textContent = `${atts.length}`;
   const attList = document.getElementById("liveAttemptsList");
   const ocText = { pass: "Пасс", retry: "Ретрай", quit: "Квит", fail: "Фейл" };
-  if (atts.length) {
-    attList.innerHTML = atts.map(a => `
-      <div class="map-card" style="${bgStyle(a.md5)}">
-        <div class="map-card-inner">
-          <div class="mc-left">
-            <span class="oc-pill oc-${esc(a.outcome)}">${ocText[a.outcome] || a.outcome}</span>
-            <div class="mc-text">
-              <div class="mc-title">${esc(a.title || "Карта")}</div>
-              <div class="mc-sub">[${esc(a.diff_name || "")}] · +${esc(a.mods || "NM")} · прогресс ${a.progress_pct}% · ${fmtDateTime(a.started_at)}</div>
+  const sig = JSON.stringify(atts.map(a => [a.id, a.started_at, a.outcome, a.score_id, a.live_acc, a.misses])) + "|" + (state.expandedLiveKey || "");
+  if (sig !== state.lastLiveAttemptsSig) {
+    state.lastLiveAttemptsSig = sig;
+    if (!atts.length) {
+      attList.innerHTML = `<div class="empty-msg">Как только начнёшь играть, здесь появятся все попытки в реальном времени — пассы, ретраи, квиты и фейлы.</div>`;
+    } else {
+      attList.innerHTML = atts.map(a => {
+        const key = String(a.id ?? a.started_at ?? Math.random());
+        const isOpen = state.expandedLiveKey === key;
+        const hitsTxt = (a.n300 || a.n100 || a.n50)
+          ? `${a.n300 || 0} / ${a.n100 || 0} / ${a.n50 || 0} / ${a.misses || 0}`
+          : `${a.misses || 0} миссов`;
+        const durTxt = a.duration_sec != null
+          ? (a.duration_sec >= 60 ? `${Math.floor(a.duration_sec / 60)}м ${a.duration_sec % 60}с` : `${a.duration_sec}с`)
+          : "—";
+        const ppTxt = a.pp != null && Number(a.pp) > 0
+          ? `${Math.round(a.pp)} pp${a.pp_fc ? ` / ${Math.round(a.pp_fc)} FC` : ""}`
+          : "—";
+        const colTags = (a.collections || []).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
+
+        return `
+          <div class="live-att-wrap ${isOpen ? "expanded" : ""}" data-att-key="${esc(key)}">
+            <div class="map-card live-att-card" style="${bgStyle(a.md5)}" data-toggle-att="${esc(key)}">
+              <div class="map-card-inner">
+                <div class="mc-left">
+                  <span class="oc-pill oc-${esc(a.outcome)}">${ocText[a.outcome] || a.outcome}</span>
+                  <div class="mc-text">
+                    <div class="mc-title">${esc(a.title || "Карта")}</div>
+                    <div class="mc-sub">[${esc(a.diff_name || "")}] · +${esc(a.mods || "NM")} · прогресс ${a.progress_pct}% · ${fmtDateTime(a.started_at)}</div>
+                  </div>
+                </div>
+                <div class="mc-right">
+                  <div class="mc-stat">
+                    <div class="mc-stat-top">${(a.live_acc || 0).toFixed(2)}%</div>
+                    <div class="mc-stat-sub">${a.misses || 0}m${a.live_ur ? " · " + a.live_ur + " UR" : ""}</div>
+                  </div>
+                  <span class="att-chev">${isOpen ? "▲" : "▼"}</span>
+                </div>
+              </div>
             </div>
+            ${isOpen ? `
+              <div class="live-att-detail">
+                <div class="lad-top">
+                  <div>
+                    <div class="lad-artist">${esc(a.artist || "")}${a.artist ? " — " : ""}${esc(a.title || "Карта")} [${esc(a.diff_name || "")}]</div>
+                    ${renderStatChips(a, { compact: true })}
+                    ${colTags ? `<div class="rh-tags" style="margin-top:6px">${colTags}</div>` : ""}
+                  </div>
+                  <div class="lad-actions">
+                    ${a.score_id ? `<button class="btn-accent" data-att-player="${esc(a.score_id)}">▶ В плеере</button>` : ""}
+                    ${a.score_id ? `<button class="btn-subtle" data-att-replay="${esc(a.score_id)}">Разбор</button>` : ""}
+                    ${a.md5 ? `<button class="btn-subtle" data-att-map="${esc(a.md5)}">↗ В osu!lazer</button>` : ""}
+                  </div>
+                </div>
+                <div class="lad-grid">
+                  <div class="lad-cell"><div class="v">${a.progress_pct}%</div><div class="l">Прогресс (${durTxt})</div></div>
+                  <div class="lad-cell"><div class="v">${(a.live_acc || 0).toFixed(2)}%</div><div class="l">Точность</div></div>
+                  <div class="lad-cell"><div class="v">${a.max_combo || 0}x</div><div class="l">Макс. комбо</div></div>
+                  <div class="lad-cell"><div class="v">${hitsTxt}</div><div class="l">300 / 100 / 50 / Miss</div></div>
+                  <div class="lad-cell"><div class="v">${ppTxt}</div><div class="l">Live PP / FC</div></div>
+                  <div class="lad-cell"><div class="v">${a.live_ur ?? "—"}</div><div class="l">Live UR</div></div>
+                </div>
+              </div>
+            ` : ""}
           </div>
-          <div class="mc-right">
-            <div class="mc-stat">
-              <div class="mc-stat-top">${(a.live_acc || 0).toFixed(1)}%</div>
-              <div class="mc-stat-sub">${a.live_ur ? a.live_ur + " UR · " : ""}${a.misses || 0}m</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `).join("");
+        `;
+      }).join("");
+
+      attList.querySelectorAll("[data-toggle-att]").forEach(card => {
+        card.addEventListener("click", () => {
+          const k = card.dataset.toggleAtt;
+          state.expandedLiveKey = state.expandedLiveKey === k ? null : k;
+          state.lastLiveAttemptsSig = "";
+          if (liveSnapshot) renderLiveSnapshot(liveSnapshot);
+        });
+      });
+      attList.querySelectorAll("[data-att-map]").forEach(btn => {
+        btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.attMap, ev));
+      });
+      attList.querySelectorAll("[data-att-replay]").forEach(btn => {
+        btn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          openReplayFromElsewhere(btn.dataset.attReplay);
+        });
+      });
+      attList.querySelectorAll("[data-att-player]").forEach(btn => {
+        btn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          window.OsuReplayPlayer?.open(btn.dataset.attPlayer, null);
+        });
+      });
+    }
   }
 
   // 6. System & Autostart Bar
@@ -1240,22 +1603,22 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">За 7 дней</span></div>
       <div class="metric-val">${m.plays ?? 0}</div>
-      <div class="metric-foot">${m.sessions ?? 0} сессий · ${m.hours ?? 0} ч${m.s_ranks ? ` · ${m.s_ranks} S-рангов` : ""}</div>
-    </div>
-    <div class="metric-tile">
-      <div class="metric-top"><span class="metric-lbl">Средний UR</span></div>
-      <div class="metric-val accent">${m.avg_ur ?? "—"}</div>
-      <div class="metric-foot">${fmtDeltaBadge(m.ur_delta, " UR", true)}</div>
+      <div class="metric-foot">${m.sessions ?? 0} сессий · ${m.hours ?? 0} ч · ${m.s_ranks ?? 0} S-рангов</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Точность</span></div>
-      <div class="metric-val">${m.avg_acc != null ? m.avg_acc.toFixed(2) + "%" : "—"}</div>
+      <div class="metric-val accent">${m.avg_acc != null ? m.avg_acc.toFixed(2) + "%" : "—"}</div>
       <div class="metric-foot">${fmtDeltaBadge(m.acc_delta, "%", false)}</div>
+    </div>
+    <div class="metric-tile">
+      <div class="metric-top"><span class="metric-lbl">Миссов на карту</span></div>
+      <div class="metric-val">${m.avg_misses != null ? m.avg_misses.toFixed(1) : "—"}</div>
+      <div class="metric-foot">${fmtDeltaBadge(m.misses_delta, "m", true)}${m.s_rate != null ? ` · S ${m.s_rate}%` : ""}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Средняя сложность</span></div>
       <div class="metric-val">${m.avg_sr != null ? m.avg_sr.toFixed(2) + "★" : "—"}</div>
-      <div class="metric-foot">${fmtDeltaBadge(m.sr_delta, "★", false)}</div>
+      <div class="metric-foot">${fmtDeltaBadge(m.sr_delta, "★", false)}${m.avg_ur ? ` · ${m.avg_ur} UR` : ""}</div>
     </div>
   `;
 
@@ -1366,16 +1729,16 @@ async function loadCoachDebrief(sessionId = null) {
         ${bestHtml}
         <div class="debrief-stats-row">
           <div class="ds-cell">
-            <div class="v">${s.avg_ur ?? "—"}</div>
-            <div class="l">UR (${d.ur_delta != null ? (d.ur_delta > 0 ? "+" : "") + d.ur_delta : "—"})</div>
-          </div>
-          <div class="ds-cell">
             <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
             <div class="l">Acc (${d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—"})</div>
           </div>
           <div class="ds-cell">
+            <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) + "m" : "—"}</div>
+            <div class="l">Миссов/карту · ${s.s_ranks ?? 0} S</div>
+          </div>
+          <div class="ds-cell">
             <div class="v">${(s.avg_sr || 0).toFixed(2)}★</div>
-            <div class="l">Средний SR</div>
+            <div class="l">SR${s.avg_ur ? ` · ${s.avg_ur} UR` : ""}</div>
           </div>
         </div>
       </div>
@@ -1411,25 +1774,29 @@ async function loadCoachWorkout(refresh = false) {
   state.coachWorkout = w;
 
   const doneCnt = Number(w.completed_maps || 0);
+  const playedCnt = Number(w.played_maps || 0);
   const totCnt = Number(w.total_maps || 0);
   const exportColName = w.export_collection_name || "*coach/today";
   const expBtn = document.getElementById("btnExportWorkout");
   if (expBtn) expBtn.textContent = `★ Сохранить в ${exportColName}`;
   const hl = w.highlight || {};
-  const warnArBelow = hl.warn_ar_below ?? 9.0;
-  const warnCsAbove = hl.warn_cs_above ?? 5.0;
-  const warnCsBelow = hl.warn_cs_below ?? 3.0;
+  state.warnThresholds = {
+    warn_ar_below: hl.warn_ar_below ?? 9.0,
+    warn_cs_above: hl.warn_cs_above ?? 5.0,
+    warn_cs_below: hl.warn_cs_below ?? 3.0,
+  };
 
   document.getElementById("workoutReason").textContent =
-    `${w.reason} · ~${w.estimated_min} мин · ${totCnt} карт (база ${w.base_sr}★)`;
+    `${w.reason} · ~${w.estimated_min} мин · ${totCnt} карт (база ${w.base_sr}★) · зачёт только при выполнении цели`;
 
   const progEl = document.getElementById("workoutProgressBar");
   if (progEl && totCnt > 0) {
     const pct = Math.round((doneCnt / totCnt) * 100);
+    const attBit = playedCnt > doneCnt ? ` · попыток на ${playedCnt} из ${totCnt} карт` : "";
     progEl.classList.remove("hidden");
     progEl.innerHTML = `
       <div class="wo-prog-top">
-        <span>Прогресс тренировки: ${doneCnt} из ${totCnt} карт</span>
+        <span>Челленджи тренировки: <strong>${doneCnt} из ${totCnt}</strong>${attBit}</span>
         <span style="color:${doneCnt === totCnt ? "var(--data-green)" : "var(--text-muted)"}">${pct}%</span>
       </div>
       <div class="wo-prog-track"><div class="wo-prog-fill" style="width:${pct}%"></div></div>
@@ -1438,45 +1805,49 @@ async function loadCoachWorkout(refresh = false) {
 
   const phasesEl = document.getElementById("workoutPhases");
   phasesEl.innerHTML = (w.phases || []).map(ph => {
-    const phDone = (ph.maps || []).filter(m => m.played).length;
+    const phDone = (ph.maps || []).filter(m => m.challenge_passed).length;
     const phTot = (ph.maps || []).length;
     return `
     <div class="workout-phase">
       <div class="wp-head">
         <span class="wp-title">${esc(ph.title)}</span>
-        <span class="panel-pill">${esc(ph.target_sr)} · ${phDone}/${phTot}</span>
+        <span class="panel-pill">${esc(ph.target_sr)} · ${phDone}/${phTot} закрыто</span>
       </div>
       <div class="wp-cards">
         ${phTot ? ph.maps.map(m => {
           const pr = m.play_result;
-          const doneBadge = m.played && pr
-            ? `<span class="wo-done-pill" title="Сыграно в этой тренировке">✓ ${pr.acc.toFixed(1)}%${pr.ur ? " · " + pr.ur + " UR" : ""}</span>`
+          const ch = m.challenge || {};
+          const st = m.status || (m.challenge_passed ? "completed" : (m.played ? "attempted" : "pending"));
+          const cardCls = st === "completed" ? "wo-done" : (st === "attempted" ? "wo-tried" : "");
+          const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${ch.prev_best.nmiss}m)` : "";
+          const goalLine = ch.label
+            ? `<div class="wo-goal-row">
+                <span class="wo-goal-pill ${st}">🎯 Цель: ${esc(ch.label)}</span>
+                ${st === "attempted" && m.gap_text ? `<span class="wo-gap-txt">${esc(m.gap_text)}</span>` : ""}
+                ${st === "pending" && pbHint ? `<span class="wo-pb-txt">${esc(pbHint)}</span>` : ""}
+              </div>`
             : "";
-          const arVal = m.ar != null ? Number(m.ar) : null;
-          const csVal = m.cs != null ? Number(m.cs) : null;
-          const odVal = m.od != null ? Number(m.od) : null;
-          const hpVal = m.hp != null ? Number(m.hp) : null;
-          const arWarn = arVal != null && warnArBelow != null && arVal < warnArBelow ? " warn" : "";
-          const csWarn = csVal != null && ((warnCsAbove != null && csVal >= warnCsAbove) || (warnCsBelow != null && csVal <= warnCsBelow)) ? " warn" : "";
+
+          let resultBadge = "";
+          if (st === "completed" && pr) {
+            resultBadge = `<span class="wo-done-pill" title="Челлендж выполнен!">✓ ${pr.acc.toFixed(1)}% · ${pr.nmiss}m</span>`;
+          } else if (st === "attempted" && pr) {
+            resultBadge = `<span class="wo-tried-pill" title="Карта сыграна, но цель ещё не закрыта">↻ ${pr.acc.toFixed(1)}% · ${pr.nmiss}m</span>`;
+          }
+
           return `
-          <div class="map-card ${m.played ? "wo-done" : ""}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
+          <div class="map-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
             <div class="map-card-inner">
               <div class="mc-left">
                 <div class="mc-text">
                   <div class="mc-title">${esc(m.title)}</div>
                   <div class="mc-sub">[${esc(m.diff_name)}] · ${m.duration_min}м · ${esc(cleanColName(m.collection))}</div>
-                  <div class="wo-stats">
-                    <span class="wo-stat sr">${m.star_rating}★</span>
-                    <span class="wo-stat">${Math.round(m.bpm)} BPM</span>
-                    ${arVal != null ? `<span class="wo-stat${arWarn}">AR ${arVal}</span>` : ""}
-                    ${csVal != null ? `<span class="wo-stat${csWarn}">CS ${csVal}</span>` : ""}
-                    ${odVal != null ? `<span class="wo-stat">OD ${odVal}</span>` : ""}
-                    ${hpVal != null ? `<span class="wo-stat">HP ${hpVal}</span>` : ""}
-                  </div>
+                  ${renderStatChips(m, { highlight: hl })}
+                  ${goalLine}
                 </div>
               </div>
               <div class="mc-right">
-                ${doneBadge}
+                ${resultBadge}
                 <button class="play-game-btn" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">↗ В игру</button>
               </div>
             </div>
@@ -2299,17 +2670,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("applyDateBtn").addEventListener("click", applyCustomRange);
-  document.getElementById("toggleAllFormBtn").addEventListener("click", () => {
-    state.showAllForm = !state.showAllForm;
-    renderFormCards();
+
+  document.querySelectorAll("#fatigueModeGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.fatigueMode = btn.dataset.fmode || "misses";
+      document.querySelectorAll("#fatigueModeGroup .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+      renderFatigueChart(
+        document.getElementById("fatigueChart"),
+        state.lastFatigueCurve,
+        state.fatigueMode,
+        state.lastPeakWindow
+      );
+    });
   });
 
   document.getElementById("trendCollection").addEventListener("change", loadTrends);
-  document.getElementById("trendGroup").addEventListener("change", () => {
-    state.userChoseGroup = true;
-    loadTrends();
+  document.querySelectorAll("#trendMetricTabs .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.trendMetric = btn.dataset.tmetric || "avg_acc";
+      document.querySelectorAll("#trendMetricTabs .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+      loadTrends();
+    });
   });
-  document.getElementById("trendMetric").addEventListener("change", loadTrends);
+  document.querySelectorAll("#trendGroupBtns .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.userChoseGroup = true;
+      state.trendGroup = btn.dataset.tgrp || "week";
+      document.querySelectorAll("#trendGroupBtns .seg-btn").forEach(b => b.classList.toggle("active", b === btn));
+      loadTrends();
+    });
+  });
   document.getElementById("scoreCollection").addEventListener("change", loadScores);
   document.getElementById("scoreSort").addEventListener("change", loadScores);
   let searchTimer = null;

@@ -15,6 +15,104 @@ def _safe_avg(vals: list[float]) -> float | None:
     return round(sum(vals) / len(vals), 2)
 
 
+def _derive_peak_window_from_curve(
+    fatigue_curve: list[dict[str, Any]],
+    sessions_analyzed: int = 0,
+) -> dict[str, Any]:
+    """Derive personal warmup_end and peak_end (in minutes) from real session fatigue buckets.
+
+    Scores each populated bucket using a balanced performance composite:
+    Accuracy (primary) + low misses/play + S-rank rate (with UR only as minor tie-breaker).
+    """
+    valid = [b for b in fatigue_curve if int(b.get("plays") or 0) >= 4 and b.get("avg_acc") is not None]
+    if len(valid) < 2 or sessions_analyzed < 3:
+        return {
+            "warmup_end": 30,
+            "peak_end": 90,
+            "scale_max": 120,
+            "source": "fallback",
+            "sessions_analyzed": sessions_analyzed,
+            "peak_bucket": None,
+            "peak_acc": None,
+            "peak_misses": None,
+            "reason": "Недостаточно длинных сессий — используются стандартные границы (0–30м / 30–90м / 90м+)",
+        }
+
+    accs = [float(b["avg_acc"]) for b in valid]
+    acc_mean = sum(accs) / len(accs)
+    srs = [float(b["avg_sr"]) for b in valid if b.get("avg_sr") is not None]
+    sr_mean = sum(srs) / len(srs) if srs else None
+    misses_vals = [float(b["avg_misses"]) for b in valid if b.get("avg_misses") is not None]
+    miss_mean = sum(misses_vals) / len(misses_vals) if misses_vals else 0.0
+    srates = [float(b["s_rate"]) for b in valid if b.get("s_rate") is not None]
+    s_mean = sum(srates) / len(srates) if srates else 0.0
+    urs = [float(b["avg_ur"]) for b in valid if b.get("avg_ur") is not None]
+    ur_mean = sum(urs) / len(urs) if urs else None
+
+    # SR-adjusted performance score: high accuracy & low misses on HARDER maps beats easy warmup maps
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for b in valid:
+        score = (float(b["avg_acc"]) - acc_mean) * 2.2
+        if sr_mean is not None and b.get("avg_sr") is not None:
+            score += (float(b["avg_sr"]) - sr_mean) * 2.8
+        if b.get("avg_misses") is not None:
+            score += (miss_mean - float(b["avg_misses"])) * 0.25
+        if b.get("s_rate") is not None:
+            score += (float(b["s_rate"]) - s_mean) * 0.03
+        if ur_mean is not None and b.get("avg_ur") is not None:
+            score += (ur_mean - float(b["avg_ur"])) * 0.14
+        scored.append((score, b))
+
+    best_score, best_b = max(scored, key=lambda x: x[0])
+    best_lo = int(best_b.get("lo_min") or 0)
+    best_hi = best_b.get("hi_min")
+
+    # Warmup ends when player enters their strong zone (within 0.75 pts of peak)
+    strong_buckets = [b for sc, b in scored if sc >= best_score - 0.75]
+    first_strong_lo = min(int(b.get("lo_min") or 0) for b in strong_buckets)
+    if first_strong_lo == 0:
+        warmup_end = 15
+    else:
+        warmup_end = max(15, min(60, first_strong_lo))
+
+    # Peak ends at the upper bound of the last strong bucket (capped sensibly if open-ended)
+    last_strong_hi = 0
+    for b in strong_buckets:
+        hi = b.get("hi_min")
+        if hi is None:
+            last_strong_hi = max(last_strong_hi, 120)
+        else:
+            last_strong_hi = max(last_strong_hi, int(hi))
+
+    peak_end = max(warmup_end + 30, min(120, last_strong_hi or (int(best_hi) if best_hi else 90)))
+    scale_max = max(120, peak_end + 30)
+    peak_label = (best_b.get("bucket") or "").split(" ")[0]
+
+    return {
+        "warmup_end": warmup_end,
+        "peak_end": peak_end,
+        "scale_max": scale_max,
+        "source": "auto",
+        "sessions_analyzed": sessions_analyzed,
+        "peak_bucket": peak_label,
+        "peak_acc": best_b.get("avg_acc"),
+        "peak_sr": best_b.get("avg_sr"),
+        "peak_misses": best_b.get("avg_misses"),
+        "reason": f"Рассчитано по {sessions_analyzed} сессиям (пик: {peak_label} · {best_b.get('avg_acc')}% на {best_b.get('avg_sr')}★)",
+    }
+
+
+def compute_personal_peak_window(conn: sqlite3.Connection, range_days: int = 120) -> dict[str, Any]:
+    """Compute personal warmup/peak/fatigue boundaries from historical sessions (used by Live tab)."""
+    ov = get_overview(conn, range_days=range_days)
+    pw = ov.get("peak_window") or {}
+    if pw.get("source") == "auto":
+        return pw
+    # Fall back to all history if recent 120d has too few long sessions
+    ov_all = get_overview(conn, range_days=0)
+    return ov_all.get("peak_window") or pw
+
+
 def _family_of(col_name: str) -> str:
     clean = col_name.lstrip("*")
     prefix = clean.split("/", 1)[0]
@@ -137,6 +235,7 @@ def get_overview(
         md5_cols[r["md5"]].append(r["collection_name"])
 
     r_urs, r_ur_j, r_ur_s, r_ur_b, r_offs, r_nerves = [], [], [], [], [], []
+    r_accs, r_srs, r_misses, r_s_ranks = [], [], [], []
     err_totals = Counter()
     range_scores_count = 0
 
@@ -163,6 +262,11 @@ def get_overview(
 
         if start_iso <= d_str <= end_iso:
             range_scores_count += 1
+            r_accs.append(float(r["acc"]))
+            if float(r["sr"] or 0) > 0:
+                r_srs.append(float(r["sr"]))
+            r_misses.append(float(r["nmiss"] or 0))
+            r_s_ranks.append(1.0 if int(r["rank_int"] or 0) >= 4 else 0.0)
             if r["ur"] is not None and 25.0 <= float(r["ur"]) <= 300.0:
                 r_urs.append(float(r["ur"]))
             if r["ur_jumps"] is not None and 25.0 <= float(r["ur_jumps"]) <= 300.0:
@@ -188,13 +292,17 @@ def get_overview(
 
     def _agg(bucket: list[sqlite3.Row]) -> dict[str, Any]:
         if not bucket:
-            return {"plays": 0, "acc": None, "sr": None, "ur": None}
+            return {"plays": 0, "acc": None, "sr": None, "ur": None, "misses": None, "s_rate": None}
         urs = [float(x["ur"]) for x in bucket if x["ur"] is not None and 25 <= float(x["ur"]) <= 300]
+        n_b = len(bucket)
+        s_cnt = sum(1 for x in bucket if int(x["rank_int"] or 0) >= 4)
         return {
-            "plays": len(bucket),
-            "acc": round(sum(float(x["acc"]) for x in bucket) / len(bucket), 2),
-            "sr": round(sum(float(x["sr"]) for x in bucket) / len(bucket), 2),
+            "plays": n_b,
+            "acc": round(sum(float(x["acc"]) for x in bucket) / n_b, 2),
+            "sr": round(sum(float(x["sr"]) for x in bucket) / n_b, 2),
             "ur": round(sum(urs) / len(urs), 1) if urs else None,
+            "misses": round(sum(float(x["nmiss"] or 0) for x in bucket) / n_b, 1),
+            "s_rate": round(100.0 * s_cnt / n_b, 1),
         }
 
     # Global latest date for accurate idle days
@@ -213,6 +321,7 @@ def get_overview(
         acc_delta = round(rec["acc"] - bas["acc"], 2) if (rec["acc"] is not None and bas["acc"] is not None) else None
         ur_delta = round(rec["ur"] - bas["ur"], 1) if (rec["ur"] is not None and bas["ur"] is not None) else None
         sr_delta = round(rec["sr"] - bas["sr"], 2) if (rec["sr"] is not None and bas["sr"] is not None) else None
+        misses_delta = round(rec["misses"] - bas["misses"], 1) if (rec["misses"] is not None and bas["misses"] is not None) else None
 
         if days_idle >= 14 and rec["plays"] == 0:
             status = "rusty"
@@ -221,11 +330,13 @@ def get_overview(
         else:
             score_dir = 0.0
             if acc_delta is not None:
-                score_dir += acc_delta * 1.2
-            if ur_delta is not None:
-                score_dir += (-ur_delta) * 0.12
+                score_dir += acc_delta * 1.3
+            if misses_delta is not None:
+                score_dir += (-misses_delta) * 0.25
             if sr_delta is not None:
                 score_dir += sr_delta * 1.0
+            if ur_delta is not None:
+                score_dir += (-ur_delta) * 0.05
             status = "hot" if score_dir >= 0.65 else ("cold" if score_dir <= -0.65 else "stable")
 
         item = {
@@ -239,6 +350,7 @@ def get_overview(
             "acc_delta": acc_delta,
             "ur_delta": ur_delta,
             "sr_delta": sr_delta,
+            "misses_delta": misses_delta,
         }
         form_items.append(item)
         if days_idle >= 12 and total_c >= 25:
@@ -260,36 +372,44 @@ def get_overview(
         ("90м+ (усталость)", 90, 9999),
     ]
     b_data: dict[str, dict[str, list[float]]] = {
-        lbl: {"acc": [], "ur": [], "sr": [], "s": []} for lbl, _, _ in buckets
+        lbl: {"acc": [], "ur": [], "sr": [], "s": [], "miss": []} for lbl, _, _ in buckets
     }
+    used_sessions: set[int] = set()
     for r in rows:
         if not (start_iso <= r["date_utc"] <= end_iso):
             continue
         sid = r["session_id"]
         if sid not in sess_starts:
             continue
+        used_sessions.add(int(sid))
         mins = (parse_iso_dt(r["date_utc"]) - sess_starts[sid]).total_seconds() / 60.0
         for lbl, lo, hi in buckets:
             if lo <= mins < hi:
                 b_data[lbl]["acc"].append(float(r["acc"]))
                 b_data[lbl]["sr"].append(float(r["sr"]))
-                b_data[lbl]["s"].append(1.0 if int(r["rank_int"]) >= 4 else 0.0)
+                b_data[lbl]["s"].append(1.0 if int(r["rank_int"] or 0) >= 4 else 0.0)
+                b_data[lbl]["miss"].append(float(r["nmiss"] or 0))
                 if r["ur"] is not None and 25 <= float(r["ur"]) <= 300:
                     b_data[lbl]["ur"].append(float(r["ur"]))
                 break
 
     fatigue_curve = []
-    for lbl, _, _ in buckets:
+    for lbl, lo, hi in buckets:
         d = b_data[lbl]
         n = len(d["acc"])
         fatigue_curve.append({
             "bucket": lbl,
+            "lo_min": lo,
+            "hi_min": hi if hi < 9000 else None,
             "plays": n,
             "avg_acc": _safe_avg(d["acc"]),
             "avg_ur": _safe_avg(d["ur"]),
             "avg_sr": _safe_avg(d["sr"]),
+            "avg_misses": _safe_avg(d["miss"]),
             "s_rate": round(100.0 * sum(d["s"]) / n, 1) if n else None,
         })
+
+    peak_window = _derive_peak_window_from_curve(fatigue_curve, len(used_sessions))
 
     return {
         "reference_date": latest_overall.isoformat(),
@@ -298,6 +418,13 @@ def get_overview(
         "range_scores": range_scores_count,
         "profile": profile,
         "totals": totals,
+        "period_summary": {
+            "avg_acc": _safe_avg(r_accs),
+            "avg_sr": _safe_avg(r_srs),
+            "avg_misses": _safe_avg(r_misses),
+            "s_rate": round(100.0 * sum(r_s_ranks) / len(r_s_ranks), 1) if r_s_ranks else None,
+            "sessions_in_window": len(used_sessions),
+        },
         "replay_summary": {
             "avg_ur": _safe_avg(r_urs),
             "avg_ur_jumps": _safe_avg(r_ur_j),
@@ -310,6 +437,7 @@ def get_overview(
         "form": form_items,
         "neglected": neglected[:6],
         "fatigue_curve": fatigue_curve,
+        "peak_window": peak_window,
     }
 
 
@@ -330,7 +458,7 @@ def get_trends(
 
     rows = conn.execute(
         """
-        SELECT s.date_utc, s.md5, s.acc, s.rank_int,
+        SELECT s.date_utc, s.md5, s.acc, s.rank_int, s.nmiss,
                COALESCE(b.star_rating, 0.0) AS sr,
                ra.ur, ra.mean_offset_ms, ra.aim_misses, ra.tap_misses, ra.nerve_ur_ratio
         FROM scores s
@@ -351,9 +479,11 @@ def get_trends(
         return f"{iso.year}-W{iso.week:02d}"
 
     series_acc: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"plays": 0, "sr": [], "acc": [], "ur": [], "off": [], "s": 0, "aim_m": 0, "tap_m": 0, "nerve": []}
+        lambda: {"plays": 0, "sr": [], "acc": [], "ur": [], "off": [], "miss": [], "s": 0, "aim_m": 0, "tap_m": 0, "nerve": []}
     )
     drift_buckets: dict[str, Counter[str]] = defaultdict(Counter)
+    filtered_rows: list[sqlite3.Row] = []
+    col_rows_map: dict[str, list[sqlite3.Row]] = defaultdict(list)
 
     for r in rows:
         dt = parse_iso_dt(r["date_utc"])
@@ -366,14 +496,20 @@ def get_trends(
         for f in fams:
             drift_buckets[bk][f] += 1
 
+        for c in c_list:
+            if not c.startswith("*low-star") and not c.startswith("*other/"):
+                col_rows_map[c].append(r)
+
         if collection and collection not in c_list:
             continue
 
+        filtered_rows.append(r)
         st = series_acc[bk]
         st["plays"] += 1
         st["sr"].append(float(r["sr"]))
         st["acc"].append(float(r["acc"]))
-        if int(r["rank_int"]) >= 4:
+        st["miss"].append(float(r["nmiss"] or 0))
+        if int(r["rank_int"] or 0) >= 4:
             st["s"] += 1
         if r["ur"] is not None and 25 <= float(r["ur"]) <= 300:
             st["ur"].append(float(r["ur"]))
@@ -394,6 +530,7 @@ def get_trends(
             "plays": st["plays"],
             "avg_sr": _safe_avg(st["sr"]),
             "avg_acc": _safe_avg(st["acc"]),
+            "avg_misses": _safe_avg(st["miss"]),
             "avg_ur": _safe_avg(st["ur"]),
             "avg_offset_ms": _safe_avg(st["off"]),
             "s_rate": round(100.0 * st["s"] / st["plays"], 1) if st["plays"] else 0.0,
@@ -401,15 +538,91 @@ def get_trends(
             "avg_nerve": _safe_avg(st["nerve"]),
         })
 
+    # Period delta summary: compare early slice vs recent slice of plays in this window
+    def _slice_stats(slice_rows: list[sqlite3.Row]) -> dict[str, float | None]:
+        if not slice_rows:
+            return {"acc": None, "sr": None, "misses": None, "s_rate": None, "ur": None}
+        n_s = len(slice_rows)
+        urs_s = [float(x["ur"]) for x in slice_rows if x["ur"] is not None and 25 <= float(x["ur"]) <= 300]
+        srs_s = [float(x["sr"]) for x in slice_rows if float(x["sr"] or 0) > 0]
+        return {
+            "acc": round(sum(float(x["acc"]) for x in slice_rows) / n_s, 2),
+            "sr": round(sum(srs_s) / len(srs_s), 2) if srs_s else None,
+            "misses": round(sum(float(x["nmiss"] or 0) for x in slice_rows) / n_s, 2),
+            "s_rate": round(100.0 * sum(1 for x in slice_rows if int(x["rank_int"] or 0) >= 4) / n_s, 1),
+            "ur": round(sum(urs_s) / len(urs_s), 1) if urs_s else None,
+        }
+
+    n_f = len(filtered_rows)
+    if n_f >= 6:
+        cut = max(3, int(round(n_f * 0.35)))
+        early_st = _slice_stats(filtered_rows[:cut])
+        late_st = _slice_stats(filtered_rows[-cut:])
+    else:
+        early_st = _slice_stats(filtered_rows)
+        late_st = early_st
+
+    def _pair(k: str, dec: int = 2) -> dict[str, float | None]:
+        b, a = early_st[k], late_st[k]
+        return {
+            "before": b,
+            "after": a,
+            "delta": round(a - b, dec) if (a is not None and b is not None and n_f >= 6) else None,
+        }
+
+    summary_deltas = {
+        "plays": n_f,
+        "acc": _pair("acc", 2),
+        "sr": _pair("sr", 2),
+        "misses": _pair("misses", 1),
+        "s_rate": _pair("s_rate", 1),
+        "ur": _pair("ur", 1),
+    }
+
+    # Skillset progress (before -> after inside this window) + total family shares
+    skillset_progress = []
+    for c_name, c_rows in col_rows_map.items():
+        if len(c_rows) < 6:
+            continue
+        c_cut = max(3, len(c_rows) // 2)
+        st_b = _slice_stats(c_rows[:c_cut])
+        st_a = _slice_stats(c_rows[-c_cut:])
+        if st_b["acc"] is None or st_a["acc"] is None:
+            continue
+        skillset_progress.append({
+            "collection": c_name,
+            "family": _family_of(c_name),
+            "plays": len(c_rows),
+            "acc_before": st_b["acc"],
+            "acc_after": st_a["acc"],
+            "acc_delta": round(st_a["acc"] - st_b["acc"], 2),
+            "sr_before": st_b["sr"],
+            "sr_after": st_a["sr"],
+            "sr_delta": round(st_a["sr"] - st_b["sr"], 2) if (st_a["sr"] and st_b["sr"]) else None,
+            "misses_before": st_b["misses"],
+            "misses_after": st_a["misses"],
+            "misses_delta": round(st_a["misses"] - st_b["misses"], 1) if (st_a["misses"] is not None and st_b["misses"] is not None) else None,
+        })
+    skillset_progress.sort(key=lambda x: abs(x["acc_delta"]) + (abs(x["sr_delta"] or 0) * 1.5), reverse=True)
+
     fams_order = ["jumps", "streams", "marathon", "tech", "alt", "reading/cs", "other"]
     focus_drift = []
+    fam_totals: Counter[str] = Counter()
     for bk in sorted(drift_buckets.keys()):
         cnts = drift_buckets[bk]
         tot = max(1, sum(cnts.values()))
         entry: dict[str, Any] = {"period": bk, "total": tot}
         for f in fams_order:
             entry[f] = round(100.0 * cnts[f] / tot, 1)
+            fam_totals[f] += cnts[f]
         focus_drift.append(entry)
+
+    tot_fam_all = max(1, sum(fam_totals.values()))
+    focus_totals = [
+        {"family": f, "plays": fam_totals[f], "pct": round(100.0 * fam_totals[f] / tot_fam_all, 1)}
+        for f in fams_order
+        if fam_totals[f] > 0
+    ]
 
     col_counts = conn.execute(
         """
@@ -427,6 +640,9 @@ def get_trends(
         "window": {"start": start_iso[:10], "end": end_iso[:10], "span_days": span_days},
         "group_by": group_by,
         "collection": collection,
+        "summary_deltas": summary_deltas,
+        "skillset_progress": skillset_progress[:10],
+        "focus_totals": focus_totals,
         "timeline": timeline,
         "focus_drift": focus_drift,
         "collections": [{"name": r["name"], "plays": r["plays"]} for r in col_counts],
@@ -470,6 +686,7 @@ def get_session_detail(conn: sqlite3.Connection, session_id: int) -> dict[str, A
         SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.pp, s.grade, s.max_combo,
                s.n300, s.n100, s.n50, s.nmiss, s.slider_breaks,
                b.artist, b.title, b.diff_name, b.star_rating, b.bpm,
+               b.ar, b.cs, b.od, b.hp, b.length_ms,
                ra.ur, ra.mean_offset_ms, ra.aim_misses, ra.tap_misses, ra.nerve_ur_ratio
         FROM scores s
         LEFT JOIN beatmaps b ON b.md5 = s.md5
@@ -544,7 +761,7 @@ def get_scores_list(
         f"""
         SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.pp, s.online_top_rank,
                s.grade, s.max_combo, s.n300, s.n100, s.n50, s.nmiss, s.slider_breaks,
-               b.artist, b.title, b.diff_name, b.star_rating, b.bpm, b.ar, b.cs, b.od,
+               b.artist, b.title, b.diff_name, b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms,
                ra.ur, ra.ur_jumps, ra.ur_streams, ra.mean_offset_ms,
                ra.aim_misses, ra.tap_misses, ra.nerve_ur_ratio
         FROM scores s

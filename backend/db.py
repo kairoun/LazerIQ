@@ -201,4 +201,16 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE live_attempts ADD COLUMN pp REAL")
     if "star_rating" not in la_cols:
         conn.execute("ALTER TABLE live_attempts ADD COLUMN star_rating REAL DEFAULT 0.0")
+    if "artist" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN artist TEXT DEFAULT ''")
+    if "n300" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN n300 INTEGER DEFAULT 0")
+    if "n100" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN n100 INTEGER DEFAULT 0")
+    if "n50" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN n50 INTEGER DEFAULT 0")
+    if "pp_fc" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN pp_fc REAL")
+    if "bpm" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN bpm REAL DEFAULT 0.0")
     conn.commit()

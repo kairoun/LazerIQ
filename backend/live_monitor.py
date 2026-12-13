@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from . import analytics
 from .db import get_conn, init_db
 from .replay_analyzer import analyze_pending_replays
 from .settings import (
@@ -81,8 +82,101 @@ class LiveMonitor:
         self.auto_sync_seq: int = 0
         self.last_synced_score: dict[str, Any] | None = None
 
-        # Historical personal peak window (minutes)
-        self.peak_window = {"warmup_end": 30, "peak_end": 90}
+        # Historical personal peak window (minutes) — computed dynamically from DB sessions
+        self.peak_window: dict[str, Any] = {
+            "warmup_end": 30,
+            "peak_end": 90,
+            "scale_max": 120,
+            "source": "fallback",
+            "sessions_analyzed": 0,
+            "peak_bucket": None,
+            "peak_acc": None,
+            "peak_misses": None,
+            "reason": "Ожидание расчёта по сессиям",
+        }
+        self._bm_cache: dict[str, dict[str, Any]] = {}
+
+    def refresh_peak_window(self) -> dict[str, Any]:
+        """Recompute personal warmup / peak / fatigue boundaries from real session history."""
+        try:
+            conn = self._conn()
+            try:
+                self.peak_window = analytics.compute_personal_peak_window(conn, range_days=120)
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        return self.peak_window
+
+    def _enrich_attempt(self, att: dict[str, Any]) -> dict[str, Any]:
+        """Attach beatmap stats (AR/CS/OD/HP/BPM/collections) and synced score_id for click-to-inspect."""
+        out = dict(att)
+        md5 = out.get("md5") or ""
+        if md5:
+            meta = self._bm_cache.get(md5)
+            if meta is None:
+                try:
+                    conn = self._conn()
+                    try:
+                        br = conn.execute(
+                            "SELECT artist, bpm, ar, cs, od, hp, length_ms, star_rating FROM beatmaps WHERE md5 = ?",
+                            (md5,),
+                        ).fetchone()
+                        cols = [
+                            r["collection_name"]
+                            for r in conn.execute(
+                                "SELECT collection_name FROM beatmap_collections WHERE md5 = ? AND collection_name LIKE '*%'",
+                                (md5,),
+                            ).fetchall()
+                        ]
+                        meta = dict(br) if br else {}
+                        meta["collections"] = cols
+                        self._bm_cache[md5] = meta
+                    finally:
+                        conn.close()
+                except Exception:
+                    meta = {}
+            if meta:
+                if not out.get("artist") and meta.get("artist"):
+                    out["artist"] = meta["artist"]
+                if not out.get("bpm") and meta.get("bpm"):
+                    out["bpm"] = round(float(meta["bpm"]), 0)
+                if not out.get("star_rating") and meta.get("star_rating"):
+                    out["star_rating"] = round(float(meta["star_rating"]), 2)
+                for k in ("ar", "cs", "od", "hp"):
+                    if meta.get(k) is not None:
+                        out[k] = round(float(meta[k]), 1)
+                if meta.get("length_ms"):
+                    out["length_ms"] = float(meta["length_ms"])
+                out["collections"] = meta.get("collections") or []
+            if out.get("outcome") == "pass" and not out.get("score_id"):
+                try:
+                    conn = self._conn()
+                    try:
+                        srow = conn.execute(
+                            """
+                            SELECT score_id FROM scores
+                            WHERE source = 'local' AND md5 = ?
+                              AND ABS(acc - ?) < 0.25
+                            ORDER BY date_utc DESC LIMIT 1
+                            """,
+                            (md5, float(out.get("live_acc") or 0.0)),
+                        ).fetchone()
+                        if srow:
+                            out["score_id"] = srow["score_id"]
+                    finally:
+                        conn.close()
+                except Exception:
+                    pass
+        # Compute attempt duration in seconds if ended_at available
+        if out.get("started_at") and out.get("ended_at"):
+            try:
+                t0 = datetime.fromisoformat(str(out["started_at"]).replace("Z", "+00:00"))
+                t1 = datetime.fromisoformat(str(out["ended_at"]).replace("Z", "+00:00"))
+                out["duration_sec"] = max(1, int(round((t1 - t0).total_seconds())))
+            except Exception:
+                pass
+        return out
 
     def _conn(self) -> sqlite3.Connection:
         conn = get_conn(self._db_path)
@@ -112,6 +206,7 @@ class LiveMonitor:
         self._running = True
         self._loop = asyncio.get_running_loop()
         self._load_recent_attempts_from_db()
+        self.refresh_peak_window()
         self._tasks = [
             asyncio.create_task(self._tosu_v2_loop(), name="tosu_v2"),
             asyncio.create_task(self._tosu_precise_loop(), name="tosu_precise"),
@@ -205,9 +300,10 @@ class LiveMonitor:
                 cur = conn.execute(
                     """
                     INSERT INTO live_attempts (
-                        started_at, ended_at, md5, title, diff_name, mods, outcome,
-                        progress_pct, live_acc, live_ur, misses, max_combo, pp, star_rating
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        started_at, ended_at, md5, title, diff_name, artist, mods, outcome,
+                        progress_pct, live_acc, live_ur, misses, max_combo, pp, pp_fc,
+                        star_rating, bpm, n300, n100, n50
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         att["started_at"],
@@ -215,6 +311,7 @@ class LiveMonitor:
                         att["md5"],
                         att["title"],
                         att["diff_name"],
+                        att.get("artist") or "",
                         att["mods"],
                         att["outcome"],
                         att["progress_pct"],
@@ -223,7 +320,12 @@ class LiveMonitor:
                         att["misses"],
                         att["max_combo"],
                         att["pp"],
+                        att.get("pp_fc"),
                         att["star_rating"],
+                        att.get("bpm") or 0.0,
+                        int(att.get("n300") or 0),
+                        int(att.get("n100") or 0),
+                        int(att.get("n50") or 0),
                     ),
                 )
                 att["id"] = cur.lastrowid
@@ -435,15 +537,21 @@ class LiveMonitor:
                     "md5": md5,
                     "title": title,
                     "diff_name": diff_name,
+                    "artist": artist,
                     "mods": mods_name,
                     "outcome": "playing",
                     "progress_pct": 0.0,
                     "live_acc": acc,
                     "live_ur": ur if ur > 0 else None,
                     "misses": nmiss,
+                    "n300": n300,
+                    "n100": n100,
+                    "n50": n50,
                     "max_combo": combo_max,
                     "pp": pp_cur,
+                    "pp_fc": pp_fc,
                     "star_rating": round(sr, 2),
+                    "bpm": round(bpm, 0),
                     "_last_hp": hp_val,
                     "_failed": play_failed,
                     "_engaged": False,
@@ -460,17 +568,26 @@ class LiveMonitor:
                 if ur > 0:
                     a["live_ur"] = ur
                 a["misses"] = max(int(a["misses"]), nmiss)
+                a["n300"] = max(int(a.get("n300") or 0), n300)
+                a["n100"] = max(int(a.get("n100") or 0), n100)
+                a["n50"] = max(int(a.get("n50") or 0), n50)
                 a["max_combo"] = max(int(a["max_combo"]), combo_max)
                 a["pp"] = pp_cur
+                if pp_fc > 0:
+                    a["pp_fc"] = round(pp_fc, 1)
             a["mods"] = mods_name
             if md5:
                 a["md5"] = md5
             if title:
                 a["title"] = title
+            if artist:
+                a["artist"] = artist
             if diff_name:
                 a["diff_name"] = diff_name
             if sr > 0:
                 a["star_rating"] = round(sr, 2)
+            if bpm > 0:
+                a["bpm"] = round(bpm, 0)
             a["_last_hp"] = hp_val
             a["_failed"] = a["_failed"] or play_failed
 
@@ -587,14 +704,28 @@ class LiveMonitor:
             return 0.0
         return round(max(0.0, (now - self._session_started_at).total_seconds() / 60.0), 1)
 
+    def _effective_peak_window(self) -> dict[str, Any]:
+        pw = dict(self.peak_window)
+        lv = get_settings()["live"]
+        if lv.get("fatigue_mode") == "manual":
+            lim = max(30, int(lv.get("fatigue_minutes") or 90))
+            w_end = min(int(pw.get("warmup_end") or 30), max(15, lim // 3))
+            pw["warmup_end"] = w_end
+            pw["peak_end"] = lim
+            pw["scale_max"] = max(120, lim + 30)
+            pw["source"] = "manual"
+            pw["reason"] = f"Ручной порог усталости из настроек ({lim} мин)"
+        return pw
+
     def get_snapshot(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         elapsed = self.get_session_elapsed_min(now)
+        pw = self._effective_peak_window()
         phase = "idle"
         if elapsed > 0 or self.game_state == "playing":
-            if elapsed < self.peak_window["warmup_end"]:
+            if elapsed < pw["warmup_end"]:
                 phase = "warmup"
-            elif elapsed < self.peak_window["peak_end"]:
+            elif elapsed < pw["peak_end"]:
                 phase = "peak"
             else:
                 phase = "fatigue"
@@ -606,6 +737,8 @@ class LiveMonitor:
             if oc in counts:
                 counts[oc] += 1
 
+        enriched_recent = [self._enrich_attempt(a) for a in reversed(recent[-25:])]
+
         return {
             "ts": now.isoformat(),
             "tosu_connected": self.tosu_connected,
@@ -616,12 +749,12 @@ class LiveMonitor:
             "session": {
                 "elapsed_min": elapsed,
                 "phase": phase,
-                "peak_window": self.peak_window,
+                "peak_window": pw,
                 "counts": counts,
                 "total_attempts": len(recent),
             },
             "alerts": self.evaluate_alerts(now),
-            "recent_attempts": list(reversed(recent[-25:])),
+            "recent_attempts": enriched_recent,
             "last_auto_sync": self.last_auto_sync,
             "auto_sync_seq": self.auto_sync_seq,
             "last_synced_score": self.last_synced_score,
@@ -708,6 +841,7 @@ class LiveMonitor:
 
                 if after_cnt > before_cnt or rep_res.get("analyzed", 0) > 0:
                     rebuild_sessions(conn)
+                    self.peak_window = analytics.compute_personal_peak_window(conn, range_days=120)
                     latest = conn.execute(
                         """
                         SELECT s.score_id, s.acc, s.nmiss, b.title, ra.ur

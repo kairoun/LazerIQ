@@ -116,6 +116,7 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
     r_stats = conn.execute(
         """
         SELECT COUNT(*) AS n, AVG(s.acc) AS acc, AVG(COALESCE(b.star_rating, 0)) AS sr,
+               AVG(COALESCE(s.nmiss, 0)) AS avg_miss,
                SUM(CASE WHEN s.rank_int >= 4 THEN 1 ELSE 0 END) AS s_cnt
         FROM scores s LEFT JOIN beatmaps b ON b.md5 = s.md5
         WHERE s.source = 'local' AND s.date_utc >= ?
@@ -124,7 +125,9 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
     ).fetchone()
     b_stats = conn.execute(
         """
-        SELECT COUNT(*) AS n, AVG(s.acc) AS acc, AVG(COALESCE(b.star_rating, 0)) AS sr
+        SELECT COUNT(*) AS n, AVG(s.acc) AS acc, AVG(COALESCE(b.star_rating, 0)) AS sr,
+               AVG(COALESCE(s.nmiss, 0)) AS avg_miss,
+               SUM(CASE WHEN s.rank_int >= 4 THEN 1 ELSE 0 END) AS s_cnt
         FROM scores s LEFT JOIN beatmaps b ON b.md5 = s.md5
         WHERE s.source = 'local' AND s.date_utc >= ? AND s.date_utc < ?
         """,
@@ -140,63 +143,77 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
     acc_b = round(float(b_stats["acc"]), 2) if b_stats["acc"] is not None else None
     sr_r = round(float(r_stats["sr"]), 2) if r_stats["sr"] is not None else None
     sr_b = round(float(b_stats["sr"]), 2) if b_stats["sr"] is not None else None
+    miss_r = round(float(r_stats["avg_miss"]), 1) if r_stats["avg_miss"] is not None else None
+    miss_b = round(float(b_stats["avg_miss"]), 1) if b_stats["avg_miss"] is not None else None
+    n_r = int(r_stats["n"] or 0)
+    n_b = int(b_stats["n"] or 0)
+    s_rate_r = round(100.0 * int(r_stats["s_cnt"] or 0) / n_r, 1) if n_r > 0 else None
+    s_rate_b = round(100.0 * int(b_stats["s_cnt"] or 0) / n_b, 1) if n_b > 0 else None
 
     form_items = ov_recent.get("form") or []
     rising = [f for f in form_items if f["status"] == "hot"][:3]
     declining = [f for f in form_items if f["status"] == "cold"][:3]
     neglected = ov_recent.get("neglected") or []
 
-    # Synthesize 3 crisp, concrete coaching priorities from actual telemetry
+    # Synthesize 3 crisp, concrete coaching priorities from actual telemetry (balanced: aim/tap, accuracy, form, cleanliness)
     priorities: list[dict[str, Any]] = []
     err = rs_r.get("errors") or {}
     aim_m = int(err.get("aim_misses", 0))
     tap_m = int(err.get("tap_misses", 0))
+    tot_err_m = aim_m + tap_m
     aim_ahead = int(err.get("aim_ahead", 0))
+    aim_behind = int(err.get("aim_behind", 0))
+    undershoot = int(err.get("undershoot", 0))
 
-    if aim_m > 0 and aim_ahead / max(1, aim_m) >= 0.45:
+    if aim_m > 0 and aim_ahead / max(1, aim_m) >= 0.42:
         pct = round(100 * aim_ahead / max(1, aim_m))
         priorities.append({
-            "title": f"Контроль доводки курсора (Aim Ahead: {pct}% aim-миссов)",
-            "text": "Ты часто уводишь курсор с кружка чуть раньше клика. Помогут карты из *tech/aim control и *jumps/linear на 6.0–6.6★ с фокусом на визуальном подтверждении попадания.",
+            "title": f"Контроль доводки курсора (рано уводишь: {pct}% aim-миссов)",
+            "text": "Ты часто уводишь курсор с кружка чуть раньше клика. Помогут карты из *tech/aim control и *jumps/linear с акцентом на чёткое попадание без спешки.",
             "goal": "aim_control",
         })
-
-    ur_j = rs_r.get("avg_ur_jumps")
-    ur_s = rs_r.get("avg_ur_streams")
-    if ur_j and ur_s and (ur_s - ur_j) >= 18.0:
+    elif aim_m > 0 and (undershoot + aim_behind) / max(1, aim_m) >= 0.48:
+        pct = round(100 * (undershoot + aim_behind) / max(1, aim_m))
         priorities.append({
-            "title": f"Выровнять ритм стримов ({ur_s} UR против {ur_j} UR на джампах)",
-            "text": f"Разрыв стабильности между джампами и стримами сейчас +{ur_s - ur_j:.0f} UR. Добавь 15–20 мин спокойного *streams/flow aim (175–190 BPM) в начале сессии.",
-            "goal": "streams_push",
+            "title": f"Доводка и скорость курсора ({pct}% миссов — недолёт/опоздание)",
+            "text": "Курсор чуть не успевает дойти до края кружка на широких переходах. Сфокусируйся на чистой разминке и уверенном чтении траектории.",
+            "goal": "aim_control",
         })
 
     if declining:
         top_cold = declining[0]
         col_clean = top_cold["collection"].lstrip("*")
         d_acc = top_cold.get("acc_delta")
-        d_ur = top_cold.get("ur_delta")
+        d_miss = top_cold.get("misses_delta")
         detail = []
         if d_acc is not None:
             detail.append(f"Acc {d_acc:+.2f}%")
-        if d_ur is not None:
-            detail.append(f"UR {d_ur:+.1f}")
+        if d_miss is not None:
+            detail.append(f"миссы {d_miss:+.1f}/карту")
         priorities.append({
             "title": f"Вернуть форму в {col_clean}",
-            "text": f"За последнюю неделю здесь просадка ({', '.join(detail) or 'ниже базы'}). Проведи одну целевую сессию на комфортных {max(5.5, (top_cold['recent']['sr'] or 6.5) - 0.4):.1f}★.",
+            "text": f"За последнюю неделю здесь просадка ({', '.join(detail) or 'ниже базы'}). Проведи целевую тренировку на комфортных {max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f}★.",
             "goal": "streams_push" if "stream" in col_clean else ("reading_tech" if "tech" in col_clean else "aim_control"),
+        })
+
+    if miss_r is not None and miss_b is not None and (miss_r - miss_b) >= 1.2:
+        priorities.append({
+            "title": f"Снизить число миссов ({miss_r:.1f} за карту против {miss_b:.1f} обычно)",
+            "text": "Число срывов выросло — скорее всего, сложность карт слегка обгоняет текущий контроль. Верни 2–3 карты на стабильные S-ранги перед пушем.",
+            "goal": "consistency",
         })
 
     if len(priorities) < 3:
         priorities.append({
             "title": "Подтянуть Tech & Reading для универсальности",
-            "text": "По твоей общей базе это главная зона роста (точность ~94.5% против 98% на джампах). 20 минут *tech/slider tech и *tech/finger control 2 раза в неделю дадут быстрый прирост.",
+            "text": "Контроль сложных ритмов и слайдертека напрямую снижает число случайных срывов на основных картах. 20 минут *tech/slider tech и *tech/finger control 2 раза в неделю дадут заметный рост.",
             "goal": "reading_tech",
         })
 
     if len(priorities) < 3:
         priorities.append({
-            "title": "Разгон скорости выше 205 BPM",
-            "text": "Твои flow/spaced стримы до 200 BPM уже на элитном уровне — постепенный пуш *streams/speed (205–225 BPM) откроет новый слой 600+ pp карт.",
+            "title": "Разгон скорости и выносливости в стримах",
+            "text": "Постепенный выход на более быстрые бёрсты и длинные стримы расширяет комфортный потолок SR без потери точности.",
             "goal": "speed_up",
         })
 
@@ -204,10 +221,15 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
         "days": days,
         "window": ov_recent["window"],
         "metrics": {
-            "plays": int(r_stats["n"] or 0),
+            "plays": n_r,
             "sessions": int(sess_cnt[0] or 0),
             "hours": round(float(sess_cnt[1] or 0) / 60.0, 1),
             "s_ranks": int(r_stats["s_cnt"] or 0),
+            "s_rate": s_rate_r,
+            "s_rate_delta": round(s_rate_r - s_rate_b, 1) if (s_rate_r is not None and s_rate_b is not None) else None,
+            "avg_misses": miss_r,
+            "misses_delta": round(miss_r - miss_b, 1) if (miss_r is not None and miss_b is not None) else None,
+            "aim_miss_pct": round(100.0 * aim_m / tot_err_m) if tot_err_m > 0 else None,
             "avg_acc": acc_r,
             "acc_delta": round(acc_r - acc_b, 2) if (acc_r is not None and acc_b is not None) else None,
             "avg_sr": sr_r,
@@ -243,20 +265,27 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
     sess = detail["session"]
     plays = detail["plays"]
 
-    # 90-day baseline UR & Acc for comparison
+    # Baseline Acc, Misses & UR for comparison
     base_row = conn.execute(
         """
-        SELECT AVG(s.acc) AS acc, AVG(ra.ur) AS ur
+        SELECT AVG(s.acc) AS acc, AVG(COALESCE(s.nmiss, 0)) AS avg_miss,
+               AVG(CASE WHEN ra.ur BETWEEN 25 AND 300 THEN ra.ur END) AS ur
         FROM scores s
         LEFT JOIN replay_analysis ra ON ra.score_id = s.score_id
-        WHERE s.source = 'local' AND ra.ur BETWEEN 25 AND 300
+        WHERE s.source = 'local'
         """
     ).fetchone()
     base_ur = round(float(base_row["ur"]), 1) if (base_row and base_row["ur"] is not None) else None
     base_acc = round(float(base_row["acc"]), 2) if (base_row and base_row["acc"] is not None) else None
+    base_miss = round(float(base_row["avg_miss"]), 1) if (base_row and base_row["avg_miss"] is not None) else None
+
+    sess_avg_miss = round(sum(int(p.get("nmiss") or 0) for p in plays) / max(1, len(plays)), 1) if plays else None
+    sess_s_ranks = sum(1 for p in plays if (p.get("grade") or "") in ("S", "SH", "SS", "SSH"))
+    sess_s_rate = round(100.0 * sess_s_ranks / max(1, len(plays)), 1) if plays else 0.0
 
     ur_delta = round(float(sess["avg_ur"]) - base_ur, 1) if (sess.get("avg_ur") is not None and base_ur is not None) else None
     acc_delta = round(float(sess["avg_acc"]) - base_acc, 2) if (sess.get("avg_acc") is not None and base_acc is not None) else None
+    miss_delta = round(sess_avg_miss - base_miss, 1) if (sess_avg_miss is not None and base_miss is not None) else None
 
     # Best play of the session (highest SR weighted by accuracy & low misses)
     best_play = None
@@ -322,13 +351,13 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
     moments.sort(key=lambda m: m["_rank"], reverse=True)
     top_moments = [{k: v for k, v in m.items() if k != "_rank"} for m in moments[:3]]
 
-    # Build crisp 1-line headline verdict + technical takeaway
-    if ur_delta is not None and ur_delta <= -4.0:
-        verdict = f"Сильная сессия: стабильность на {abs(ur_delta):.1f} UR лучше твоей нормы."
-    elif ur_delta is not None and ur_delta >= 7.0:
-        verdict = f"Тяжёлая сессия: UR выше нормы на +{ur_delta:.1f} — похоже на усталость или сложный пуш."
-    elif acc_delta is not None and acc_delta >= 0.6:
-        verdict = f"Хороший контроль точности (+{acc_delta:.2f}% к среднему по профилю)."
+    # Build crisp 1-line headline verdict focused on accuracy, cleanliness & difficulty (not UR-only)
+    if acc_delta is not None and acc_delta >= 0.7 and (miss_delta is None or miss_delta <= 0.3):
+        verdict = f"Сильная сессия: точность +{acc_delta:.2f}% к базе, {sess_s_ranks} S-рангов из {len(plays)}."
+    elif miss_delta is not None and miss_delta <= -1.2:
+        verdict = f"Чистая сессия: в среднем {sess_avg_miss:.1f} миссов/карту (на {abs(miss_delta):.1f} меньше обычного)."
+    elif (acc_delta is not None and acc_delta <= -1.0) or (miss_delta is not None and miss_delta >= 2.0):
+        verdict = f"Тяжёлая сессия: точность {(sess.get('avg_acc') or 0):.1f}% и {sess_avg_miss:.1f} миссов/карту — похоже на усталость или сложный пуш."
     else:
         verdict = f"Ровная рабочая сессия ({sess['plays_count']} карт, фокус: {(sess.get('dominant_collection') or 'смешанный').lstrip('*')})."
 
@@ -339,12 +368,12 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
         takeaways.append(f"Главная причина миссов в сессии — {SUBTYPE_RU.get(top_sub[0], top_sub[0])} ({top_sub[1]} раз).")
     if top_pat and top_pat[0] != "other":
         takeaways.append(f"Больше всего ошибок пришлось на паттерн «{top_pat[0]}» ({top_pat[1]}).")
-    fat_ur = sess.get("fatigue_ur_delta")
-    if fat_ur is not None:
-        if fat_ur >= 6.0:
-            takeaways.append(f"К концу сессии проявилась усталость: UR вырос на +{fat_ur:.1f}.")
-        elif fat_ur <= -4.0:
-            takeaways.append(f"Хорошо разыгрался по ходу сессии: UR снизился на {abs(fat_ur):.1f} к финалу.")
+    fat_acc = sess.get("fatigue_acc_delta")
+    if fat_acc is not None:
+        if fat_acc <= -0.8:
+            takeaways.append(f"К концу сессии проявилась усталость: точность просела на {abs(fat_acc):.1f}%.")
+        elif fat_acc >= 0.6:
+            takeaways.append(f"Хорошо разыгрался по ходу сессии: точность выросла на +{fat_acc:.1f}% к финалу.")
 
     # Recent sessions dropdown list (for switching debriefs)
     recent_sessions = [
@@ -355,10 +384,17 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
     ]
 
     return {
-        "session": sess,
+        "session": {**sess, "avg_misses": sess_avg_miss, "s_ranks": sess_s_ranks, "s_rate": sess_s_rate},
         "verdict": verdict,
         "takeaways": takeaways,
-        "deltas": {"ur_delta": ur_delta, "acc_delta": acc_delta, "base_ur": base_ur, "base_acc": base_acc},
+        "deltas": {
+            "ur_delta": ur_delta,
+            "acc_delta": acc_delta,
+            "miss_delta": miss_delta,
+            "base_ur": base_ur,
+            "base_acc": base_acc,
+            "base_miss": base_miss,
+        },
         "best_play": best_play,
         "top_moments": top_moments,
         "recent_sessions": recent_sessions,
@@ -562,15 +598,77 @@ def _ensure_active_workouts_table(conn: sqlite3.Connection) -> None:
     )
 
 
+def _build_map_challenge(
+    phase_id: str,
+    m: dict[str, Any],
+    base_sr: float,
+    base_acc: float,
+    prev_best: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute a concrete, fair, motivating per-map challenge (target acc + max misses)."""
+    sr = float(m.get("star_rating") or base_sr)
+    sr_diff = sr - base_sr
+    col = (m.get("collection") or "").lower()
+    is_tech = ("tech" in col) or ("reading" in col) or ("precision" in col)
+    tech_pen = 1.2 if is_tech else 0.0
+
+    if phase_id == "warmup":
+        target_acc = round(min(98.5, max(96.0, base_acc + 0.6 - tech_pen * 0.6)), 1)
+        max_misses = 1 if (base_acc >= 97.2 and not is_tech) else 2
+        kind = "clean_warmup"
+    elif phase_id == "push":
+        target_acc = round(min(97.5, max(93.0, base_acc - 1.5 - max(0.0, sr_diff) * 1.0 - tech_pen)), 1)
+        max_misses = max(3, min(10, int(round(4.0 + max(0.0, sr_diff) * 4.0 + (1.5 if is_tech else 0.0)))))
+        kind = "push_hold"
+    else:
+        target_acc = round(min(98.5, max(94.5, base_acc - max(0.0, sr_diff) * 0.85 - tech_pen)), 1)
+        max_misses = max(1, min(6, int(round(2.5 + max(0.0, sr_diff) * 2.5 + (1.5 if is_tech else 0.0)))))
+        kind = "core_target"
+
+    if prev_best:
+        pb_acc = float(prev_best.get("acc") or 0.0)
+        pb_miss = int(prev_best.get("nmiss") or 0)
+        if phase_id == "core" and (pb_miss >= 2 or pb_acc < 98.2):
+            target_acc = round(min(98.8, max(target_acc, pb_acc + 0.25)), 1)
+            max_misses = max(0, min(max_misses, pb_miss - 1 if pb_miss > 0 else 0))
+            kind = "pb_beat"
+        elif phase_id == "warmup" and pb_acc >= target_acc and pb_miss <= max_misses:
+            target_acc = round(min(99.0, pb_acc + 0.15), 1)
+            max_misses = min(max_misses, pb_miss)
+
+    miss_txt = "FC (0m)" if max_misses == 0 else f"≤{max_misses}m"
+    label = f"≥{target_acc:.1f}% · {miss_txt}"
+    return {
+        "target_acc": target_acc,
+        "max_misses": max_misses,
+        "label": label,
+        "kind": kind,
+        "prev_best": prev_best,
+    }
+
+
 def _annotate_workout_progress(
     conn: sqlite3.Connection,
     workout: dict[str, Any],
     created_at: str,
 ) -> dict[str, Any]:
-    """Mark maps already played since this workout was created without reshuffling the list."""
+    """Attach per-map challenges and evaluate played attempts (pending / attempted / completed)."""
     md5s = workout.get("md5s") or []
-    played_by_md5: dict[str, dict[str, Any]] = {}
+    attempts_by_md5: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    prev_best_by_md5: dict[str, dict[str, Any]] = {}
     bm_meta: dict[str, dict[str, float]] = {}
+
+    # Player's recent accuracy baseline for challenge calibration
+    acc_row = conn.execute(
+        """
+        SELECT AVG(acc) AS avg_acc FROM (
+            SELECT acc FROM scores WHERE source = 'local' ORDER BY date_utc DESC LIMIT 60
+        )
+        """
+    ).fetchone()
+    base_acc = float(acc_row["avg_acc"]) if (acc_row and acc_row["avg_acc"] is not None) else 96.8
+    base_acc = max(93.5, min(98.8, base_acc))
+    base_sr = float(workout.get("base_sr") or 6.0)
 
     if md5s:
         ph = ",".join("?" for _ in md5s)
@@ -584,6 +682,25 @@ def _annotate_workout_progress(
                 "od": round(float(br["od"] or 0), 1),
                 "hp": round(float(br["hp"] or 0), 1),
             }
+
+        # Historical personal best BEFORE this workout started
+        for pb in conn.execute(
+            f"""
+            SELECT md5, acc, grade, nmiss
+            FROM scores
+            WHERE source = 'local' AND md5 IN ({ph}) AND date_utc < ?
+            ORDER BY acc DESC, nmiss ASC
+            """,
+            (*md5s, created_at),
+        ).fetchall():
+            if pb["md5"] not in prev_best_by_md5:
+                prev_best_by_md5[pb["md5"]] = {
+                    "acc": round(float(pb["acc"] or 0), 2),
+                    "grade": pb["grade"] or "A",
+                    "nmiss": int(pb["nmiss"] or 0),
+                }
+
+        # All scores on these maps AFTER workout creation
         rows = conn.execute(
             f"""
             SELECT s.md5, s.score_id, s.acc, s.grade, s.nmiss, s.date_utc, ra.ur
@@ -595,16 +712,15 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in rows:
-            if r["md5"] not in played_by_md5:
-                played_by_md5[r["md5"]] = {
-                    "score_id": r["score_id"],
-                    "acc": round(float(r["acc"] or 0), 2),
-                    "grade": r["grade"] or "A",
-                    "nmiss": int(r["nmiss"] or 0),
-                    "ur": round(float(r["ur"]), 1) if r["ur"] is not None else None,
-                }
+            attempts_by_md5[r["md5"]].append({
+                "score_id": r["score_id"],
+                "acc": round(float(r["acc"] or 0), 2),
+                "grade": r["grade"] or "A",
+                "nmiss": int(r["nmiss"] or 0),
+                "ur": round(float(r["ur"]), 1) if r["ur"] is not None else None,
+            })
 
-        # Fallback to live_attempts pass in case realm sync hasn't finished yet
+        # Fallback to live_attempts passes if realm sync hasn't landed yet
         la_rows = conn.execute(
             f"""
             SELECT md5, live_acc, live_ur, misses
@@ -615,17 +731,19 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in la_rows:
-            if r["md5"] not in played_by_md5:
-                played_by_md5[r["md5"]] = {
+            if not attempts_by_md5.get(r["md5"]):
+                attempts_by_md5[r["md5"]].append({
                     "score_id": None,
                     "acc": round(float(r["live_acc"] or 0), 2),
                     "grade": "✓",
                     "nmiss": int(r["misses"] or 0),
                     "ur": round(float(r["live_ur"]), 1) if r["live_ur"] is not None else None,
-                }
+                })
 
     completed = 0
+    played_cnt = 0
     for ph_obj in workout.get("phases") or []:
+        ph_id = ph_obj.get("id") or "core"
         for m in ph_obj.get("maps") or []:
             meta = bm_meta.get(m["md5"])
             if meta:
@@ -633,13 +751,52 @@ def _annotate_workout_progress(
                 m.setdefault("cs", meta["cs"])
                 m["od"] = meta["od"]
                 m["hp"] = meta["hp"]
-            res = played_by_md5.get(m["md5"])
-            m["played"] = res is not None
-            m["play_result"] = res
-            if res is not None:
+
+            # Keep pinned challenge if already stored, otherwise compute & persist in memory
+            ch = m.get("challenge")
+            if not ch or "target_acc" not in ch:
+                ch = _build_map_challenge(ph_id, m, base_sr, base_acc, prev_best_by_md5.get(m["md5"]))
+                m["challenge"] = ch
+
+            t_acc = float(ch["target_acc"])
+            max_m = int(ch["max_misses"])
+            atts = attempts_by_md5.get(m["md5"]) or []
+
+            if not atts:
+                m["status"] = "pending"
+                m["played"] = False
+                m["challenge_passed"] = False
+                m["play_result"] = None
+                m["gap_text"] = None
+                continue
+
+            played_cnt += 1
+            # Prefer the best attempt that satisfies the challenge; otherwise the closest attempt
+            passing = [a for a in atts if a["acc"] >= t_acc and a["nmiss"] <= max_m]
+            if passing:
+                best = max(passing, key=lambda a: (a["acc"], -a["nmiss"]))
+                m["status"] = "completed"
+                m["played"] = True
+                m["challenge_passed"] = True
+                m["play_result"] = best
+                m["gap_text"] = None
                 completed += 1
+            else:
+                best = max(atts, key=lambda a: a["acc"] - a["nmiss"] * 0.6)
+                gaps = []
+                if best["acc"] < t_acc:
+                    gaps.append(f"+{t_acc - best['acc']:.1f}% acc")
+                if best["nmiss"] > max_m:
+                    diff_m = best["nmiss"] - max_m
+                    gaps.append(f"−{diff_m}m")
+                m["status"] = "attempted"
+                m["played"] = True
+                m["challenge_passed"] = False
+                m["play_result"] = best
+                m["gap_text"] = "до цели: " + " · ".join(gaps) if gaps else None
 
     workout["completed_maps"] = completed
+    workout["played_maps"] = played_cnt
     workout["created_at"] = created_at
     wcfg = get_settings()["workout"]
     workout["export_collection_name"] = wcfg.get("export_collection_name") or "*coach/today"

@@ -76,32 +76,32 @@
     <main class="content">
       <!-- TAB 1: OVERVIEW -->
       <section id="tab-overview" class="tab-panel active">
-        <div class="hero-metrics" id="overviewKpis"></div>
-
-        <div class="two-col">
-          <div class="panel">
-            <div class="panel-head">
-              <h2>Техника и миссы</h2>
-            </div>
-            <div id="patternUrRow" class="ur-trio"></div>
-            <div id="missVisual" class="miss-visual"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
               <h2>Усталость в сессии</h2>
-              <span class="panel-pill" id="fatiguePeakBadge"></span>
+              <div class="panel-sub" id="fatigueSub">Как меняются точность и число миссов по ходу игровой сессии</div>
             </div>
-            <div id="fatigueChart" class="chart-area"></div>
+            <div class="head-actions">
+              <span class="panel-pill" id="fatiguePeakBadge">—</span>
+              <div class="seg-group" id="fatigueModeGroup">
+                <button class="seg-btn active" data-fmode="misses">Acc + Миссы</button>
+                <button class="seg-btn" data-fmode="ur">Acc + UR</button>
+              </div>
+            </div>
           </div>
+          <div id="fatigueChart" class="chart-area fatigue-tall"></div>
+          <div class="fatigue-legend" id="fatigueLegend"></div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <h2 id="formHeading">Форма по скиллсетам</h2>
+            <div>
+              <h2 id="formHeading">Форма по скиллсетам</h2>
+              <div class="panel-sub">Сравнение с твоей базой · клик по карточке открывает график в «Динамике»</div>
+            </div>
             <div class="head-actions">
               <div id="neglectedPills" class="neglected-row"></div>
-              <button id="toggleAllFormBtn" class="btn-ghost hidden">Показать все</button>
             </div>
           </div>
           <div id="formGrid" class="form-grid"></div>
@@ -122,14 +122,17 @@
         <!-- Live Session Phase & Counters -->
         <div class="panel" id="liveSessionPanel">
           <div class="panel-head">
-            <h2>Текущая сессия</h2>
+            <div>
+              <h2>Текущая сессия</h2>
+              <div class="panel-sub" id="livePeakSource">Расчёт границ по истории сессий…</div>
+            </div>
             <span class="panel-pill" id="livePhasePill">Ожидание игры</span>
           </div>
           <div class="phase-track-wrap">
-            <div class="phase-track">
-              <div class="phase-seg warmup" style="width:25%">Разминка 0–30м</div>
-              <div class="phase-seg peak" style="width:50%">Твой пик 30–90м</div>
-              <div class="phase-seg fatigue" style="width:25%">Усталость 90м+</div>
+            <div class="phase-track" id="livePhaseTrack">
+              <div class="phase-seg warmup" id="phaseSegWarmup" style="width:25%">Разминка 0–30м</div>
+              <div class="phase-seg peak" id="phaseSegPeak" style="width:50%">Твой пик 30–90м</div>
+              <div class="phase-seg fatigue" id="phaseSegFatigue" style="width:25%">Усталость 90м+</div>
               <div class="phase-marker hidden" id="livePhaseMarker"></div>
             </div>
           </div>
@@ -144,13 +147,16 @@
         <!-- Live Attempts Feed -->
         <div class="panel">
           <div class="panel-head">
-            <h2>Лента попыток (включая ретраи и квиты)</h2>
+            <div>
+              <h2>Лента попыток</h2>
+              <div class="panel-sub">Нажми на любую попытку, чтобы раскрыть детали карты и статистику трая</div>
+            </div>
             <div class="head-actions">
               <span class="panel-pill" id="liveAttemptsCount">0</span>
               <button class="btn-ghost" id="btnClearAttempts">Очистить</button>
             </div>
           </div>
-          <div id="liveAttemptsList" class="map-cards-list">
+          <div id="liveAttemptsList" class="live-attempts-list">
             <div class="empty-msg">Как только начнёшь играть, здесь появятся все попытки в реальном времени — пассы, ретраи, квиты и фейлы.</div>
           </div>
         </div>
@@ -214,59 +220,76 @@
 
       <!-- TAB 4: TRENDS -->
       <section id="tab-trends" class="tab-panel">
-        <div class="filter-bar">
-          <select id="trendCollection" class="osu-select">
-            <option value="">Все коллекции</option>
-          </select>
-          <select id="trendMetric" class="osu-select">
-            <option value="avg_ur" selected>Средний UR</option>
-            <option value="avg_acc">Точность (%)</option>
-            <option value="avg_sr">Сложность (★)</option>
-            <option value="avg_offset_ms">Тайминг (мс)</option>
-            <option value="plays">Число игр</option>
-          </select>
-          <select id="trendGroup" class="osu-select">
-            <option value="day">По дням</option>
-            <option value="week" selected>По неделям</option>
-            <option value="month">По месяцам</option>
-          </select>
+        <div class="trends-toolbar">
+          <div class="seg-group" id="trendMetricTabs">
+            <button class="seg-btn active" data-tmetric="avg_acc">Точность %</button>
+            <button class="seg-btn" data-tmetric="avg_sr">Сложность ★</button>
+            <button class="seg-btn" data-tmetric="avg_misses">Миссы</button>
+            <button class="seg-btn" data-tmetric="s_rate">S-ранги %</button>
+            <button class="seg-btn" data-tmetric="avg_ur">UR</button>
+            <button class="seg-btn" data-tmetric="plays">Игры</button>
+          </div>
+          <div class="head-actions">
+            <select id="trendCollection" class="osu-select">
+              <option value="">Все скиллсеты</option>
+            </select>
+            <div class="seg-group" id="trendGroupBtns">
+              <button class="seg-btn" data-tgrp="day">Дни</button>
+              <button class="seg-btn active" data-tgrp="week">Недели</button>
+              <button class="seg-btn" data-tgrp="month">Месяцы</button>
+            </div>
+          </div>
         </div>
+
+        <div class="hero-metrics" id="trendDeltaStrip"></div>
 
         <div class="panel">
           <div class="panel-head">
-            <h2 id="trendChartTitle">Динамика</h2>
+            <div>
+              <h2 id="trendChartTitle">Динамика точности</h2>
+              <div class="panel-sub" id="trendChartSub">Сплошная линия — фактические значения, пунктир — сглаженный тренд</div>
+            </div>
+            <span class="panel-pill" id="trendPointsBadge">0 периодов</span>
           </div>
           <div id="trendMainChart" class="chart-area tall"></div>
         </div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Смена интересов</h2>
-            <div class="legend-inline">
-              <span><i class="swatch" style="background:#e866a0"></i>Jumps</span>
-              <span><i class="swatch" style="background:#5ea9e6"></i>Streams</span>
-              <span><i class="swatch" style="background:#d9ad48"></i>Marathon</span>
-              <span><i class="swatch" style="background:#9d85d6"></i>Tech</span>
-              <span><i class="swatch" style="background:#7ea88c"></i>Alt</span>
-              <span><i class="swatch" style="background:#8a8599"></i>Reading</span>
+        <div class="two-col trends-bottom-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Рост и просадки по скиллсетам</h2>
+                <div class="panel-sub">Сравнение начала и конца выбранного периода</div>
+              </div>
             </div>
+            <div id="trendSkillProgress" class="skill-prog-list"></div>
           </div>
-          <div id="driftChart" class="chart-area tall"></div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Фокус и смена интересов</h2>
+                <div class="panel-sub">Во что ты вкладывал время в этом периоде</div>
+              </div>
+            </div>
+            <div id="focusShareBar" class="focus-share-wrap"></div>
+            <div id="driftChart" class="chart-area"></div>
+          </div>
         </div>
       </section>
 
-      <!-- TAB 3: SESSIONS -->
+      <!-- TAB 5: SESSIONS -->
       <section id="tab-sessions" class="tab-panel">
-        <div class="split-view">
-          <div class="panel">
+        <div class="split-view full-height-split">
+          <div class="panel flex-panel">
             <div class="panel-head">
               <h2>Сессии</h2>
               <span class="panel-pill" id="sessionsCountNote">0</span>
             </div>
-            <div id="sessionsList" class="scroll-list"></div>
+            <div id="sessionsList" class="scroll-list flex-scroll"></div>
           </div>
 
-          <div class="panel">
+          <div class="panel flex-panel">
             <div class="panel-head">
               <div>
                 <h2 id="sessionDetailTitle">Выберите сессию</h2>
@@ -274,18 +297,18 @@
               </div>
               <div class="seg-group" id="sessionMetricGroup">
                 <button class="seg-btn active" data-smetric="acc">Точность %</button>
-                <button class="seg-btn" data-smetric="ur">UR</button>
-                <button class="seg-btn" data-smetric="sr">SR ★</button>
                 <button class="seg-btn" data-smetric="nmiss">Миссы</button>
+                <button class="seg-btn" data-smetric="sr">SR ★</button>
+                <button class="seg-btn" data-smetric="ur">UR</button>
               </div>
             </div>
             <div id="sessionTimelineChart" class="chart-area short"></div>
-            <div id="sessionPlaysCards" class="map-cards-list"></div>
+            <div id="sessionPlaysCards" class="map-cards-list flex-scroll"></div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 4: REPLAYS -->
+      <!-- TAB 6: REPLAYS -->
       <section id="tab-replays" class="tab-panel">
         <div class="filter-bar">
           <select id="scoreCollection" class="osu-select">
@@ -295,23 +318,24 @@
             <option value="date" selected>Сначала новые</option>
             <option value="pp">По PP</option>
             <option value="sr">По SR</option>
+            <option value="acc">По точности</option>
+            <option value="misses">Больше миссов</option>
             <option value="ur_asc">Лучший UR</option>
             <option value="ur_desc">Худший UR</option>
-            <option value="misses">Больше миссов</option>
           </select>
           <input type="text" id="scoreSearch" class="osu-input grow" placeholder="Найти карту…"/>
         </div>
 
-        <div class="split-view replays-split">
-          <div class="panel">
+        <div class="split-view replays-split full-height-split replays-tall-split">
+          <div class="panel flex-panel">
             <div class="panel-head">
               <h2>Карты и скоры</h2>
               <span class="panel-pill" id="scoresCountNote">0</span>
             </div>
-            <div id="scoresList" class="scroll-list"></div>
+            <div id="scoresList" class="scroll-list flex-scroll"></div>
           </div>
 
-          <div class="panel inspector-panel" id="replayInspector">
+          <div class="panel inspector-panel flex-panel" id="replayInspector">
             <div class="empty-msg">Выберите карту слева для разбора реплея.</div>
           </div>
         </div>
@@ -405,6 +429,7 @@
     </div>
   </div>
 
+  <div id="chartTooltip" class="chart-tooltip hidden"></div>
   <div id="toast" class="toast hidden"></div>
   <script src="/static/replay_player.js"></script>
   <script src="/static/app.js"></script>
