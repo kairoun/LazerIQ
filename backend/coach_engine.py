@@ -598,6 +598,16 @@ def _ensure_active_workouts_table(conn: sqlite3.Connection) -> None:
     )
 
 
+def _ru_misses(n: int) -> str:
+    n_abs = abs(int(n))
+    mod10, mod100 = n_abs % 10, n_abs % 100
+    if mod10 == 1 and mod100 != 11:
+        return f"{n_abs} мисс"
+    if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14):
+        return f"{n_abs} мисса"
+    return f"{n_abs} миссов"
+
+
 def _build_map_challenge(
     phase_id: str,
     m: dict[str, Any],
@@ -636,7 +646,7 @@ def _build_map_challenge(
             target_acc = round(min(99.0, pb_acc + 0.15), 1)
             max_misses = min(max_misses, pb_miss)
 
-    miss_txt = "FC (0m)" if max_misses == 0 else f"≤{max_misses}m"
+    miss_txt = "FC (без миссов)" if max_misses == 0 else f"не более {max_misses} {'мисса' if max_misses == 1 else 'миссов'}"
     label = f"≥{target_acc:.1f}% · {miss_txt}"
     return {
         "target_acc": target_acc,
@@ -752,11 +762,15 @@ def _annotate_workout_progress(
                 m["od"] = meta["od"]
                 m["hp"] = meta["hp"]
 
-            # Keep pinned challenge if already stored, otherwise compute & persist in memory
+            # Keep pinned challenge if already stored, refresh readable Russian label
             ch = m.get("challenge")
             if not ch or "target_acc" not in ch:
                 ch = _build_map_challenge(ph_id, m, base_sr, base_acc, prev_best_by_md5.get(m["md5"]))
                 m["challenge"] = ch
+            else:
+                mm = int(ch["max_misses"])
+                miss_txt = "FC (без миссов)" if mm == 0 else f"не более {mm} {'мисса' if mm == 1 else 'миссов'}"
+                ch["label"] = f"≥{float(ch['target_acc']):.1f}% · {miss_txt}"
 
             t_acc = float(ch["target_acc"])
             max_m = int(ch["max_misses"])
@@ -785,15 +799,15 @@ def _annotate_workout_progress(
                 best = max(atts, key=lambda a: a["acc"] - a["nmiss"] * 0.6)
                 gaps = []
                 if best["acc"] < t_acc:
-                    gaps.append(f"+{t_acc - best['acc']:.1f}% acc")
+                    gaps.append(f"ещё +{t_acc - best['acc']:.1f}% точности")
                 if best["nmiss"] > max_m:
                     diff_m = best["nmiss"] - max_m
-                    gaps.append(f"−{diff_m}m")
+                    gaps.append(f"на {_ru_misses(diff_m)} меньше")
                 m["status"] = "attempted"
                 m["played"] = True
                 m["challenge_passed"] = False
                 m["play_result"] = best
-                m["gap_text"] = "до цели: " + " · ".join(gaps) if gaps else None
+                m["gap_text"] = "нужно " + " и ".join(gaps) if gaps else None
 
     workout["completed_maps"] = completed
     workout["played_maps"] = played_cnt

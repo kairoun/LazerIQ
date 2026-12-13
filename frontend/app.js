@@ -71,6 +71,14 @@ function cleanColName(c) {
   return (c || "").replace(/^\*/, "");
 }
 
+function fmtMisses(n) {
+  const v = Math.abs(Math.round(Number(n) || 0));
+  const m10 = v % 10, m100 = v % 100;
+  if (m10 === 1 && m100 !== 11) return `${v} мисс`;
+  if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return `${v} мисса`;
+  return `${v} миссов`;
+}
+
 function bgStyle(md5) {
   return md5 ? `background-image: url('/api/bg/${encodeURIComponent(md5)}')` : "";
 }
@@ -364,7 +372,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
     const vs = secMax - (secMax - secMin) * (k / 3);
     svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
     svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#82c44c" font-size="12">${va.toFixed(1)}%</text>`;
-    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + "m"}</text>`;
+    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " мисс."}</text>`;
   }
 
   if (valid.length >= 2) {
@@ -564,7 +572,7 @@ function renderFormCards() {
         </div>
         <div class="fc-nums">
           <div><span class="fc-big">${acc != null ? acc.toFixed(1) + "%" : "—"}</span>${dAcc}</div>
-          <div class="fc-sec">${misses != null ? `${misses}m/карту` : "—"} ${dMiss}</div>
+          <div class="fc-sec">${misses != null ? `${misses} мисс./карту` : "—"} ${dMiss}</div>
         </div>
         <div class="fc-bar"><div class="fc-bar-fill" style="width:${barW.toFixed(0)}%;background:${barColor}"></div></div>
         <div class="fc-foot">
@@ -606,7 +614,7 @@ async function loadOverview() {
     ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
     : "Вся история";
   const ps = data.period_summary || {};
-  const summaryBit = ps.avg_acc != null ? ` · ср. ${ps.avg_acc.toFixed(1)}% · ${ps.avg_misses ?? "—"}m/карту` : "";
+  const summaryBit = ps.avg_acc != null ? ` · ср. ${ps.avg_acc.toFixed(1)}% · ${ps.avg_misses ?? "—"} мисс./карту` : "";
   document.getElementById("activeWindowText").textContent = `${rangeLabel} • ${data.range_scores.toLocaleString()} игр${summaryBit}`;
   document.getElementById("formHeading").textContent = `Форма по скиллсетам за ${win.form_label || "21 день"}`;
 
@@ -622,7 +630,7 @@ async function loadOverview() {
   const pw = data.peak_window || {};
   const peakEl = document.getElementById("fatiguePeakBadge");
   if (pw.peak_bucket && pw.peak_acc != null) {
-    peakEl.textContent = `Пик: ${pw.peak_bucket} · ${pw.peak_acc.toFixed(1)}% · ${pw.peak_misses ?? "—"}m`;
+    peakEl.textContent = `Пик: ${pw.peak_bucket} · ${pw.peak_acc.toFixed(1)}% · ${pw.peak_misses ?? "—"} мисс.`;
   } else {
     peakEl.textContent = "Мало длинных сессий";
   }
@@ -840,7 +848,7 @@ function renderSessionChart() {
     acc: { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false },
     ur: { key: "ur", color: "#5ea9e6", unit: " UR", dec: 1, minZero: false },
     sr: { key: "sr", color: "#e866a0", unit: "★", dec: 2, minZero: false },
-    nmiss: { key: "nmiss", color: "#de6e6e", unit: "m", dec: 0, minZero: true },
+    nmiss: { key: "nmiss", color: "#de6e6e", unit: " мисс.", dec: 0, minZero: true },
   }[metric] || { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false };
 
   const pts = plays.map(p => ({
@@ -907,7 +915,7 @@ async function selectSession(sid) {
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top">${p.acc.toFixed(2)}%</div>
-            <div class="mc-stat-sub">${p.nmiss}m${p.ur ? " · " + p.ur + " UR" : ""}</div>
+            <div class="mc-stat-sub">${fmtMisses(p.nmiss)}${p.ur ? " · " + p.ur + " UR" : ""}</div>
           </div>
           <button class="play-game-btn" data-open-score="${esc(p.score_id)}" title="Открыть этот результат в osu!lazer">▶ В игру</button>
         </div>
@@ -951,7 +959,7 @@ async function loadScores() {
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top" style="color:${s.pp ? "var(--accent)" : "#fff"}">${s.pp ? Math.round(s.pp) + " pp" : (s.acc || 0).toFixed(2) + "%"}</div>
-            <div class="mc-stat-sub">${s.pp ? s.acc.toFixed(1) + "% · " : ""}${s.nmiss}m${s.ur ? " · " + Math.round(s.ur) + " UR" : ""}</div>
+            <div class="mc-stat-sub">${s.pp ? s.acc.toFixed(1) + "% · " : ""}${fmtMisses(s.nmiss)}${s.ur ? " · " + Math.round(s.ur) + " UR" : ""}</div>
           </div>
         </div>
       </div>
@@ -1392,7 +1400,7 @@ function renderLiveSnapshot(snap) {
                 <div class="mc-right">
                   <div class="mc-stat">
                     <div class="mc-stat-top">${(a.live_acc || 0).toFixed(2)}%</div>
-                    <div class="mc-stat-sub">${a.misses || 0}m${a.live_ur ? " · " + a.live_ur + " UR" : ""}</div>
+                    <div class="mc-stat-sub">${fmtMisses(a.misses || 0)}${a.live_ur ? " · " + a.live_ur + " UR" : ""}</div>
                   </div>
                   <span class="att-chev">${isOpen ? "▲" : "▼"}</span>
                 </div>
@@ -1613,7 +1621,7 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Миссов на карту</span></div>
       <div class="metric-val">${m.avg_misses != null ? m.avg_misses.toFixed(1) : "—"}</div>
-      <div class="metric-foot">${fmtDeltaBadge(m.misses_delta, "m", true)}${m.s_rate != null ? ` · S ${m.s_rate}%` : ""}</div>
+      <div class="metric-foot">${fmtDeltaBadge(m.misses_delta, "", true)}${m.s_rate != null ? ` · S ${m.s_rate}%` : ""}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">Средняя сложность</span></div>
@@ -1733,7 +1741,7 @@ async function loadCoachDebrief(sessionId = null) {
             <div class="l">Acc (${d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—"})</div>
           </div>
           <div class="ds-cell">
-            <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) + "m" : "—"}</div>
+            <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
             <div class="l">Миссов/карту · ${s.s_ranks ?? 0} S</div>
           </div>
           <div class="ds-cell">
@@ -1819,7 +1827,7 @@ async function loadCoachWorkout(refresh = false) {
           const ch = m.challenge || {};
           const st = m.status || (m.challenge_passed ? "completed" : (m.played ? "attempted" : "pending"));
           const cardCls = st === "completed" ? "wo-done" : (st === "attempted" ? "wo-tried" : "");
-          const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${ch.prev_best.nmiss}m)` : "";
+          const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${fmtMisses(ch.prev_best.nmiss)})` : "";
           const goalLine = ch.label
             ? `<div class="wo-goal-row">
                 <span class="wo-goal-pill ${st}">🎯 Цель: ${esc(ch.label)}</span>
@@ -1830,9 +1838,9 @@ async function loadCoachWorkout(refresh = false) {
 
           let resultBadge = "";
           if (st === "completed" && pr) {
-            resultBadge = `<span class="wo-done-pill" title="Челлендж выполнен!">✓ ${pr.acc.toFixed(1)}% · ${pr.nmiss}m</span>`;
+            resultBadge = `<span class="wo-done-pill" title="Челлендж выполнен!">✓ ${pr.acc.toFixed(1)}% · ${fmtMisses(pr.nmiss)}</span>`;
           } else if (st === "attempted" && pr) {
-            resultBadge = `<span class="wo-tried-pill" title="Карта сыграна, но цель ещё не закрыта">↻ ${pr.acc.toFixed(1)}% · ${pr.nmiss}m</span>`;
+            resultBadge = `<span class="wo-tried-pill" title="Карта сыграна, но цель ещё не закрыта">↻ ${pr.acc.toFixed(1)}% · ${fmtMisses(pr.nmiss)}</span>`;
           }
 
           return `
