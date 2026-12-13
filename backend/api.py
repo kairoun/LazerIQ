@@ -520,6 +520,77 @@ def api_score_scene(score_id: str) -> dict[str, Any]:
         conn.close()
 
 
+_preview_info_cache: dict[str, dict[str, Any]] = {}
+
+
+def _read_osu_preview_time_ms(osu_path: Path) -> int | None:
+    """Fast header-only scan of [General] PreviewTime from a local .osu file."""
+    try:
+        in_general = False
+        with open(osu_path, "r", encoding="utf-8", errors="replace") as f:
+            for idx, raw in enumerate(f):
+                if idx > 80:
+                    break
+                s = raw.strip()
+                if not s:
+                    continue
+                if s.startswith("[") and s.endswith("]"):
+                    if in_general:
+                        break
+                    in_general = s == "[General]"
+                    continue
+                if in_general and s.startswith("PreviewTime:"):
+                    val = int(float(s.split(":", 1)[1].strip()))
+                    return val if val >= 0 else None
+    except Exception:
+        return None
+    return None
+
+
+@app.get("/api/audio/{md5}/preview-info")
+def api_beatmap_preview_info(md5: str) -> dict[str, Any]:
+    """Return osu! beatmap PreviewTime (in ms) and audio availability for card audio previews."""
+    cached = _preview_info_cache.get(md5)
+    if cached is not None:
+        return cached
+
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT hash, audio_hash, length_ms FROM beatmaps WHERE md5 = ?",
+            (md5,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row or not row["audio_hash"] or len(row["audio_hash"]) < 2:
+        return {"has_audio": False, "preview_ms": 0, "length_ms": 0}
+
+    files_dir = settings.get_osu_files_dir()
+    ah = row["audio_hash"]
+    audio_path = files_dir / ah[0] / ah[:2] / ah
+    if not audio_path.exists():
+        return {"has_audio": False, "preview_ms": 0, "length_ms": 0}
+
+    length_ms = int(round(float(row["length_ms"] or 0)))
+    preview_ms: int | None = None
+    oh = row["hash"] or ""
+    if len(oh) >= 2:
+        osu_path = files_dir / oh[0] / oh[:2] / oh
+        if osu_path.exists():
+            preview_ms = _read_osu_preview_time_ms(osu_path)
+
+    if preview_ms is None:
+        # Exact osu! fallback when PreviewTime is -1 / omitted: 40% into the song
+        preview_ms = int(length_ms * 0.4) if length_ms > 0 else 0
+
+    info = {"has_audio": True, "preview_ms": max(0, preview_ms), "length_ms": length_ms}
+    if len(_preview_info_cache) > 4096:
+        _preview_info_cache.clear()
+    _preview_info_cache[md5] = info
+    return info
+
+
 @app.get("/api/audio/{md5}")
 def api_beatmap_audio(md5: str) -> Response:
     """Stream local beatmap audio file (MP3/OGG) with Range support for instant seeking."""

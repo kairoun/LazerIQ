@@ -156,11 +156,23 @@ body {
 .profile-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .player-name { font-size: 24px; font-weight: 800; color: #fff; }
 .rank-pill {
-  font-size: 13.5px; font-weight: 700; color: var(--accent);
-  background: var(--accent-soft); padding: 3px 10px; border-radius: 999px;
+  font-size: 14px; font-weight: 700; color: var(--accent);
+  background: var(--accent-soft); padding: 4px 12px; border-radius: 999px;
 }
-.meta-val { font-size: 15px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.profile-sub { font-size: 13px; color: var(--text-dim); margin-top: 4px; }
+.meta-val { font-size: 15px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.profile-window { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.win-chip {
+  font-size: 13.5px; font-weight: 600; color: var(--text-muted);
+  background: var(--bg-inset); border: 1px solid var(--border-strong);
+  padding: 4px 12px; border-radius: 999px; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.adapt-chip {
+  display: inline-flex; align-items: center;
+  font-size: 13px; font-weight: 600; color: #d8d3e8;
+  background: var(--bg-inset); border: 1px solid var(--border-strong);
+  padding: 2px 10px; border-radius: 6px;
+}
 
 .period-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .seg-group {
@@ -228,10 +240,10 @@ body {
   gap: 10px;
 }
 .metric-top { display: flex; align-items: center; justify-content: space-between; }
-.metric-lbl { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.metric-lbl { font-size: 13.5px; font-weight: 600; color: var(--text-muted); }
 .metric-val { font-size: 32px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .metric-val.accent { color: var(--accent); }
-.metric-foot { font-size: 13px; color: var(--text-dim); }
+.metric-foot { font-size: 13.5px; color: var(--text-muted); }
 
 /* Mini visual balance bar inside hero tiles */
 .mini-split {
@@ -264,10 +276,10 @@ body {
   gap: 12px;
   margin-bottom: 18px;
 }
-.panel h2 { font-size: 18px; font-weight: 700; color: #fff; }
-.panel-sub { font-size: 13.5px; color: var(--text-muted); margin-top: 3px; }
+.panel h2 { font-size: 18.5px; font-weight: 700; color: #fff; }
+.panel-sub { font-size: 14px; color: var(--text-muted); margin-top: 4px; }
 .panel-pill {
-  font-size: 13px; font-weight: 600; color: var(--text-muted);
+  font-size: 13.5px; font-weight: 600; color: var(--text-muted);
   background: var(--bg-inset); border: 1px solid var(--border);
   border-radius: 999px; padding: 4px 12px; white-space: nowrap;
 }
@@ -331,12 +343,12 @@ body {
 .fc-delta { font-size: 13.5px; font-weight: 700; margin-left: 5px; }
 .fc-foot {
   display: flex; justify-content: space-between; align-items: center;
-  font-size: 12.5px; color: var(--text-dim); margin-top: 10px;
+  font-size: 13.5px; color: var(--text-muted); margin-top: 10px;
 }
 .fc-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.06); margin-top: 10px; overflow: hidden; }
 .fc-bar-fill { height: 100%; border-radius: 2px; }
 
-.st-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; }
+.st-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
 .st-dot { width: 8px; height: 8px; border-radius: 50%; }
 .st-hot { color: var(--data-green); } .st-hot .st-dot { background: var(--data-green); }
 .st-stable { color: var(--text-muted); } .st-stable .st-dot { background: var(--text-dim); }
@@ -405,7 +417,7 @@ body {
 .sess-item:hover { background: var(--bg-hover); }
 .sess-item.selected { background: #312a3d; border-left-color: var(--accent); border-color: var(--border-strong); border-left-width: 3px; }
 .si-top { display: flex; justify-content: space-between; font-size: 15px; font-weight: 700; color: #fff; }
-.si-sub { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-muted); margin-top: 5px; }
+.si-sub { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--text-muted); margin-top: 5px; }
 
 /* BEATMAP ARTWORK CARD (used in Sessions & Replays list!) */
 .map-cards-list {
@@ -455,12 +467,12 @@ body {
 .mc-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
 .mc-text { min-width: 0; }
 .mc-title {
-  font-size: 15px; font-weight: 700; color: #fff;
+  font-size: 15.5px; font-weight: 700; color: #fff;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: 0 1px 4px rgba(0,0,0,0.7);
 }
 .mc-sub {
-  font-size: 12.5px; color: #cbc6d8; margin-top: 3px;
+  font-size: 13.5px; color: #d6d1e3; margin-top: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: 0 1px 3px rgba(0,0,0,0.7);
 }
@@ -468,16 +480,16 @@ body {
   display: flex; align-items: center; gap: 12px; flex-shrink: 0;
 }
 .mc-stat { text-align: right; font-variant-numeric: tabular-nums; }
-.mc-stat-top { font-size: 15.5px; font-weight: 800; color: #fff; }
-.mc-stat-sub { font-size: 12px; color: #cbc6d8; }
+.mc-stat-top { font-size: 16px; font-weight: 800; color: #fff; }
+.mc-stat-sub { font-size: 13px; color: #d6d1e3; }
 
 .play-game-btn {
   background: rgba(232, 102, 160, 0.22);
   color: #ffd4e8;
   border: 1px solid rgba(232, 102, 160, 0.5);
   border-radius: 7px;
-  padding: 7px 11px;
-  font-size: 12.5px;
+  padding: 7px 12px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -500,6 +512,7 @@ body {
 .inspector-panel { padding: 0; overflow: hidden; }
 .replay-hero {
   position: relative;
+  flex-shrink: 0;
   min-height: 162px;
   background-color: var(--bg-inset);
   background-size: cover;
@@ -838,7 +851,7 @@ body {
   border-radius: 8px; padding: 11px 13px;
 }
 .ds-cell .v { font-size: 19px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
-.ds-cell .l { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.ds-cell .l { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
 
 .goal-chips {
   display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
@@ -906,9 +919,9 @@ body {
   display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;
 }
 .wo-stat {
-  font-size: 11.5px; font-weight: 700; color: #ded9ea;
-  background: rgba(18, 15, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 5px; padding: 2px 7px; font-variant-numeric: tabular-nums;
+  font-size: 12.5px; font-weight: 700; color: #e6e1f2;
+  background: rgba(18, 15, 24, 0.76); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px; padding: 3px 8px; font-variant-numeric: tabular-nums;
 }
 .wo-stat.sr { color: #f6b2d0; border-color: rgba(232, 102, 160, 0.35); }
 .wo-stat.warn {
@@ -1193,8 +1206,8 @@ body {
 .sp-name { font-size: 14px; font-weight: 700; color: #fff; }
 .sp-delta { font-size: 13.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .sp-sub {
-  display: flex; flex-wrap: wrap; gap: 12px; margin-top: 5px;
-  font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+  display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px;
+  font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums;
 }
 .sp-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,0.06); margin-top: 8px; overflow: hidden; }
 .sp-bar-fill { height: 100%; border-radius: 2px; }
@@ -1244,7 +1257,7 @@ body {
   border-radius: 7px; padding: 9px 12px;
 }
 .lad-cell .v { font-size: 16px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
-.lad-cell .l { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.lad-cell .l { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
 
 /* Coach Workout Challenges */
 .wo-goal-row {
@@ -1252,9 +1265,9 @@ body {
 }
 .wo-goal-pill {
   display: inline-flex; align-items: center; gap: 5px;
-  font-size: 12px; font-weight: 700; color: #f6dc8d;
-  background: rgba(222, 178, 76, 0.15); border: 1px solid rgba(222, 178, 76, 0.38);
-  border-radius: 5px; padding: 3px 8px;
+  font-size: 13px; font-weight: 700; color: #f6dc8d;
+  background: rgba(222, 178, 76, 0.16); border: 1px solid rgba(222, 178, 76, 0.42);
+  border-radius: 6px; padding: 4px 10px;
 }
 .wo-goal-pill.completed {
   color: #b5ea86; background: rgba(130, 196, 76, 0.16); border-color: rgba(130, 196, 76, 0.4);
@@ -1262,19 +1275,19 @@ body {
 .wo-goal-pill.attempted {
   color: #f6dc8d; background: rgba(222, 178, 76, 0.22); border-color: rgba(222, 178, 76, 0.55);
 }
-.wo-gap-txt { font-size: 12px; font-weight: 700; color: #f4a1a1; }
-.wo-pb-txt { font-size: 11.5px; color: var(--text-muted); }
+.wo-gap-txt { font-size: 13px; font-weight: 700; color: #f4a1a1; }
+.wo-pb-txt { font-size: 13px; color: var(--text-muted); }
 .map-card.wo-tried { border-color: rgba(222, 178, 76, 0.55); }
 .map-card.wo-tried::before {
   background: linear-gradient(90deg, rgba(30, 26, 18, 0.90) 0%, rgba(30, 26, 18, 0.76) 55%, rgba(30, 26, 18, 0.90) 100%);
 }
 .wo-tried-pill {
-  font-size: 12.5px; font-weight: 800; color: #f6dc8d;
+  font-size: 13px; font-weight: 800; color: #f6dc8d;
   background: rgba(222, 178, 76, 0.18); border: 1px solid rgba(222, 178, 76, 0.48);
   border-radius: 6px; padding: 5px 10px; white-space: nowrap;
 }
-.wo-stats.compact { margin-top: 5px; gap: 4px; }
-.wo-stats.compact .wo-stat { font-size: 11px; padding: 1px 6px; }
+.wo-stats.compact { margin-top: 6px; gap: 5px; }
+.wo-stats.compact .wo-stat { font-size: 12px; padding: 2px 7px; }
 
 /* Full-Viewport Height Splits for Sessions & Replays */
 .full-height-split {
@@ -1304,6 +1317,11 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+.flex-inspector-body .insp-metrics,
+.flex-inspector-body .section-label,
+.flex-inspector-body > svg {
+  flex-shrink: 0;
 }
 .flex-inspector-body .err-list {
   flex: 1 1 auto;
@@ -1460,6 +1478,83 @@ body {
   color: #f4a1a1;
   background: rgba(222, 110, 110, 0.22);
   border-color: rgba(222, 110, 110, 0.55);
+}
+
+/* ---------- BEATMAP AUDIO PREVIEW BUTTON (osu.ppy.sh style) ---------- */
+.audio-prev-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(18, 15, 25, 0.78);
+  color: #f3effc;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s, background 0.14s, color 0.14s;
+}
+.audio-prev-btn:hover {
+  background: rgba(232, 102, 160, 0.30);
+  color: #fff;
+  transform: scale(1.06);
+}
+.audio-prev-btn.playing {
+  background: rgba(232, 102, 160, 0.28);
+  color: #fff;
+}
+.audio-prev-btn.loading {
+  opacity: 0.7;
+  cursor: wait;
+}
+.audio-prev-btn .ap-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.audio-prev-btn .ap-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.20);
+  stroke-width: 2.2;
+}
+.audio-prev-btn:hover .ap-track {
+  stroke: rgba(232, 102, 160, 0.45);
+}
+.audio-prev-btn .ap-prog {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+.audio-prev-btn .ap-ic {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.audio-prev-btn:not(.playing) .ap-ic {
+  transform: translateX(1px);
+}
+.audio-prev-btn.lg {
+  width: 40px;
+  height: 40px;
+}
+.rh-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.map-card.audio-playing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(232, 102, 160, 0.35);
 }
 
 @media (max-width: 1080px) {

@@ -49,8 +49,8 @@
           <span class="player-name" id="playerName">Игрок</span>
           <span class="rank-pill" id="profileRankPill">—</span>
           <span class="meta-val" id="profilePpText"></span>
+          <span class="profile-window" id="activeWindowText"></span>
         </div>
-        <div class="profile-sub" id="activeWindowText">—</div>
       </div>
 
       <div class="period-controls">
@@ -98,7 +98,6 @@
           <div class="panel-head">
             <div>
               <h2 id="formHeading">Форма по скиллсетам</h2>
-              <div class="panel-sub">Сравнение с твоей базой — клик по карточке открывает график в «Динамике»</div>
             </div>
             <div class="head-actions">
               <div id="neglectedPills" class="neglected-row"></div>
@@ -149,7 +148,6 @@
           <div class="panel-head">
             <div>
               <h2>Лента попыток</h2>
-              <div class="panel-sub">Нажми на любую попытку, чтобы раскрыть детали карты и статистику трая</div>
             </div>
             <div class="head-actions">
               <span class="panel-pill" id="liveAttemptsCount">0</span>
@@ -174,7 +172,6 @@
           <div class="panel-head">
             <div>
               <h2>Приоритеты на неделю</h2>
-              <div class="panel-sub" id="coachWeeklySub">Сравнение последних 7 дней с базой профиля</div>
             </div>
             <div id="coachFormChips" class="neglected-row"></div>
           </div>
@@ -186,7 +183,7 @@
           <div class="panel-head">
             <div>
               <h2>Разбор сессии</h2>
-              <div class="panel-sub" id="debriefSub">Выжимка и ключевые моменты</div>
+              <div class="panel-sub" id="debriefSub"></div>
             </div>
             <select id="debriefSessionSelect" class="osu-select"></select>
           </div>
@@ -201,11 +198,6 @@
               <div class="panel-sub" id="workoutReason">Умный подбор из твоих коллекций</div>
             </div>
             <div class="head-actions">
-              <div class="seg-group" id="workoutDurGroup">
-                <button class="seg-btn" data-dur="30">30м</button>
-                <button class="seg-btn active" data-dur="45">45м</button>
-                <button class="seg-btn" data-dur="60">60м</button>
-              </div>
               <button class="btn-subtle btn-with-ic" id="btnShuffleWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span>Пересобрать</span></button>
               <button class="btn-accent btn-with-ic" id="btnExportWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Сохранить в *coach/today</span></button>
             </div>
@@ -247,7 +239,6 @@
           <div class="panel-head">
             <div>
               <h2 id="trendChartTitle">Динамика точности</h2>
-              <div class="panel-sub" id="trendChartSub">Сплошная линия — фактические значения, пунктир — сглаженный тренд</div>
             </div>
             <span class="panel-pill" id="trendPointsBadge">0 периодов</span>
           </div>
@@ -259,7 +250,6 @@
             <div class="panel-head">
               <div>
                 <h2>Рост и просадки по скиллсетам</h2>
-                <div class="panel-sub">Сравнение начала и конца выбранного периода</div>
               </div>
             </div>
             <div id="trendSkillProgress" class="skill-prog-list"></div>
@@ -269,7 +259,6 @@
             <div class="panel-head">
               <div>
                 <h2>Фокус и смена интересов</h2>
-                <div class="panel-sub">Во что ты вкладывал время в этом периоде</div>
               </div>
             </div>
             <div id="focusShareBar" class="focus-share-wrap"></div>

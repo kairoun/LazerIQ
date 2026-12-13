@@ -1220,6 +1220,7 @@
     }
 
     async openAt(scoreId, targetTimeMs = null) {
+      if (typeof window.stopAudioPreview === "function") window.stopAudioPreview();
       this.open = true;
       const modal = document.getElementById("playerModal");
       if (!modal) return;

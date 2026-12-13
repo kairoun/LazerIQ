@@ -73,6 +73,18 @@ def test_mods_metadata_and_scene_transforms(tmp_path: Path):
     assert scene_mr_da["objects"][0]["y"] == 100.0
 
 
+def test_read_osu_preview_time_ms(tmp_path: Path):
+    from backend import api as api_mod
+
+    f1 = tmp_path / "with_preview.osu"
+    f1.write_text("osu file format v14\n[General]\nAudioFilename: a.mp3\nPreviewTime: 48250\n[Metadata]\nTitle: X\n", encoding="utf-8")
+    assert api_mod._read_osu_preview_time_ms(f1) == 48250
+
+    f2 = tmp_path / "neg_preview.osu"
+    f2.write_text("osu file format v14\n[General]\nPreviewTime: -1\n", encoding="utf-8")
+    assert api_mod._read_osu_preview_time_ms(f2) is None
+
+
 def test_skin_ini_and_osk_import(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(skin_manager, "CUSTOM_SKINS_DIR", tmp_path / "skins")
 
@@ -144,6 +156,12 @@ def test_player_scene_audio_and_skins_http_endpoints(tmp_path: Path, monkeypatch
         r_aud = client.get(f"/api/audio/{row['md5']}")
         assert r_aud.status_code == 200
         assert len(r_aud.content) > 1000
+
+        r_prev = client.get(f"/api/audio/{row['md5']}/preview-info")
+        assert r_prev.status_code == 200
+        pv = r_prev.json()
+        assert pv["has_audio"] is True
+        assert pv["preview_ms"] >= 0
 
         r_sk = client.get("/api/skins")
         assert r_sk.status_code == 200

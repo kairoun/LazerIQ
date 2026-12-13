@@ -22,11 +22,12 @@ const state = {
   lastLiveAttemptsSig: "",
   warnThresholds: { warn_ar_below: 9.0, warn_cs_above: 5.0, warn_cs_below: 3.0 },
   coachGoal: "auto",
-  coachDur: 45,
+  coachDur: 30,
   coachSeed: null,
   coachWorkout: null,
   coachGoals: [],
   coachDebriefSid: null,
+  previewMusicVol: 45,
 };
 
 const FAM_COLORS = {
@@ -65,8 +66,193 @@ function modBadgesHtml(mods, modsRaw, opts = {}) {
 
 function metaRowHtml(parts) {
   const clean = (parts || []).filter(p => p !== null && p !== undefined && p !== "");
-  return `<span class="meta-row">${clean.map(p => `<span class="meta-item">${p}</span>`).join("")}</span>`;
+  return `<span class="meta-row">${clean.map(p => `<span class="meta-item">${p}</span>`).join(" ")}</span>`;
 }
+
+// ---------------- BEATMAP AUDIO PREVIEW PLAYER (osu.ppy.sh style) ----------------
+const PREVIEW_DUR_SEC = 12.0;
+const PREVIEW_FADE_IN = 0.35;
+const PREVIEW_FADE_OUT = 1.6;
+const previewInfoCache = new Map();
+const audioPreview = {
+  md5: null,
+  el: null,
+  startSec: 0,
+  rafId: null,
+  loadingMd5: null,
+  progress: 0,
+};
+
+function previewBaseVolume() {
+  const pct = Math.max(0, Math.min(100, Number(state.previewMusicVol ?? 45)));
+  return Math.max(0.04, Math.pow(pct / 100, 1.45) * 0.44);
+}
+
+function renderAudioPreviewBtn(md5, extraCls = "") {
+  if (!md5) return "";
+  const isPlaying = audioPreview.md5 === md5;
+  const isLoading = audioPreview.loadingMd5 === md5;
+  const pct = isPlaying ? audioPreview.progress : 0;
+  const circ = 94.25; // 2 * PI * 15
+  const dashOff = (circ * (1 - pct)).toFixed(2);
+  const icHtml = isPlaying ? uiIcon("pause", 13) : uiIcon("play", 13);
+  return `
+    <button type="button" class="audio-prev-btn ${isPlaying ? "playing" : ""} ${isLoading ? "loading" : ""} ${extraCls}"
+      data-preview-md5="${esc(md5)}"
+      title="${isPlaying ? "Остановить превью" : "Послушать отрывок музыки"}"
+      aria-label="${isPlaying ? "Остановить превью" : "Послушать отрывок музыки"}">
+      <svg class="ap-ring" viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">
+        <circle class="ap-track" cx="17" cy="17" r="15"/>
+        <circle class="ap-prog" cx="17" cy="17" r="15" stroke-dasharray="${circ}" stroke-dashoffset="${dashOff}"/>
+      </svg>
+      <span class="ap-ic">${icHtml}</span>
+    </button>
+  `;
+}
+
+function syncAudioPreviewDom() {
+  const activeMd5 = audioPreview.md5;
+  const loadMd5 = audioPreview.loadingMd5;
+  const circ = 94.25;
+  const dashOff = (circ * (1 - audioPreview.progress)).toFixed(2);
+
+  document.querySelectorAll(".audio-prev-btn[data-preview-md5]").forEach(btn => {
+    const md5 = btn.dataset.previewMd5;
+    const playing = !!activeMd5 && md5 === activeMd5;
+    const loading = !!loadMd5 && md5 === loadMd5;
+    const wasPlaying = btn.classList.contains("playing");
+    btn.classList.toggle("playing", playing);
+    btn.classList.toggle("loading", loading);
+    if (playing !== wasPlaying) {
+      const icSpan = btn.querySelector(".ap-ic");
+      if (icSpan) icSpan.innerHTML = playing ? uiIcon("pause", 13) : uiIcon("play", 13);
+      btn.title = playing ? "Остановить превью" : "Послушать отрывок музыки";
+      btn.setAttribute("aria-label", btn.title);
+    }
+    const progCircle = btn.querySelector(".ap-prog");
+    if (progCircle) {
+      progCircle.setAttribute("stroke-dashoffset", playing ? dashOff : String(circ));
+    }
+    const card = btn.closest(".map-card");
+    if (card) card.classList.toggle("audio-playing", playing);
+  });
+}
+
+function stopAudioPreview() {
+  if (audioPreview.rafId) {
+    cancelAnimationFrame(audioPreview.rafId);
+    audioPreview.rafId = null;
+  }
+  if (audioPreview.el) {
+    try {
+      audioPreview.el.pause();
+      audioPreview.el.removeAttribute("src");
+      audioPreview.el.load();
+    } catch {}
+    audioPreview.el = null;
+  }
+  audioPreview.md5 = null;
+  audioPreview.loadingMd5 = null;
+  audioPreview.progress = 0;
+  syncAudioPreviewDom();
+}
+
+function tickAudioPreview() {
+  const el = audioPreview.el;
+  if (!el || !audioPreview.md5) return;
+  const elapsed = Math.max(0, el.currentTime - audioPreview.startSec);
+  const maxDur = el.duration && Number.isFinite(el.duration)
+    ? Math.min(PREVIEW_DUR_SEC, Math.max(1, el.duration - audioPreview.startSec))
+    : PREVIEW_DUR_SEC;
+
+  if (elapsed >= maxDur || el.ended) {
+    stopAudioPreview();
+    return;
+  }
+
+  const baseVol = previewBaseVolume();
+  let env = 1.0;
+  if (elapsed < PREVIEW_FADE_IN) {
+    env = elapsed / PREVIEW_FADE_IN;
+  } else if (elapsed > maxDur - PREVIEW_FADE_OUT) {
+    env = Math.max(0, (maxDur - elapsed) / PREVIEW_FADE_OUT);
+  }
+  el.volume = Math.max(0, Math.min(1, baseVol * env));
+  audioPreview.progress = Math.max(0, Math.min(1, elapsed / maxDur));
+  syncAudioPreviewDom();
+  audioPreview.rafId = requestAnimationFrame(tickAudioPreview);
+}
+
+async function toggleAudioPreview(md5) {
+  if (!md5) return;
+  if (audioPreview.md5 === md5 || audioPreview.loadingMd5 === md5) {
+    stopAudioPreview();
+    return;
+  }
+  stopAudioPreview();
+  audioPreview.loadingMd5 = md5;
+  syncAudioPreviewDom();
+
+  let info = previewInfoCache.get(md5);
+  if (!info) {
+    try {
+      info = await apiGet(`/api/audio/${encodeURIComponent(md5)}/preview-info`);
+      previewInfoCache.set(md5, info);
+    } catch {
+      info = { has_audio: false, preview_ms: 0 };
+    }
+  }
+  // User clicked another card or stopped while fetching
+  if (audioPreview.loadingMd5 !== md5) return;
+
+  if (!info || !info.has_audio) {
+    audioPreview.loadingMd5 = null;
+    syncAudioPreviewDom();
+    showToast("Аудиофайл карты не найден");
+    return;
+  }
+
+  const el = new Audio(`/api/audio/${encodeURIComponent(md5)}`);
+  el.preload = "auto";
+  el.volume = 0.01;
+  audioPreview.el = el;
+
+  const startPlayback = () => {
+    if (audioPreview.loadingMd5 !== md5 || audioPreview.el !== el) return;
+    let startSec = Math.max(0, Number(info.preview_ms || 0) / 1000);
+    if (el.duration && Number.isFinite(el.duration)) {
+      if (startSec >= el.duration - 2.5) {
+        startSec = Math.max(0, el.duration * 0.35);
+      }
+    }
+    audioPreview.startSec = startSec;
+    try {
+      if (startSec > 0.05) el.currentTime = startSec;
+    } catch {}
+    el.play().then(() => {
+      if (audioPreview.el !== el) return;
+      audioPreview.loadingMd5 = null;
+      audioPreview.md5 = md5;
+      audioPreview.progress = 0;
+      syncAudioPreviewDom();
+      audioPreview.rafId = requestAnimationFrame(tickAudioPreview);
+    }).catch(() => {
+      stopAudioPreview();
+      showToast("Не удалось воспроизвести отрывок");
+    });
+  };
+
+  el.addEventListener("loadedmetadata", startPlayback, { once: true });
+  el.addEventListener("error", () => {
+    if (audioPreview.el === el) {
+      stopAudioPreview();
+      showToast("Аудиофайл карты недоступен");
+    }
+  }, { once: true });
+  el.load();
+}
+
+window.stopAudioPreview = stopAudioPreview;
 
 function fmtDateTime(iso) {
   if (!iso) return "—";
@@ -424,9 +610,8 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
 
   if (legEl) {
     legEl.innerHTML = `
-      <span><i class="swatch" style="background:#82c44c"></i>Точность % (левая ось)</span>
-      <span><i class="swatch" style="background:${secColor}"></i>${useUr ? "Средний UR (правая ось, ниже = стабильнее)" : "Среднее число миссов на карту (правая ось, ниже = чище)"}</span>
-      <span class="fl-note">Под интервалом указано количество сыгранных карт в выборке</span>
+      <span><i class="swatch" style="background:#82c44c"></i>Точность %</span>
+      <span><i class="swatch" style="background:${secColor}"></i>${useUr ? "Средний UR (ниже — стабильнее)" : "Среднее число миссов на карту (ниже — чище)"}</span>
     `;
   }
 
@@ -630,14 +815,8 @@ async function loadOverview() {
   const rangeLabel = win.start && win.end && win.start !== "1970-01-01"
     ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
     : "Вся история";
-  const ps = data.period_summary || {};
-  const summaryItems = [
-    rangeLabel,
-    `${data.range_scores.toLocaleString()} игр`,
-    ps.avg_acc != null ? `ср. ${ps.avg_acc.toFixed(1)}%` : "",
-    ps.avg_acc != null ? `${ps.avg_misses ?? "—"} мисс./карту` : "",
-  ];
-  document.getElementById("activeWindowText").innerHTML = metaRowHtml(summaryItems);
+  document.getElementById("activeWindowText").innerHTML =
+    `<span class="win-chip">${esc(rangeLabel)}</span> <span class="win-chip">${data.range_scores.toLocaleString()} игр</span>`;
   document.getElementById("formHeading").textContent = `Форма по скиллсетам за ${win.form_label || "21 день"}`;
 
   state.lastFatigueCurve = data.fatigue_curve || [];
@@ -659,8 +838,8 @@ async function loadOverview() {
   const fatSub = document.getElementById("fatigueSub");
   if (fatSub) {
     fatSub.textContent = pw.sessions_analyzed
-      ? `По ${pw.sessions_analyzed} сессиям (от 4 карт) — наводи на любой столбец для подробностей`
-      : "Как меняются точность и число миссов по ходу игровой сессии";
+      ? `По ${pw.sessions_analyzed} сессиям (от 4 карт)`
+      : "";
   }
 
   document.getElementById("neglectedPills").innerHTML = (data.neglected || []).slice(0, 4).map(n =>
@@ -932,6 +1111,7 @@ async function selectSession(sid) {
     <div class="map-card" style="${bgStyle(p.md5)}" data-scid="${esc(p.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
+          ${renderAudioPreviewBtn(p.md5)}
           <span class="grade-box ${gradeClass(p.grade)}">${esc(p.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(p.title || "?")}</div>
@@ -976,6 +1156,7 @@ async function loadScores() {
     <div class="map-card ${state.selectedScoreId === s.score_id ? "selected" : ""}" style="${bgStyle(s.md5)}" data-scid="${esc(s.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
+          ${renderAudioPreviewBtn(s.md5)}
           <span class="grade-box ${gradeClass(s.grade)}">${esc(s.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(s.title || "?")}</div>
@@ -1021,8 +1202,11 @@ async function selectReplay(scoreId) {
   let html = `
     <div class="replay-hero" style="${bgStyle(s.md5)}">
       <div class="replay-hero-inner">
-        <div>
-          <div class="rh-title">${esc(s.title)}</div>
+        <div class="rh-main-wrap">
+          <div class="rh-title-row">
+            ${renderAudioPreviewBtn(s.md5, "lg")}
+            <div class="rh-title">${esc(s.title)}</div>
+          </div>
           <div class="rh-diff">${metaRowHtml([esc(s.artist), `[${esc(s.diff_name)}]`, modBadgesHtml(s.mods, s.mods_raw, { showNm: true })])}</div>
           ${renderStatChips(s)}
           ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
@@ -1058,7 +1242,7 @@ async function selectReplay(scoreId) {
       <div class="section-label">Разброс кликов (Hit-Error)</div>
       ${renderHistogram(a.histogram, a.mean_offset_ms)}
 
-      <div class="section-label">Таймкоды ошибок (клик открывает момент в плеере)</div>
+      <div class="section-label">Таймкоды ошибок</div>
       <div class="err-list">
         ${(a.error_events || []).length ? a.error_events.map(ev => `
           <div class="err-row">
@@ -1424,6 +1608,7 @@ function renderLiveSnapshot(snap) {
             <div class="map-card live-att-card" style="${bgStyle(a.md5)}" data-toggle-att="${esc(key)}">
               <div class="map-card-inner">
                 <div class="mc-left">
+                  ${renderAudioPreviewBtn(a.md5)}
                   <span class="oc-pill oc-${esc(a.outcome)}">${ocText[a.outcome] || a.outcome}</span>
                   <div class="mc-text">
                     <div class="mc-title">${esc(a.title || "Карта")}</div>
@@ -1726,6 +1911,7 @@ async function loadCoachDebrief(sessionId = null) {
     <div class="map-card" style="${bgStyle(bp.md5)}" data-open-replay="${esc(bp.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
+          ${renderAudioPreviewBtn(bp.md5)}
           <span class="grade-box ${gradeClass(bp.grade)}">${esc(bp.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(bp.title || "?")}</div>
@@ -1748,6 +1934,7 @@ async function loadCoachDebrief(sessionId = null) {
     <div class="map-card" style="${bgStyle(m.md5)}" data-open-replay="${esc(m.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
+          ${renderAudioPreviewBtn(m.md5)}
           <button class="ts-btn btn-with-ic" data-play-score="${esc(m.score_id)}" data-ts="${esc(m.timestamp)}" title="Посмотреть этот момент в плеере">${uiIcon("play", 11)}<span>${esc(m.timestamp)}</span></button>
           <div class="mc-text">
             <div class="mc-title">${esc(m.title)}</div>
@@ -1789,7 +1976,7 @@ async function loadCoachDebrief(sessionId = null) {
       </div>
 
       <div>
-        <div class="debrief-subhead">Топ-3 проблемных момента (клик по таймкоду открывает плеер)</div>
+        <div class="debrief-subhead">Топ-3 проблемных момента</div>
         <div class="map-cards-list" style="max-height:none">${momentsHtml}</div>
       </div>
     </div>
@@ -1898,9 +2085,7 @@ function renderCoachWorkout(w) {
   const adapt = w.adaptation || {};
   document.getElementById("workoutReason").innerHTML = metaRowHtml([
     esc(w.reason),
-    `~${w.estimated_min} мин`,
-    `${totCnt} карт (база <span class="inline-sr">${w.base_sr}${uiIcon("star", 11)}</span>)`,
-    adapt.label ? esc(adapt.label) : "",
+    adapt.label ? `<span class="adapt-chip">${esc(adapt.label)}</span>` : "",
   ]);
 
   const progEl = document.getElementById("workoutProgressBar");
@@ -1960,6 +2145,7 @@ function renderCoachWorkout(w) {
           <div class="map-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
             <div class="map-card-inner">
               <div class="mc-left">
+                ${renderAudioPreviewBtn(m.md5)}
                 <div class="mc-text">
                   <div class="mc-title">${esc(m.title)}</div>
                   <div class="mc-sub">${metaRowHtml([`[${esc(m.diff_name)}]`, `${m.duration_min}м`, esc(cleanColName(m.collection))])}</div>
@@ -2747,6 +2933,9 @@ async function saveSettingsModal() {
     });
     const res = await r.json();
     if (res.ok) {
+      if (settingsUI.draft?.player?.music_volume != null) {
+        state.previewMusicVol = Number(settingsUI.draft.player.music_volume);
+      }
       closeSettingsModal();
       window.OsuReplayPlayer?.refreshSkin();
       if (res.restart_recommended) {
@@ -2914,20 +3103,25 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("debriefSessionSelect")?.addEventListener("change", ev => {
     loadCoachDebrief(Number(ev.target.value));
   });
-  document.querySelectorAll("#workoutDurGroup .seg-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      state.coachDur = Number(btn.dataset.dur);
-      document.querySelectorAll("#workoutDurGroup .seg-btn").forEach(b =>
-        b.classList.toggle("active", b === btn)
-      );
-      loadCoachWorkout(false);
-    });
-  });
   document.getElementById("btnShuffleWorkout")?.addEventListener("click", () => {
     loadCoachWorkout(true);
     showToast("Плейлист пересобран");
   });
   document.getElementById("btnExportWorkout")?.addEventListener("click", exportWorkoutToRealm);
+
+  // Delegated Beatmap Audio Preview click handler (capture phase so card click never fires!)
+  document.addEventListener("click", ev => {
+    const btn = ev.target.closest?.(".audio-prev-btn[data-preview-md5]");
+    if (!btn) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    toggleAudioPreview(btn.dataset.previewMd5);
+  }, true);
+  apiGet("/api/settings").then(d => {
+    if (d?.settings?.player?.music_volume != null) {
+      state.previewMusicVol = Number(d.settings.player.music_volume);
+    }
+  }).catch(() => {});
 
   // Settings Modal wiring
   document.getElementById("settingsBtn")?.addEventListener("click", () => openSettingsModal("profile"));
