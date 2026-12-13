@@ -1150,7 +1150,96 @@ body {
   margin-bottom: 10px;
 }
 .wp-title { font-size: 16px; font-weight: 800; color: #fff; }
-.wp-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.wp-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 12px;
+}
+.wo-card {
+  height: 100%;
+  min-height: 142px;
+}
+.wo-card-inner {
+  height: 100%;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 10px;
+}
+.wo-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.wo-head-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+.wo-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.wo-card .mc-sub .meta-row {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+.wo-card .mc-sub .meta-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wo-mid .wo-stats {
+  margin-top: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  gap: 6px;
+}
+.wo-mid .wo-stat {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  margin-top: auto;
+}
+.wo-foot .wo-goal-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.wo-foot-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.wo-foot-right .wo-gap-txt,
+.wo-foot-right .wo-pb-txt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wo-foot-right .wo-done-pill,
+.wo-foot-right .wo-tried-pill {
+  padding: 4px 9px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
 
 /* ---------- OVERHAULED UI: TOOLTIP, OVERVIEW, TRENDS, LIVE DETAILS, CHALLENGES, FULL-HEIGHT SPLITS ---------- */
 .chart-tooltip {

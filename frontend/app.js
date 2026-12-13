@@ -2124,42 +2124,55 @@ function renderCoachWorkout(w) {
           const st = m.status || (m.challenge_passed ? "completed" : (m.played ? "attempted" : "pending"));
           const cardCls = st === "completed" ? "wo-done" : (st === "attempted" ? "wo-tried" : "");
           const pbHint = ch.prev_best ? `прошлый: ${ch.prev_best.acc.toFixed(1)}%, ${fmtMisses(ch.prev_best.nmiss)}` : "";
-          const goalLine = ch.label
-            ? `<div class="wo-goal-row">
-                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">${uiIcon("target", 13)}<span>Цель: ${esc(ch.label)}</span></span>
-                ${st === "attempted" && m.gap_text ? `<span class="wo-gap-txt">${esc(m.gap_text)}</span>` : ""}
-                ${st === "pending" && pbHint ? `<span class="wo-pb-txt">${esc(pbHint)}</span>` : ""}
-              </div>`
+          const goalPill = ch.label
+            ? `<span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">${uiIcon("target", 13)}<span>Цель: ${esc(ch.label)}</span></span>`
             : "";
 
-          let resultBadge = "";
+          let footRight = "";
           if (st === "completed" && pr) {
-            resultBadge = `<span class="wo-done-pill btn-with-ic" title="Челлендж выполнен">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
+            footRight = `<span class="wo-done-pill btn-with-ic" title="Челлендж выполнен">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
           } else if (st === "attempted" && pr) {
-            resultBadge = `<span class="wo-tried-pill btn-with-ic" title="Карта сыграна, но цель ещё не закрыта">${uiIcon("refresh", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
+            const gapShort = (() => {
+              const parts = [];
+              if (ch.target_acc != null && pr.acc < ch.target_acc) parts.push(`+${(ch.target_acc - pr.acc).toFixed(1)}%`);
+              if (ch.max_misses != null && pr.nmiss > ch.max_misses) parts.push(`−${pr.nmiss - ch.max_misses} мисс.`);
+              return parts.join(", ");
+            })();
+            footRight = `
+              ${gapShort ? `<span class="wo-gap-txt" title="${esc(m.gap_text || "")}">${esc(gapShort)}</span>` : ""}
+              <span class="wo-tried-pill btn-with-ic" title="${esc(m.gap_text || "Карта сыграна, но цель ещё не закрыта")}">${uiIcon("refresh", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>
+            `;
+          } else if (pbHint) {
+            footRight = `<span class="wo-pb-txt" title="${esc(pbHint)}">${esc(pbHint)}</span>`;
           }
 
           const likedCls = Number(m.vote || 0) === 1 ? "active" : "";
 
           return `
-          <div class="map-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
-            <div class="map-card-inner">
-              <div class="mc-left">
-                ${renderAudioPreviewBtn(m.md5)}
-                <div class="mc-text">
-                  <div class="mc-title">${esc(m.title)}</div>
-                  <div class="mc-sub">${metaRowHtml([`[${esc(m.diff_name)}]`, `${m.duration_min}м`, esc(cleanColName(m.collection))])}</div>
-                  ${renderStatChips(m, { highlight: hl })}
-                  ${goalLine}
+          <div class="map-card wo-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
+            <div class="map-card-inner wo-card-inner">
+              <div class="wo-top">
+                <div class="wo-head-left">
+                  ${renderAudioPreviewBtn(m.md5)}
+                  <div class="mc-text">
+                    <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
+                    <div class="mc-sub">${metaRowHtml([`[${esc(m.diff_name)}]`, `${m.duration_min}м`, esc(cleanColName(m.collection))])}</div>
+                  </div>
+                </div>
+                <div class="wo-head-actions">
+                  <div class="wo-fb-group">
+                    <button class="wo-fb-btn like ${likedCls}" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="1" title="Подходит — предлагать больше похожих карт" aria-label="Нравится">${uiIcon("thumbUp", 14)}</button>
+                    <button class="wo-fb-btn dislike" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="-1" title="Не подходит под этот скиллсет — убрать и запомнить" aria-label="Не подходит">${uiIcon("thumbDown", 14)}</button>
+                  </div>
+                  <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">${uiIcon("external", 12)}<span>В игру</span></button>
                 </div>
               </div>
-              <div class="mc-right">
-                ${resultBadge}
-                <div class="wo-fb-group">
-                  <button class="wo-fb-btn like ${likedCls}" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="1" title="Подходит — предлагать больше похожих карт" aria-label="Нравится">${uiIcon("thumbUp", 14)}</button>
-                  <button class="wo-fb-btn dislike" data-fb-md5="${esc(m.md5)}" data-fb-col="${esc(m.collection || "")}" data-fb-vote="-1" title="Не подходит под этот скиллсет — убрать и запомнить" aria-label="Не подходит">${uiIcon("thumbDown", 14)}</button>
-                </div>
-                <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="Перейти на карту в osu!lazer">${uiIcon("external", 12)}<span>В игру</span></button>
+              <div class="wo-mid">
+                ${renderStatChips(m, { highlight: hl })}
+              </div>
+              <div class="wo-foot">
+                ${goalPill}
+                <div class="wo-foot-right">${footRight}</div>
               </div>
             </div>
           </div>
