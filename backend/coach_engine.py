@@ -642,6 +642,7 @@ def _query_phase_maps(
             "cs": round(float(c["cs"] or 0), 1),
             "od": round(float(c["od"] or 0), 1),
             "hp": round(float(c["hp"] or 0), 1),
+            "length_ms": int(round(float(c["length_ms"] or 0))),
             "total_objects": int(c["total_objects"] or 0),
             "duration_min": round(dur_m, 1),
             "collection": c["collection_name"],
@@ -1163,7 +1164,7 @@ def _annotate_workout_progress(
     if md5s:
         ph = ",".join("?" for _ in md5s)
         for br in conn.execute(
-            f"SELECT md5, ar, cs, od, hp, bpm, star_rating, total_objects FROM beatmaps WHERE md5 IN ({ph})",
+            f"SELECT md5, ar, cs, od, hp, bpm, star_rating, length_ms, total_objects FROM beatmaps WHERE md5 IN ({ph})",
             md5s,
         ).fetchall():
             bm_meta[br["md5"]] = {
@@ -1171,6 +1172,7 @@ def _annotate_workout_progress(
                 "cs": round(float(br["cs"] or 0), 1),
                 "od": round(float(br["od"] or 0), 1),
                 "hp": round(float(br["hp"] or 0), 1),
+                "length_ms": int(round(float(br["length_ms"] or 0))),
                 "total_objects": int(br["total_objects"] or 0),
             }
 
@@ -1246,6 +1248,8 @@ def _annotate_workout_progress(
                 m.setdefault("cs", meta["cs"])
                 m["od"] = meta["od"]
                 m["hp"] = meta["hp"]
+                if meta.get("length_ms"):
+                    m["length_ms"] = meta["length_ms"]
                 if meta.get("total_objects"):
                     m["total_objects"] = meta["total_objects"]
             m["vote"] = fb_votes.get(m["md5"], 0)

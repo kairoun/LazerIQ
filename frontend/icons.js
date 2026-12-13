@@ -32,6 +32,7 @@
     arrowUp: (s = 12) => svg(`<polyline points="18 15 12 9 6 15"/>`, s),
     arrowDown: (s = 12) => svg(`<polyline points="6 9 12 15 18 9"/>`, s),
     arrowRight: (s = 13) => svg(`<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>`, s),
+    clock: (s = 12) => svg(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`, s),
     star: (s = 12) => `<svg class="ui-ic ui-star" viewBox="0 0 24 24" width="${s}" height="${s}" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
   };
 

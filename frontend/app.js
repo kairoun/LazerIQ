@@ -343,6 +343,16 @@ async function openBeatmapInGame(md5, ev) {
   }
 }
 
+function fmtDurationMmSs(lengthMs, fallbackMin) {
+  const totalSec = lengthMs != null && Number(lengthMs) > 0
+    ? Math.round(Number(lengthMs) / 1000)
+    : (fallbackMin != null && Number(fallbackMin) > 0 ? Math.round(Number(fallbackMin) * 60) : 0);
+  if (!totalSec) return "";
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 function renderStatChips(m, opts = {}) {
   const hl = opts.highlight || state.warnThresholds || {};
   const warnArBelow = hl.warn_ar_below ?? 9.0;
@@ -354,6 +364,7 @@ function renderStatChips(m, opts = {}) {
   const cs = m.cs != null && Number(m.cs) > 0 ? Number(m.cs) : null;
   const od = m.od != null && Number(m.od) > 0 ? Number(m.od) : null;
   const hp = m.hp != null && Number(m.hp) > 0 ? Number(m.hp) : null;
+  const durTxt = fmtDurationMmSs(m.length_ms, m.duration_min);
   const arWarn = ar != null && warnArBelow != null && ar < warnArBelow ? " warn" : "";
   const csWarn = cs != null && ((warnCsAbove != null && cs >= warnCsAbove) || (warnCsBelow != null && cs <= warnCsBelow)) ? " warn" : "";
   const chips = [];
@@ -363,6 +374,7 @@ function renderStatChips(m, opts = {}) {
   if (cs != null) chips.push(`<span class="wo-stat${csWarn}">CS ${cs.toFixed(1).replace(/\.0$/, "")}</span>`);
   if (od != null) chips.push(`<span class="wo-stat">OD ${od.toFixed(1).replace(/\.0$/, "")}</span>`);
   if (hp != null) chips.push(`<span class="wo-stat">HP ${hp.toFixed(1).replace(/\.0$/, "")}</span>`);
+  if (durTxt) chips.push(`<span class="wo-stat dur">${uiIcon("clock", 12)}<span>${durTxt}</span></span>`);
   if (!chips.length) return "";
   return `<div class="wo-stats${opts.compact ? " compact" : ""}">${chips.join("")}</div>`;
 }
@@ -2156,7 +2168,10 @@ function renderCoachWorkout(w) {
                   ${renderAudioPreviewBtn(m.md5)}
                   <div class="mc-text">
                     <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
-                    <div class="mc-sub">${metaRowHtml([`[${esc(m.diff_name)}]`, `${m.duration_min}м`, esc(cleanColName(m.collection))])}</div>
+                    <div class="mc-sub wo-sub-row">
+                      <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
+                      ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                    </div>
                   </div>
                 </div>
                 <div class="wo-head-actions">
