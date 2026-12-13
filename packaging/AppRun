@@ -28,7 +28,7 @@ URL="http://127.0.0.1:${PORT}"
 # If LAZERIQ is already running on this port, simply open it in the browser
 if "${PY_BIN}" -c "import socket, sys; s=socket.socket(); s.settimeout(0.25); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "${PORT}"; then
   if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "${URL}" >/dev/null 2>&1 &
+    env -u PYTHONHOME -u PYTHONPATH -u PYTHONDONTWRITEBYTECODE -u APPIMAGE -u APPDIR xdg-open "${URL}" >/dev/null 2>&1 &
   fi
   echo "LAZERIQ is already running at ${URL}"
   exit 0
@@ -39,7 +39,7 @@ if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
   (
     for _ in $(seq 1 40); do
       if "${PY_BIN}" -c "import urllib.request, sys; urllib.request.urlopen(sys.argv[1], timeout=0.5)" "${URL}/api/health" >/dev/null 2>&1; then
-        xdg-open "${URL}" >/dev/null 2>&1 &
+        env -u PYTHONHOME -u PYTHONPATH -u PYTHONDONTWRITEBYTECODE -u APPIMAGE -u APPDIR xdg-open "${URL}" >/dev/null 2>&1 &
         break
       fi
       sleep 0.25

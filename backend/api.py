@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import tempfile
 import threading
 from datetime import datetime, timezone
 from typing import Any
@@ -122,24 +123,47 @@ def api_set_autostart(req: AutostartRequest) -> dict[str, Any]:
 
 @app.post("/api/system/restart")
 def api_system_restart() -> dict[str, Any]:
-    """Trigger a 1-click systemd --user restart of osu-coach.service after returning HTTP 200."""
+    """Restart LAZERIQ via systemd --user (if active) or re-exec standalone AppImage."""
+    auto_st = tosu_manager.get_autostart_status()
     systemctl = shutil.which("systemctl")
-    if not systemctl:
-        return {"ok": False, "error": "systemctl не найден в системе"}
+    appimage_path = os.environ.get("APPIMAGE")
 
-    def _delayed_restart() -> None:
-        try:
-            subprocess.Popen(
-                ["bash", "-c", f"sleep 0.45 && {systemctl} --user restart osu-coach.service"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except Exception:
-            pass
+    if systemctl and auto_st.get("installed") and auto_st.get("active"):
+        def _delayed_systemd_restart() -> None:
+            try:
+                subprocess.Popen(
+                    ["bash", "-c", f"sleep 0.45 && {shlex.quote(systemctl)} --user restart osu-coach.service"],
+                    env=_clean_external_launch_env(),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except Exception:
+                pass
 
-    threading.Thread(target=_delayed_restart, daemon=True).start()
-    return {"ok": True, "service": "osu-coach.service", "message": "Сервис перезапускается..."}
+        threading.Thread(target=_delayed_systemd_restart, daemon=True).start()
+        return {"ok": True, "service": "osu-coach.service", "message": "Сервис перезапускается…"}
+
+    if appimage_path and os.path.isfile(appimage_path):
+        def _delayed_appimage_restart() -> None:
+            try:
+                subprocess.Popen(
+                    ["bash", "-c", f"sleep 0.8 && exec {shlex.quote(appimage_path)} --headless"],
+                    env=_clean_external_launch_env(),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                import time
+                time.sleep(0.25)
+                os._exit(0)
+            except Exception:
+                pass
+
+        threading.Thread(target=_delayed_appimage_restart, daemon=True).start()
+        return {"ok": True, "service": "appimage", "message": "AppImage перезапускается…"}
+
+    return {"ok": False, "error": "Автозапуск не включён — перезапусти приложение вручную"}
 
 
 # ---------- STAGE 3: PERSONAL COACH (WEEKLY, DEBRIEF, WORKOUTS, *coach/today) ----------
@@ -925,7 +949,8 @@ def api_open_score_in_game(score_id: str) -> dict[str, Any]:
     if rh and len(rh) >= 2:
         src = settings.get_osu_files_dir() / rh[0] / rh[:2] / rh
         if src.exists():
-            tmp_dir = Path("/tmp/osu_coach_open")
+            uid = os.getuid() if hasattr(os, "getuid") else 0
+            tmp_dir = Path(tempfile.gettempdir()) / f"lazeriq_open_{uid}"
             tmp_dir.mkdir(parents=True, exist_ok=True)
             dst = tmp_dir / f"{row['score_id']}.osr"
             if not dst.exists():

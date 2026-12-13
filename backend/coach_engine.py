@@ -76,7 +76,7 @@ SUBTYPE_RU = {
 
 
 def is_osu_lazer_running() -> bool:
-    """Safely check /proc for a running osu!lazer process."""
+    """Safely check /proc for a running native osu!lazer process (ignoring osu!stable/wine)."""
     proc_root = Path("/proc")
     if not proc_root.exists():
         return False
@@ -85,9 +85,10 @@ def is_osu_lazer_running() -> bool:
             continue
         try:
             cmd = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").lower()
-            if "osu.appimage" in cmd or "/osu!" in cmd or cmd.strip().startswith("osu!"):
-                if "osu-coach" not in cmd and "realmbridge" not in cmd:
-                    return True
+            if any(bad in cmd for bad in ("osu-coach", "lazeriq", "realmbridge", "wine", "osu!.exe", "winello")):
+                continue
+            if "osu.appimage" in cmd or "osu-lazer" in cmd or "/osu!" in cmd or cmd.strip().startswith("osu!"):
+                return True
         except Exception:
             continue
     return False

@@ -126,7 +126,7 @@ class TosuManager:
             "running": port_open or managed,
             "managed_by_coach": managed,
             "ws_reachable": port_open,
-            "ws_url": TOSU_WS_URL,
+            "ws_url": f"ws://127.0.0.1:{get_tosu_port()}/websocket/v2",
             "ptrace_scope": ptrace_scope,
             "has_ptrace_cap": has_cap,
             "needs_memory_permission": needs_mem_perm,
@@ -144,6 +144,7 @@ class TosuManager:
 
     def _write_clean_tosu_env(self, target_dir: Path) -> None:
         """Configure tosu quietly in both local dir and ~/.config/tosu/tosu.env so it never pops up browser tabs."""
+        port = get_tosu_port()
         env_content = (
             "DEBUG_LOG=false\n"
             "CALCULATE_PP=true\n"
@@ -152,7 +153,7 @@ class TosuManager:
             "PRECISE_DATA_POLL_RATE=100\n"
             "SHOW_MP_COMMANDS=false\n"
             "SERVER_IP=127.0.0.1\n"
-            f"SERVER_PORT={TOSU_PORT}\n"
+            f"SERVER_PORT={port}\n"
             "STATIC_FOLDER_PATH=./static\n"
             "ENABLE_AUTOUPDATE=false\n"
             "OPEN_DASHBOARD_ON_STARTUP=false\n"

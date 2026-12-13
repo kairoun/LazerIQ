@@ -2703,7 +2703,7 @@ function renderSettingsBody() {
         <div class="s-group-title">Профиль osu!</div>
         <div class="s-hint">Вставь User ID, никнейм или ссылку <code>https://osu.ppy.sh/users/...</code> и нажми «Проверить» — профиль подтянется автоматически.</div>
         <div class="s-input-row">
-          <input id="sProfileQuery" class="s-input" placeholder="Например: 8874346, kairoun или ссылка на профиль" value="${esc(p.username || (p.user_id || ""))}"/>
+          <input id="sProfileQuery" class="s-input" placeholder="Например: 1234567, никнейм или ссылка на профиль" value="${esc(p.username || (p.user_id || ""))}"/>
           <button id="btnCheckProfile" class="btn-subtle" style="white-space:nowrap">Проверить</button>
         </div>
         ${settingsUI.profileCheckMsg ? `<div id="sProfileStatus">${settingsUI.profileCheckMsg}</div>` : `<div id="sProfileStatus"></div>`}
