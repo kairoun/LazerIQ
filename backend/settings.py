@@ -133,6 +133,7 @@ def default_settings() -> dict[str, Any]:
             "warn_ar_below": 9.0,
             "warn_cs_above": 5.0,
             "warn_cs_below": 3.0,
+            "challenge_mode": "auto",  # "relaxed" | "auto" | "strict"
         },
         "live": {
             "session_gap_minutes": 35,
@@ -255,6 +256,8 @@ def sanitize_settings(raw: dict[str, Any], base: dict[str, Any] | None = None) -
             out["workout"]["warn_cs_above"] = _opt_float(w["warn_cs_above"], 0.0, 10.0)
         if "warn_cs_below" in w:
             out["workout"]["warn_cs_below"] = _opt_float(w["warn_cs_below"], 0.0, 10.0)
+        if "challenge_mode" in w and w["challenge_mode"] in ("relaxed", "auto", "strict"):
+            out["workout"]["challenge_mode"] = w["challenge_mode"]
 
     lv = raw.get("live")
     if isinstance(lv, dict):

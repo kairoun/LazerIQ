@@ -1794,8 +1794,10 @@ async function loadCoachWorkout(refresh = false) {
     warn_cs_below: hl.warn_cs_below ?? 3.0,
   };
 
+  const adapt = w.adaptation || {};
+  const adaptBit = adapt.label ? ` · ${adapt.label}` : "";
   document.getElementById("workoutReason").textContent =
-    `${w.reason} · ~${w.estimated_min} мин · ${totCnt} карт (база ${w.base_sr}★) · зачёт только при выполнении цели`;
+    `${w.reason} · ~${w.estimated_min} мин · ${totCnt} карт (база ${w.base_sr}★)${adaptBit}`;
 
   const progEl = document.getElementById("workoutProgressBar");
   if (progEl && totCnt > 0) {
@@ -1830,7 +1832,7 @@ async function loadCoachWorkout(refresh = false) {
           const pbHint = ch.prev_best ? ` · твой прошлый: ${ch.prev_best.acc.toFixed(1)}% (${fmtMisses(ch.prev_best.nmiss)})` : "";
           const goalLine = ch.label
             ? `<div class="wo-goal-row">
-                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">🎯 Цель: ${esc(ch.label)}</span>
+                <span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">🎯 Цель: ${esc(ch.label)}</span>
                 ${st === "attempted" && m.gap_text ? `<span class="wo-gap-txt">${esc(m.gap_text)}</span>` : ""}
                 ${st === "pending" && pbHint ? `<span class="wo-pb-txt">${esc(pbHint)}</span>` : ""}
               </div>`
@@ -1874,6 +1876,7 @@ async function loadCoachWorkout(refresh = false) {
     pill.addEventListener("mouseenter", ev => {
       const basis = pill.dataset.goalBasis;
       if (!basis) return;
+      const adaptLbl = pill.dataset.goalAdapt || "";
       const n = Number(pill.dataset.goalN || 0);
       const medAcc = pill.dataset.goalMedAcc;
       const medRate = pill.dataset.goalMedRate;
@@ -1885,6 +1888,7 @@ async function loadCoachWorkout(refresh = false) {
         ${medAcc ? `<div class="ct-row"><span>Твоя медиана Acc</span><strong style="color:#82c44c">${medAcc}%</strong></div>` : ""}
         ${medRate ? `<div class="ct-row"><span>Твои миссы / 1000 нот</span><strong style="color:#de6e6e">${medRate}</strong></div>` : ""}
         ${objs ? `<div class="ct-row"><span>Объектов на этой карте</span><strong>${objs}</strong></div>` : ""}
+        ${adaptLbl ? `<div class="ct-hint">${esc(adaptLbl)}</div>` : ""}
       `;
       showChartTooltip(html, ev);
     });
@@ -1998,6 +2002,7 @@ function captureCurrentSettingsTabInputs() {
       d.workout.sr_offset = Number(getVal("sSrOffset") || 0) || 0;
       d.workout.fresh_days = Number(getVal("sFreshDays") || 5);
       d.workout.export_collection_name = (getVal("sExportCol") || "*coach/today").trim() || "*coach/today";
+      d.workout.challenge_mode = getVal("sChallengeMode") || "auto";
     }
   } else if (settingsUI.tab === "player") {
     if (document.getElementById("sSkinSelect")) {
@@ -2238,6 +2243,20 @@ function renderSettingsBody() {
           <div class="s-field">
             <label>Имя коллекции экспорта</label>
             <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
+          </div>
+        </div>
+        <div class="s-grid-2" style="margin-top:4px">
+          <div class="s-field">
+            <label>Строгость целей в тренировке</label>
+            <select id="sChallengeMode" class="s-input">
+              <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>Авто (адаптивная по прошлым тренировкам)</option>
+              <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>Мягкий (спокойный темп)</option>
+              <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>Жёсткий (повышенные требования)</option>
+            </select>
+          </div>
+          <div class="s-field">
+            <label>Как работает «Авто»</label>
+            <div class="s-hint" style="margin-top:4px">Если закрыто &lt;48% карт в прошлых тренировках — планка смягчается; если &gt;82% — плавно растёт.</div>
           </div>
         </div>
       </div>

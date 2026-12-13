@@ -609,25 +609,38 @@ def _ru_misses(n: int) -> str:
     return f"{n_abs} миссов"
 
 
-def _percentile(vals: list[float], p: float) -> float:
-    """Linear-interpolated percentile p in [0, 100] without requiring numpy overhead for small lists."""
-    if not vals:
+def _weighted_percentile(pairs: list[tuple[float, float]], p: float) -> float:
+    """Recency-weighted percentile p in [0, 100] over (value, weight) pairs."""
+    if not pairs:
         return 0.0
-    s = sorted(vals)
+    s = sorted(pairs, key=lambda x: x[0])
     if len(s) == 1:
-        return s[0]
-    k = (len(s) - 1) * (p / 100.0)
-    lo = int(k)
-    hi = min(len(s) - 1, lo + 1)
-    frac = k - lo
-    return s[lo] + (s[hi] - s[lo]) * frac
+        return s[0][0]
+    total_w = sum(max(1e-6, w) for _, w in s)
+    target = (max(0.0, min(100.0, p)) / 100.0) * total_w
+    acc_w = 0.0
+    prev_val = s[0][0]
+    prev_w = 0.0
+    for val, w in s:
+        w = max(1e-6, w)
+        mid = acc_w + w * 0.5
+        if mid >= target:
+            if acc_w == 0.0:
+                return val
+            span = max(1e-6, mid - prev_w)
+            frac = max(0.0, min(1.0, (target - prev_w) / span))
+            return prev_val + (val - prev_val) * frac
+        prev_val = val
+        prev_w = mid
+        acc_w += w
+    return s[-1][0]
 
 
 def _load_challenge_history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Load recent local scores with SR, object count, and skillset collections for data-driven challenge calibration."""
+    """Load recent local scores with recency weights, SR, object count, and skillset collections."""
     rows = conn.execute(
         """
-        SELECT s.md5, s.acc, s.nmiss, COALESCE(b.star_rating, 0.0) AS sr,
+        SELECT s.md5, s.date_utc, s.acc, s.nmiss, COALESCE(b.star_rating, 0.0) AS sr,
                COALESCE(b.total_objects, 0) AS total_objects
         FROM scores s
         JOIN beatmaps b ON b.md5 = s.md5
@@ -647,19 +660,160 @@ def _load_challenge_history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ).fetchall():
         col_map[cr["md5"]].add(cr["collection_name"])
 
+    ref_dt = parse_iso_dt(rows[0]["date_utc"])
     out: list[dict[str, Any]] = []
     for r in rows:
         objs = max(150, int(r["total_objects"] or 500))
         nmiss = max(0, int(r["nmiss"] or 0))
+        age_days = max(0.0, (ref_dt - parse_iso_dt(r["date_utc"])).total_seconds() / 86400.0)
+        if age_days <= 14.0:
+            w = 2.6
+        elif age_days <= 45.0:
+            w = 1.6
+        elif age_days <= 90.0:
+            w = 1.0
+        else:
+            w = 0.6
         out.append({
             "sr": float(r["sr"]),
             "acc": float(r["acc"]),
             "nmiss": nmiss,
             "objects": objs,
             "miss_per_1k": nmiss * 1000.0 / objs,
+            "weight": w,
             "collections": col_map.get(r["md5"], set()),
         })
     return out
+
+
+def _compute_workout_adaptation(
+    conn: sqlite3.Connection,
+    before_created_at: str,
+    challenge_mode: str = "auto",
+) -> dict[str, Any]:
+    """Compute adaptive difficulty step (-2..+1) from completion rate of recent previous workouts."""
+    mode = challenge_mode if challenge_mode in ("relaxed", "auto", "strict") else "auto"
+    if mode == "relaxed":
+        return {
+            "mode": "relaxed",
+            "step": -1,
+            "prev_rate": None,
+            "prev_played": 0,
+            "prev_completed": 0,
+            "label": "Мягкий режим (из настроек)",
+        }
+    if mode == "strict":
+        return {
+            "mode": "strict",
+            "step": 1,
+            "prev_rate": None,
+            "prev_played": 0,
+            "prev_completed": 0,
+            "label": "Жёсткий режим (из настроек)",
+        }
+
+    # Evaluate up to 4 recent workouts created BEFORE this workout
+    prev_rows = conn.execute(
+        """
+        SELECT workout_key, created_at, workout_json
+        FROM active_workouts
+        WHERE created_at < ?
+        ORDER BY created_at DESC
+        LIMIT 8
+        """,
+        (before_created_at,),
+    ).fetchall()
+
+    weighted_comp = 0.0
+    weighted_played = 0.0
+    raw_comp = 0
+    raw_played = 0
+    used_workouts = 0
+
+    for pr in prev_rows:
+        try:
+            pw = json.loads(pr["workout_json"])
+        except Exception:
+            continue
+        p_created = pr["created_at"]
+        maps = [m for ph in (pw.get("phases") or []) for m in (ph.get("maps") or [])]
+        md5s = [m["md5"] for m in maps if m.get("md5")]
+        if not md5s:
+            continue
+
+        # Fetch plays on these maps in the 24h window after that workout was created
+        try:
+            end_dt = (parse_iso_dt(p_created) + timedelta(hours=24)).isoformat()
+        except Exception:
+            end_dt = before_created_at
+        ph = ",".join("?" for _ in md5s)
+        sc_rows = conn.execute(
+            f"""
+            SELECT md5, acc, nmiss FROM scores
+            WHERE source = 'local' AND md5 IN ({ph}) AND date_utc >= ? AND date_utc <= ?
+            """,
+            (*md5s, p_created, end_dt),
+        ).fetchall()
+        by_md5: dict[str, list[tuple[float, int]]] = defaultdict(list)
+        for sr in sc_rows:
+            by_md5[sr["md5"]].append((float(sr["acc"] or 0.0), int(sr["nmiss"] or 0)))
+
+        w_played = 0
+        w_comp = 0
+        for m in maps:
+            atts = by_md5.get(m.get("md5") or "")
+            if not atts:
+                continue
+            w_played += 1
+            ch = m.get("challenge") or {}
+            t_acc = float(ch.get("target_acc") or 97.5)
+            t_miss = int(ch.get("max_misses") if ch.get("max_misses") is not None else 4)
+            if any(a >= t_acc and nm <= t_miss for a, nm in atts):
+                w_comp += 1
+
+        if w_played >= 3:
+            recency_w = 1.6 if used_workouts == 0 else (1.0 if used_workouts == 1 else 0.7)
+            weighted_played += w_played * recency_w
+            weighted_comp += w_comp * recency_w
+            raw_played += w_played
+            raw_comp += w_comp
+            used_workouts += 1
+            if used_workouts >= 3:
+                break
+
+    if raw_played < 3 or weighted_played <= 0:
+        return {
+            "mode": "auto",
+            "step": 0,
+            "prev_rate": None,
+            "prev_played": raw_played,
+            "prev_completed": raw_comp,
+            "label": "Авто · стандартный баланс (sightread)",
+        }
+
+    rate = weighted_comp / weighted_played
+    rate_pct = round(rate * 100.0)
+    if rate < 0.28:
+        step = -2
+        lbl = f"Авто · мягче (−2): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+    elif rate < 0.48:
+        step = -1
+        lbl = f"Авто · мягче (−1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+    elif rate > 0.82 and raw_played >= 5:
+        step = 1
+        lbl = f"Авто · выше (+1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+    else:
+        step = 0
+        lbl = f"Авто · оптимальный баланс ({rate_pct}% закрыто в прошлых тренировках)"
+
+    return {
+        "mode": "auto",
+        "step": step,
+        "prev_rate": rate_pct,
+        "prev_played": raw_played,
+        "prev_completed": raw_comp,
+        "label": lbl,
+    }
 
 
 def _build_map_challenge(
@@ -668,13 +822,16 @@ def _build_map_challenge(
     base_sr: float,
     history: list[dict[str, Any]],
     prev_best: dict[str, Any] | None = None,
+    adaptation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Calibrate per-map target accuracy & miss limit strictly from the player's own historical plays
-    in the matching skillset collection, SR band, and scaled to this map's exact object count."""
+    """Calibrate per-map target accuracy & miss limit from recency-weighted player history,
+    sightread/warmup realistic percentiles, object count, and adaptive feedback from previous workouts."""
     sr = float(m.get("star_rating") or base_sr)
     col = m.get("collection") or ""
     col_clean = col.lstrip("*")
     obj_cnt = max(150, int(m.get("total_objects") or 0) or int(round(float(m.get("duration_min") or 2.0) * 320)))
+    adapt = adaptation or {"mode": "auto", "step": 0, "label": "Авто · стандартный баланс"}
+    step = int(adapt.get("step") or 0)
 
     # Select best matching sample from player's own score history
     sample: list[dict[str, Any]] = []
@@ -701,60 +858,67 @@ def _build_map_challenge(
                 sample = s4
                 basis_scope = f"по {len(s4)} играм на {max(1.0, sr - 0.75):.1f}–{sr + 0.75:.1f}★"
 
-    # Phase percentiles:
-    # - warmup: comfortable clean pass (acc p55, miss rate p45)
-    # - core: strong performance target (acc p68, miss rate p35)
-    # - push: hold control on harder SR (acc p60, miss rate p42)
+    # Sightread- & cold-hand-calibrated percentiles (targeting ~55-70% completion on solid effort):
+    # - warmup: cold hands -> comfortable entry (acc p35 - 0.2%, miss p58, acc cap 98.8%)
+    # - core: solid sightread run (acc p48, miss p50)
+    # - push: hold control on harder maps (acc p40, miss p56)
     phase_cfg = {
-        "warmup": (55.0, 45.0, "clean_warmup"),
-        "core": (68.0, 35.0, "core_target"),
-        "push": (60.0, 42.0, "push_hold"),
+        "warmup": (35.0, 58.0, -0.20, 98.8, "clean_warmup"),
+        "core": (48.0, 50.0, 0.0, 99.1, "core_target"),
+        "push": (40.0, 56.0, -0.15, 98.6, "push_hold"),
     }
-    p_acc, p_miss, kind = phase_cfg.get(phase_id, (65.0, 38.0, "core_target"))
+    p_acc, p_miss, acc_bias, acc_cap, kind = phase_cfg.get(phase_id, (48.0, 50.0, 0.0, 99.1, "core_target"))
+
+    # Apply adaptive step (-2..+1) from past workouts / user strictness setting
+    acc_step_delta = step * 0.35
+    miss_mult = max(0.75, min(1.45, 1.0 - step * 0.18))
 
     if sample:
-        accs = [h["acc"] for h in sample]
-        rates = [h["miss_per_1k"] for h in sample]
-        med_acc = round(_percentile(accs, 50.0), 2)
-        med_rate = round(_percentile(rates, 50.0), 1)
-        raw_acc = _percentile(accs, p_acc)
-        raw_rate = _percentile(rates, p_miss)
-        target_acc = round(min(99.4, max(90.0, raw_acc)), 1)
+        acc_pairs = [(h["acc"], h["weight"]) for h in sample]
+        rate_pairs = [(h["miss_per_1k"], h["weight"]) for h in sample]
+        med_acc = round(_weighted_percentile(acc_pairs, 50.0), 2)
+        med_rate = round(_weighted_percentile(rate_pairs, 50.0), 1)
+        raw_acc = _weighted_percentile(acc_pairs, p_acc) + acc_bias + acc_step_delta
+        raw_rate = _weighted_percentile(rate_pairs, p_miss) * miss_mult
+        target_acc = round(min(acc_cap, max(90.0, raw_acc)), 1)
         expected_misses = raw_rate * (obj_cnt / 1000.0)
-        # Ensure warmup/core on very clean profiles don't become absurdly strict on long maps, yet stay meaningful
         max_misses = max(0, int(round(expected_misses)))
-        if phase_id == "warmup" and max_misses == 0 and med_rate >= 2.0:
+        if phase_id == "warmup" and max_misses == 0 and med_rate >= 1.5:
             max_misses = 1
-        elif phase_id == "push" and max_misses < 2 and sr >= base_sr + 0.2:
+        elif phase_id == "warmup" and max_misses < 2 and obj_cnt >= 450 and med_rate >= 3.5:
             max_misses = 2
-        basis = f"{basis_scope}: медиана {med_acc:.1f}% acc, ~{med_rate:.1f} миссов/1000 нот (в этой карте {obj_cnt} нот)"
+        elif phase_id == "push" and max_misses < 3 and sr >= base_sr + 0.25:
+            max_misses = 3
+        basis = f"{basis_scope}: медиана {med_acc:.1f}% acc, ~{med_rate:.1f} миссов/1000 нот (в карте {obj_cnt} нот)"
     else:
-        # Fallback for brand-new profiles with < 8 scores
         sr_diff = sr - base_sr
         med_acc = 96.5
-        med_rate = 5.5
-        target_acc = round(min(98.5, max(93.0, 96.8 - max(0.0, sr_diff) * 1.1)), 1)
-        max_misses = max(1, int(round(5.5 * (obj_cnt / 1000.0))))
+        med_rate = 6.0
+        target_acc = round(min(98.4, max(92.0, 96.2 - max(0.0, sr_diff) * 1.1 + acc_step_delta)), 1)
+        max_misses = max(1, int(round(6.0 * miss_mult * (obj_cnt / 1000.0))))
         basis = f"мало истории — стартовая оценка под {obj_cnt} нот"
 
     if prev_best:
         pb_acc = float(prev_best.get("acc") or 0.0)
         pb_miss = int(prev_best.get("nmiss") or 0)
         if phase_id == "core" and (pb_miss >= 2 or pb_acc < 98.5):
-            new_acc = round(min(99.4, max(target_acc, pb_acc + 0.2)), 1) if pb_acc >= target_acc - 0.1 else target_acc
+            new_acc = round(min(99.3, max(target_acc, pb_acc + 0.15)), 1) if pb_acc >= target_acc - 0.1 else target_acc
             new_miss = min(max_misses, max(0, pb_miss - 1)) if (pb_miss > 0 and pb_miss <= max_misses) else max_misses
             if new_acc != target_acc or new_miss != max_misses:
                 target_acc, max_misses = new_acc, new_miss
                 kind = "pb_beat"
-                basis += f" · скорректировано под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
+                basis += f" · под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
         elif phase_id == "warmup" and pb_acc >= target_acc and pb_miss <= max_misses:
-            target_acc = round(min(99.3, pb_acc + 0.1), 1)
+            target_acc = round(min(99.0, pb_acc + 0.1), 1)
             max_misses = min(max_misses, pb_miss)
 
     miss_txt = "FC (без миссов)" if max_misses == 0 else f"не более {max_misses} {'мисса' if max_misses == 1 else 'миссов'}"
     label = f"≥{target_acc:.1f}% · {miss_txt}"
     return {
-        "algo_ver": 2,
+        "algo_ver": 3,
+        "challenge_mode": adapt.get("mode", "auto"),
+        "adapt_step": step,
+        "adapt_label": adapt.get("label", ""),
         "target_acc": target_acc,
         "max_misses": max_misses,
         "label": label,
@@ -772,15 +936,23 @@ def _annotate_workout_progress(
     conn: sqlite3.Connection,
     workout: dict[str, Any],
     created_at: str,
+    workout_key: str | None = None,
 ) -> dict[str, Any]:
-    """Attach data-driven per-map challenges and evaluate played attempts (pending / attempted / completed)."""
+    """Attach adaptive data-driven per-map challenges and evaluate played attempts."""
     md5s = workout.get("md5s") or []
     attempts_by_md5: dict[str, list[dict[str, Any]]] = defaultdict(list)
     prev_best_by_md5: dict[str, dict[str, Any]] = {}
     bm_meta: dict[str, dict[str, Any]] = {}
 
+    wcfg = get_settings()["workout"]
+    challenge_mode = wcfg.get("challenge_mode") or "auto"
     base_sr = float(workout.get("base_sr") or 6.0)
     history: list[dict[str, Any]] | None = None
+
+    adaptation = workout.get("adaptation")
+    if not isinstance(adaptation, dict) or adaptation.get("mode") != challenge_mode:
+        adaptation = _compute_workout_adaptation(conn, created_at, challenge_mode=challenge_mode)
+        workout["adaptation"] = adaptation
 
     if md5s:
         ph = ",".join("?" for _ in md5s)
@@ -855,6 +1027,7 @@ def _annotate_workout_progress(
 
     completed = 0
     played_cnt = 0
+    challenges_changed = False
     for ph_obj in workout.get("phases") or []:
         ph_id = ph_obj.get("id") or "core"
         for m in ph_obj.get("maps") or []:
@@ -867,13 +1040,16 @@ def _annotate_workout_progress(
                 if meta.get("total_objects"):
                     m["total_objects"] = meta["total_objects"]
 
-            # Compute data-driven v2 challenge (automatically upgrades any cached v1 template challenge)
+            # Compute data-driven v3 adaptive challenge (recomputes if mode changed or upgraded from v1/v2)
             ch = m.get("challenge")
-            if not ch or ch.get("algo_ver") != 2:
+            if not ch or ch.get("algo_ver") != 3 or ch.get("challenge_mode") != challenge_mode:
                 if history is None:
                     history = _load_challenge_history(conn)
-                ch = _build_map_challenge(ph_id, m, base_sr, history, prev_best_by_md5.get(m["md5"]))
+                ch = _build_map_challenge(
+                    ph_id, m, base_sr, history, prev_best_by_md5.get(m["md5"]), adaptation=adaptation
+                )
                 m["challenge"] = ch
+                challenges_changed = True
 
             t_acc = float(ch["target_acc"])
             max_m = int(ch["max_misses"])
@@ -915,13 +1091,22 @@ def _annotate_workout_progress(
     workout["completed_maps"] = completed
     workout["played_maps"] = played_cnt
     workout["created_at"] = created_at
-    wcfg = get_settings()["workout"]
     workout["export_collection_name"] = wcfg.get("export_collection_name") or "*coach/today"
     workout["highlight"] = {
         "warn_ar_below": wcfg.get("warn_ar_below"),
         "warn_cs_above": wcfg.get("warn_cs_above"),
         "warn_cs_below": wcfg.get("warn_cs_below"),
     }
+    # Persist upgraded challenges & adaptation back into active_workouts so future workouts can evaluate our completion rate
+    if challenges_changed and workout_key:
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE active_workouts SET workout_json = ? WHERE workout_key = ?",
+                    (json.dumps(workout, ensure_ascii=False), workout_key),
+                )
+        except Exception:
+            pass
     return workout
 
 
@@ -949,12 +1134,13 @@ def get_or_create_workout(
         if row:
             try:
                 saved = json.loads(row["workout_json"])
-                return _annotate_workout_progress(conn, saved, row["created_at"])
+                return _annotate_workout_progress(conn, saved, row["created_at"], workout_key=wkey)
             except Exception:
                 pass
 
     workout = generate_workout(conn, goal=goal, duration_min=dur, seed=seed)
     now_utc = datetime.now(timezone.utc).isoformat()
+    annotated = _annotate_workout_progress(conn, workout, now_utc, workout_key=None)
     if seed is None:
         with conn:
             conn.execute(
@@ -962,9 +1148,9 @@ def get_or_create_workout(
                 INSERT OR REPLACE INTO active_workouts (workout_key, created_at, workout_json)
                 VALUES (?, ?, ?)
                 """,
-                (wkey, now_utc, json.dumps(workout, ensure_ascii=False)),
+                (wkey, now_utc, json.dumps(annotated, ensure_ascii=False)),
             )
-    return _annotate_workout_progress(conn, workout, now_utc)
+    return annotated
 
 
 def export_collection_to_realm(

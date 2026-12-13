@@ -215,5 +215,24 @@ def test_workout_persistence_and_played_tracking(tmp_path: Path):
         w3 = coach_engine.get_or_create_workout(conn, goal="streams_push", duration_min=45, refresh=True)
         assert w3["total_maps"] >= 6
         assert w3["md5s"] != w1["md5s"]
+
+        # Adaptive feedback test: simulate a previous workout where 0/4 played maps met their target -> step <= -1
+        past_ts = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        past_wo = coach_engine.generate_workout(conn, goal="streams_push", duration_min=45, seed=55)
+        past_wo = coach_engine._annotate_workout_progress(conn, past_wo, past_ts)
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO active_workouts (workout_key, created_at, workout_json) VALUES (?, ?, ?)",
+                ("past-fail-wo", past_ts, json.dumps(past_wo, ensure_ascii=False)),
+            )
+            for idx_m, m_md5 in enumerate(past_wo["md5s"][:4]):
+                conn.execute(
+                    "INSERT INTO scores (score_id, date_utc, md5, acc, grade, nmiss, source) VALUES (?, ?, ?, ?, ?, ?, 'local')",
+                    (f"past-fail-sc-{idx_m}", (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(), m_md5, 89.0, "C", 25),
+                )
+        adapt = coach_engine._compute_workout_adaptation(conn, datetime.now(timezone.utc).isoformat(), challenge_mode="auto")
+        assert adapt["step"] <= -1
+        assert adapt["prev_played"] >= 4
+        assert adapt["prev_completed"] == 0
     finally:
         conn.close()
