@@ -66,6 +66,30 @@ def test_synthetic_replay_ur_and_miss_classification():
     assert len(res["error_events"]) == 2
 
 
+def test_exact_osu_ur_without_percentile_trimming():
+    """UR must use exact osu! population std (10 * std, ddof=0) across all hits without trimming edge 100s."""
+    import numpy as np
+
+    # 100 notes: 98 hits at ±5ms, plus 2 real edge 100s at +35ms and -35ms
+    offsets = ([5.0, -5.0] * 49) + [35.0, -35.0]
+    objs = [
+        {"t": 1000.0 + i * 250.0, "x": 200.0, "y": 200.0, "is_slider": False, "pattern": "jump"}
+        for i in range(len(offsets))
+    ]
+    bm_data = {"cs": 4.0, "od": 9.0, "ar": 9.0, "radius": 36.48, "stack_leniency": 0.7, "objects": objs}
+    frames = [(0.0, 200.0, 200.0, 0)]
+    for o, off in zip(objs, offsets):
+        frames.append((o["t"] + off - 10.0, 200.0, 200.0, 0))
+        frames.append((o["t"] + off, 200.0, 200.0, 5))
+        frames.append((o["t"] + off + 15.0, 200.0, 200.0, 0))
+
+    res = replay_analyzer.analyze_replay_data(bm_data, frames, clock_rate=1.0)
+    expected_ur = round(10.0 * float(np.std(np.array(offsets, dtype=np.float64))), 2)
+    assert res["ok"] is True
+    assert res["ur"] == expected_ur
+    assert res["ur_jumps"] == expected_ur
+
+
 def test_pixel_edge_miss_and_no_stream_click_stealing():
     """Verify exact osu! radius catches 1.005*R edge misses and never cascades by stealing the next stream click."""
     R = 36.48

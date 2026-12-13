@@ -559,25 +559,17 @@ def analyze_replay_data(
         return {"ok": False, "reason": "too_few_hits"}
 
     err_np = np.array(hit_errors_rt, dtype=np.float64)
-    # Trim extreme 1% outlier artifacts when computing UR
-    lo_q, hi_q = np.percentile(err_np, [0.5, 99.5])
-    trimmed = err_np[(err_np >= lo_q) & (err_np <= hi_q)]
-    if len(trimmed) < 10:
-        trimmed = err_np
-
-    std_ms = float(np.std(trimmed))
+    # Exact osu! Unstable Rate formula: 10 * population std (ddof=0) across all matched hits
+    std_ms = float(np.std(err_np))
     ur = round(10.0 * std_ms, 2)
-    mean_off = round(float(np.mean(trimmed)), 2)
-    med_off = round(float(np.median(trimmed)), 2)
+    mean_off = round(float(np.mean(err_np)), 2)
+    med_off = round(float(np.median(err_np)), 2)
 
     def pat_ur(key: str) -> float | None:
         arr = pat_errors[key]
         if len(arr) < 12:
             return None
-        a = np.array(arr, dtype=np.float64)
-        q1, q2 = np.percentile(a, [1, 99])
-        t = a[(a >= q1) & (a <= q2)]
-        return round(10.0 * float(np.std(t if len(t) >= 8 else a)), 2)
+        return round(10.0 * float(np.std(np.array(arr, dtype=np.float64))), 2)
 
     # Nerve index: first 70% vs last 20% of beatmap objects
     cut_early = int(n_obj * 0.70)
