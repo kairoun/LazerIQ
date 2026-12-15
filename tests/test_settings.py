@@ -249,10 +249,13 @@ def test_windows_data_dir_tray_icon_and_share_copy(tmp_path: Path, monkeypatch):
     platform_utils.copy_file_share_read(src, dst)
     assert dst.read_bytes() == payload
 
-    # Tray icon loads cleanly via Pillow (RGBA 64x64)
+    # Tray icon loads cleanly via Pillow (RGBA 64x64) and converts to SNI ARGB32 pixmap
     img = tray.load_tray_image()
     assert img.mode == "RGBA"
     assert img.size[0] <= 64 and img.size[1] <= 64
+    pm = tray._image_to_sni_pixmap(img)
+    assert pm[0] == img.size[0] and pm[1] == img.size[1]
+    assert len(pm[2]) == img.size[0] * img.size[1] * 4
 
     # Packaged Windows data dir resolves to %LOCALAPPDATA%\LAZERIQ\data
     monkeypatch.delenv("OSU_COACH_DATA_DIR", raising=False)

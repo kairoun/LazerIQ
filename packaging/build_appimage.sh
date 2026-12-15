@@ -41,7 +41,8 @@ echo "==> Installing Python runtime dependencies..."
   "numpy>=2.0.0" \
   "rosu-pp-py>=4.0.0" \
   "pystray>=0.19.5" \
-  "pillow>=10.0.0"
+  "pillow>=10.0.0" \
+  "dbus-next>=0.2.3"
 
 # Trim caches & test suites inside bundled Python to keep AppImage lean
 find "${APPDIR}/usr/python" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
