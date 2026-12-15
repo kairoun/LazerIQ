@@ -15,77 +15,106 @@ def _safe_avg(vals: list[float]) -> float | None:
     return round(sum(vals) / len(vals), 2)
 
 
+def _fit_sr_linear(
+    pts: list[tuple[float, float]],
+    default_slope: float,
+    default_intercept: float,
+    slope_lo: float,
+    slope_hi: float,
+) -> tuple[float, float]:
+    """Fit bounded linear baseline y = a * SR + b for SR-adjusted fatigue comparison."""
+    if len(pts) < 12:
+        return default_slope, default_intercept
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    den = sum((x - mx) ** 2 for x, _ in pts)
+    if den < 1e-6:
+        return default_slope, my - default_slope * mx
+    num = sum((x - mx) * (y - my) for x, y in pts)
+    a = max(slope_lo, min(slope_hi, num / den))
+    return a, my - a * mx
+
+
 def _derive_peak_window_from_curve(
     fatigue_curve: list[dict[str, Any]],
     sessions_analyzed: int = 0,
 ) -> dict[str, Any]:
-    """Derive personal warmup_end and peak_end (in minutes) from real session fatigue buckets.
+    """Derive personal warmup_end and peak_end (in pure gameplay minutes) from session fatigue buckets.
 
-    Scores each populated bucket using a balanced performance composite:
-    Accuracy (primary) + low misses/play + S-rank rate (with UR only as minor tie-breaker).
+    Uses SR-normalized accuracy & miss residuals + UR stability with Bayesian shrinkage
+    so easy warmup maps and tiny tail buckets on short windows (e.g. 7d) cannot skew the peak.
     """
-    valid = [b for b in fatigue_curve if int(b.get("plays") or 0) >= 4 and b.get("avg_acc") is not None]
+    valid = [b for b in fatigue_curve if int(b.get("plays") or 0) >= 6 and b.get("avg_acc") is not None]
     if len(valid) < 2 or sessions_analyzed < 3:
         return {
-            "warmup_end": 30,
-            "peak_end": 90,
-            "scale_max": 120,
+            "warmup_end": 15,
+            "peak_end": 55,
+            "scale_max": 90,
             "source": "fallback",
             "sessions_analyzed": sessions_analyzed,
             "peak_bucket": None,
             "peak_acc": None,
             "peak_misses": None,
-            "reason": "Недостаточно длинных сессий — используются стандартные границы (0–30м / 30–90м / 90м+)",
+            "reason": "Недостаточно длинных сессий — используются стандартные границы чистого геймплея (0–15м / 15–55м / 55м+)",
         }
 
-    accs = [float(b["avg_acc"]) for b in valid]
-    acc_mean = sum(accs) / len(accs)
-    srs = [float(b["avg_sr"]) for b in valid if b.get("avg_sr") is not None]
-    sr_mean = sum(srs) / len(srs) if srs else None
-    misses_vals = [float(b["avg_misses"]) for b in valid if b.get("avg_misses") is not None]
-    miss_mean = sum(misses_vals) / len(misses_vals) if misses_vals else 0.0
-    srates = [float(b["s_rate"]) for b in valid if b.get("s_rate") is not None]
-    s_mean = sum(srates) / len(srates) if srates else 0.0
+    # Weighted means for UR and SR across populated buckets
+    tot_n_sr = sum(int(b["plays"]) for b in valid if b.get("avg_sr") is not None)
+    sr_mean = (
+        sum(float(b["avg_sr"]) * int(b["plays"]) for b in valid if b.get("avg_sr") is not None) / tot_n_sr
+        if tot_n_sr > 0
+        else None
+    )
     urs = [float(b["avg_ur"]) for b in valid if b.get("avg_ur") is not None]
-    ur_mean = sum(urs) / len(urs) if urs else None
+    ur_mean = (sum(urs) / len(urs)) if urs else None
 
-    # SR-adjusted performance score: high accuracy & low misses on HARDER maps beats easy warmup maps
-    scored: list[tuple[float, dict[str, Any]]] = []
+    scored: list[tuple[float, dict[str, Any], bool]] = []
     for b in valid:
-        score = (float(b["avg_acc"]) - acc_mean) * 2.2
-        if sr_mean is not None and b.get("avg_sr") is not None:
-            score += (float(b["avg_sr"]) - sr_mean) * 2.8
-        if b.get("avg_misses") is not None:
-            score += (miss_mean - float(b["avg_misses"])) * 0.25
-        if b.get("s_rate") is not None:
-            score += (float(b["s_rate"]) - s_mean) * 0.03
-        if ur_mean is not None and b.get("avg_ur") is not None:
-            score += (ur_mean - float(b["avg_ur"])) * 0.14
-        scored.append((score, b))
+        n = int(b.get("plays") or 0)
+        nsess = int(b.get("sessions") or sessions_analyzed)
+        acc_res = float(b.get("acc_vs_sr") or 0.0)
+        miss_res = float(b.get("misses_vs_sr") or 0.0)
+        ur_imp = (ur_mean - float(b["avg_ur"])) * 0.08 if (ur_mean is not None and b.get("avg_ur") is not None) else 0.0
+        sr_bonus = (float(b["avg_sr"]) - sr_mean) * 0.55 if (sr_mean is not None and b.get("avg_sr") is not None) else 0.0
+        raw_sc = acc_res * 1.5 + miss_res * 0.14 + ur_imp + sr_bonus
+        # Empirical Bayes shrinkage damps tiny tail buckets (e.g. 8 plays at 70m+ on 7d)
+        conf = n / (n + 14.0)
+        sc = raw_sc * conf
+        eligible = n >= 10 and nsess >= 2
+        scored.append((sc, b, eligible))
 
-    best_score, best_b = max(scored, key=lambda x: x[0])
-    best_lo = int(best_b.get("lo_min") or 0)
-    best_hi = best_b.get("hi_min")
+    elig_scored = [(sc, b) for sc, b, ok in scored if ok]
+    pool = elig_scored if elig_scored else [(sc, b) for sc, b, _ in scored]
 
-    # Warmup ends when player enters their strong zone (within 0.75 pts of peak)
-    strong_buckets = [b for sc, b in scored if sc >= best_score - 0.75]
+    # Prefer warmed-up buckets (lo_min >= 10) whenever at least one holds solid form
+    warmed = [(sc, b) for sc, b in pool if int(b.get("lo_min") or 0) >= 10 and sc > -0.15]
+    best_score, best_b = max(warmed or pool, key=lambda x: x[0])
+
+    # Strong zone: contiguous buckets around peak that stay within 0.45 pts of peak (and above fatigue)
+    pool_sorted = sorted(pool, key=lambda x: int(x[1].get("lo_min") or 0))
+    best_pos = next((i for i, (_, b) in enumerate(pool_sorted) if b is best_b), 0)
+    thr = max(best_score - 0.45, -0.15)
+    lo_idx = best_pos
+    while lo_idx > 0 and pool_sorted[lo_idx - 1][0] >= thr and int(pool_sorted[lo_idx - 1][1].get("lo_min") or 0) >= 10:
+        lo_idx -= 1
+    hi_idx = best_pos
+    while hi_idx + 1 < len(pool_sorted) and pool_sorted[hi_idx + 1][0] >= thr:
+        hi_idx += 1
+    strong_buckets = [b for _, b in pool_sorted[lo_idx : hi_idx + 1]]
+
     first_strong_lo = min(int(b.get("lo_min") or 0) for b in strong_buckets)
-    if first_strong_lo == 0:
-        warmup_end = 15
-    else:
-        warmup_end = max(15, min(60, first_strong_lo))
+    warmup_end = max(10, min(30, first_strong_lo if first_strong_lo > 0 else 10))
 
-    # Peak ends at the upper bound of the last strong bucket (capped sensibly if open-ended)
     last_strong_hi = 0
     for b in strong_buckets:
         hi = b.get("hi_min")
         if hi is None:
-            last_strong_hi = max(last_strong_hi, 120)
+            last_strong_hi = max(last_strong_hi, 80)
         else:
             last_strong_hi = max(last_strong_hi, int(hi))
 
-    peak_end = max(warmup_end + 30, min(120, last_strong_hi or (int(best_hi) if best_hi else 90)))
-    scale_max = max(120, peak_end + 30)
+    peak_end = max(warmup_end + 20, min(90, last_strong_hi or 45))
+    scale_max = max(90, peak_end + 25)
     peak_label = (best_b.get("bucket") or "").split(" ")[0]
 
     return {
@@ -98,7 +127,7 @@ def _derive_peak_window_from_curve(
         "peak_acc": best_b.get("avg_acc"),
         "peak_sr": best_b.get("avg_sr"),
         "peak_misses": best_b.get("avg_misses"),
-        "reason": f"Рассчитано по {sessions_analyzed} сессиям (пик: {peak_label}, {best_b.get('avg_acc')}% на {best_b.get('avg_sr')} SR)",
+        "reason": f"Рассчитано по {sessions_analyzed} сессиям чистого геймплея (пик: {peak_label}, {best_b.get('avg_acc')}% на {best_b.get('avg_sr')} SR)",
     }
 
 
@@ -359,20 +388,48 @@ def get_overview(
     form_items.sort(key=lambda x: (x["recent"]["plays"], x["total_plays"]), reverse=True)
     neglected.sort(key=lambda x: x["days_idle"], reverse=True)
 
-    # Session fatigue curve within selected window (measured by cumulative active gameplay minutes, not AFK time)
+    # Session fatigue curve within selected window (pure active gameplay minutes + SR-expected baselines)
     valid_sids = {
         int(r["session_id"])
         for r in conn.execute("SELECT session_id FROM sessions WHERE plays_count >= 4")
     }
     buckets = [
-        ("0–15м (разминка)", 0, 15),
-        ("15–30м (вход)", 15, 30),
-        ("30–60м (пик)", 30, 60),
-        ("60–90м (нагрузка)", 60, 90),
-        ("90м+ (усталость)", 90, 9999),
+        ("0–10м (разминка)", 0, 10),
+        ("10–25м (вход)", 10, 25),
+        ("25–45м (пик)", 25, 45),
+        ("45–70м (нагрузка)", 45, 70),
+        ("70м+ (усталость)", 70, 9999),
     ]
-    b_data: dict[str, dict[str, list[float]]] = {
-        lbl: {"acc": [], "ur": [], "sr": [], "s": [], "miss": []} for lbl, _, _ in buckets
+    # Fit player's own expected accuracy & miss count vs SR inside the selected window (fallback to all-time if small)
+    win_sr_rows = [
+        r for r in rows
+        if r["session_id"] is not None
+        and int(r["session_id"]) in valid_sids
+        and start_iso <= r["date_utc"] <= end_iso
+        and float(r["sr"] or 0.0) >= 2.0
+    ]
+    fit_src = win_sr_rows if len(win_sr_rows) >= 50 else [
+        r for r in rows
+        if r["session_id"] is not None and int(r["session_id"]) in valid_sids and float(r["sr"] or 0.0) >= 2.0
+    ]
+    acc_slope, acc_int = _fit_sr_linear(
+        [(float(r["sr"]), float(r["acc"])) for r in fit_src],
+        default_slope=-0.65,
+        default_intercept=100.8,
+        slope_lo=-3.5,
+        slope_hi=-0.25,
+    )
+    miss_slope, miss_int = _fit_sr_linear(
+        [(float(r["sr"]), min(40.0, float(r["nmiss"] or 0))) for r in fit_src],
+        default_slope=4.5,
+        default_intercept=-20.0,
+        slope_lo=0.5,
+        slope_hi=12.0,
+    )
+
+    b_data: dict[str, dict[str, Any]] = {
+        lbl: {"acc": [], "ur": [], "sr": [], "s": [], "miss": [], "acc_res": [], "miss_res": [], "sids": set()}
+        for lbl, _, _ in buckets
     }
     used_sessions: set[int] = set()
     cum_play_min: dict[int, float] = defaultdict(float)
@@ -386,14 +443,22 @@ def get_overview(
         if not (start_iso <= r["date_utc"] <= end_iso):
             continue
         used_sessions.add(sid_i)
+        sr_v = float(r["sr"] or 0.0)
+        acc_v = float(r["acc"])
+        miss_v = float(r["nmiss"] or 0)
         for lbl, lo, hi in buckets:
             if lo <= mins < hi:
-                b_data[lbl]["acc"].append(float(r["acc"]))
-                b_data[lbl]["sr"].append(float(r["sr"]))
-                b_data[lbl]["s"].append(1.0 if int(r["rank_int"] or 0) >= 4 else 0.0)
-                b_data[lbl]["miss"].append(float(r["nmiss"] or 0))
+                bd = b_data[lbl]
+                bd["sids"].add(sid_i)
+                bd["acc"].append(acc_v)
+                bd["sr"].append(sr_v)
+                bd["s"].append(1.0 if int(r["rank_int"] or 0) >= 4 else 0.0)
+                bd["miss"].append(miss_v)
+                if sr_v >= 2.0:
+                    bd["acc_res"].append(acc_v - (acc_slope * sr_v + acc_int))
+                    bd["miss_res"].append((miss_slope * sr_v + miss_int) - min(40.0, miss_v))
                 if r["ur"] is not None and 25 <= float(r["ur"]) <= 300:
-                    b_data[lbl]["ur"].append(float(r["ur"]))
+                    bd["ur"].append(float(r["ur"]))
                 break
 
     fatigue_curve = []
@@ -405,10 +470,13 @@ def get_overview(
             "lo_min": lo,
             "hi_min": hi if hi < 9000 else None,
             "plays": n,
+            "sessions": len(d["sids"]),
             "avg_acc": _safe_avg(d["acc"]),
             "avg_ur": _safe_avg(d["ur"]),
             "avg_sr": _safe_avg(d["sr"]),
             "avg_misses": _safe_avg(d["miss"]),
+            "acc_vs_sr": _safe_avg(d["acc_res"]),
+            "misses_vs_sr": _safe_avg(d["miss_res"]),
             "s_rate": round(100.0 * sum(d["s"]) / n, 1) if n else None,
         })
 

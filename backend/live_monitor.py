@@ -83,11 +83,11 @@ class LiveMonitor:
         self.auto_sync_seq: int = 0
         self.last_synced_score: dict[str, Any] | None = None
 
-        # Historical personal peak window (minutes) — computed dynamically from DB sessions
+        # Historical personal peak window (pure gameplay minutes) — computed dynamically from DB sessions
         self.peak_window: dict[str, Any] = {
-            "warmup_end": 30,
-            "peak_end": 90,
-            "scale_max": 120,
+            "warmup_end": 15,
+            "peak_end": 55,
+            "scale_max": 90,
             "source": "fallback",
             "sessions_analyzed": 0,
             "peak_bucket": None,

@@ -628,6 +628,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
     legEl.innerHTML = `
       <span><i class="swatch" style="background:#82c44c"></i>Точность %</span>
       <span><i class="swatch" style="background:${secColor}"></i>${useUr ? "Средний UR (ниже — стабильнее)" : "Среднее число миссов на карту (ниже — чище)"}</span>
+      <span class="fl-note">Ось X — минуты чистого геймплея (без меню и пауз)</span>
     `;
   }
 
@@ -640,10 +641,14 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
     rect.addEventListener("mouseenter", ev => {
       accPtsEls?.[idx]?.setAttribute("r", "8.4");
       secPtsEls?.[idx]?.setAttribute("r", "8.4");
+      const srDeltaHtml = b.acc_vs_sr != null
+        ? `<div class="ct-row"><span>Точность к норме SR</span><strong style="color:${b.acc_vs_sr >= 0 ? "#82c44c" : "#de6e6e"}">${b.acc_vs_sr >= 0 ? "+" : ""}${b.acc_vs_sr.toFixed(2)}%</strong></div>`
+        : "";
       const html = `
         <div class="ct-title">${esc(b.bucket)}</div>
-        <div class="ct-row"><span>Сыграно карт</span><strong>${b.plays}</strong></div>
+        <div class="ct-row"><span>Сыграно карт</span><strong>${b.plays}${b.sessions ? ` (${b.sessions} сесс.)` : ""}</strong></div>
         <div class="ct-row"><span>Точность</span><strong style="color:#82c44c">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
+        ${srDeltaHtml}
         <div class="ct-row"><span>Миссов / карту</span><strong style="color:#de6e6e">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
         <div class="ct-row"><span>S-рангов</span><strong>${b.s_rate != null ? b.s_rate + "%" : "—"}</strong></div>
         <div class="ct-row"><span>Средний SR</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
