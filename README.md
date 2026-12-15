@@ -86,9 +86,18 @@
 
 ---
 
-## Быстрый старт (Linux)
+## Быстрый старт (Windows 10/11 и Linux)
 
-### Вариант 1: Готовый AppImage (рекомендуется)
+### Windows 10/11 (рекомендуется)
+Не требует установленных Python или .NET — всё уже внутри.
+
+1. Скачай из раздела [**Releases**](https://github.com/kairoun/LazerIQ/releases):
+   - **`LAZERIQ-*-win64-setup.exe`** — установщик без прав администратора (ставит в `%LOCALAPPDATA%\Programs\LAZERIQ`, добавляет ярлык и опциональный автозапуск);
+   - либо **`LAZERIQ-*-win64-portable.zip`** — распакуй в любую папку и запусти `LAZERIQ.exe`.
+2. LAZERIQ тихо запустит сервер, появится иконка в системном трее (Открыть / Перезапустить / Выход) и сам откроет интерфейс в браузере.
+3. При первом запуске проведёт короткое обучение, а при обновлении на новую версию сам аккуратно остановит старый экземпляр. Все данные хранятся в `%LOCALAPPDATA%\LAZERIQ\`.
+
+### Linux: Готовый AppImage (рекомендуется)
 Не требует установленных Python или .NET SDK — всё уже внутри одного файла.
 
 1. Скачай последний `LAZERIQ-*-x86_64.AppImage` из раздела [**Releases**](https://github.com/kairoun/LazerIQ/releases).
@@ -99,11 +108,11 @@ chmod +x LAZERIQ-*-x86_64.AppImage
 ./LAZERIQ-*-x86_64.AppImage
 ```
 
-LAZERIQ запустит локальный сервер и сам откроет интерфейс в браузере (для фонового запуска без открытия браузера передай флаг `--headless`). Все данные и настройки сохраняются в `~/.local/share/lazeriq/`.
+LAZERIQ запустит локальный сервер, добавит иконку в системный трей (где поддерживается) и откроет интерфейс в браузере (флаг `--headless` — фоновый запуск без открытия браузера, `--no-tray` — без трея). При запуске новой версии AppImage старый экземпляр и `osu-coach.service` обновляются автоматически. Все данные и настройки сохраняются в `~/.local/share/lazeriq/`.
 
-### Вариант 2: Из исходников
+### Из исходников
 
-**Требования:** Linux с `osu!lazer`, Python 3.11+, .NET SDK 10.
+**Требования:** Linux или Windows 10/11 с `osu!lazer`, Python 3.11+, .NET SDK 10.
 
 ```bash
 git clone https://github.com/kairoun/LazerIQ.git
@@ -112,10 +121,14 @@ cd LazerIQ
 ./run.sh
 ```
 
-Собрать свой локальный AppImage из исходников:
+Собрать пакеты локально из исходников:
 
 ```bash
-./packaging/build_appimage.sh v1.0.0
+# Linux AppImage
+./packaging/build_appimage.sh v1.1.0
+
+# Windows Portable ZIP + Setup EXE (в PowerShell)
+.\packaging\build_windows.ps1 -Version v1.1.0
 ```
 
 После запуска открой в браузере: **http://127.0.0.1:8765**

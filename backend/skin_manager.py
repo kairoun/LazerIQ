@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import DATA_DIR, REALM_BRIDGE_BIN
+from .platform_utils import copy_file_share_read, popen_hidden_kwargs
 from .settings import get_client_realm_path, get_osu_files_dir
 
 CUSTOM_SKINS_DIR = DATA_DIR / "skins"
@@ -134,12 +135,13 @@ def refresh_lazer_skins_cache() -> list[dict[str, Any]]:
         tmp = Path(tmpdir)
         rcopy = tmp / "client.realm"
         out_json = tmp / "skins.json"
-        shutil.copy2(realm_path, rcopy)
+        copy_file_share_read(realm_path, rcopy)
         proc = subprocess.run(
             [str(REALM_BRIDGE_BIN), "list-skins", str(rcopy), str(out_json)],
             capture_output=True,
             text=True,
             timeout=25,
+            **popen_hidden_kwargs(),
         )
         if proc.returncode != 0 or not out_json.exists():
             return []

@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import sys
 import threading
 import urllib.parse
 import urllib.request
@@ -18,13 +19,16 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def resolve_data_dir() -> Path:
-    """Use writable XDG data dir when running inside a read-only AppImage, or ./data in source mode."""
+    """Use writable per-user data dir when packaged (AppImage / Windows), or ./data in source mode."""
     env_data = os.environ.get("OSU_COACH_DATA_DIR") or os.environ.get("LAZERIQ_DATA_DIR")
     if env_data:
         return Path(env_data).expanduser()
     if os.environ.get("APPIMAGE"):
         xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
         return xdg_data / "lazeriq" / "data"
+    if sys.platform == "win32" and (os.environ.get("LAZERIQ_PACKAGED") == "1" or getattr(sys, "frozen", False)):
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return local_app / "LAZERIQ" / "data"
     return PROJECT_ROOT / "data"
 
 
@@ -37,20 +41,29 @@ _CACHE: dict[str, Any] | None = None
 
 
 def detect_osu_dir() -> str:
-    """Auto-detect osu!lazer data directory across standard Linux / Flatpak / macOS / Windows locations."""
+    """Auto-detect osu!lazer data directory across standard Windows / Linux / Flatpak / macOS locations."""
     candidates: list[Path] = []
     env_dir = os.environ.get("OSU_LAZER_DIR")
     if env_dir:
         candidates.append(Path(env_dir).expanduser())
     home = Path.home()
-    candidates.extend([
-        home / ".local" / "share" / "osu",
-        home / ".var" / "app" / "sh.ppy.osu" / "data" / "osu",
-        home / "Library" / "Application Support" / "osu",
-    ])
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.append(Path(appdata) / "osu")
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        if appdata:
+            candidates.append(Path(appdata) / "osu")
+        candidates.append(home / "AppData" / "Roaming" / "osu")
+        if local_appdata:
+            candidates.append(Path(local_appdata) / "osu")
+    else:
+        candidates.extend([
+            home / ".local" / "share" / "osu",
+            home / ".var" / "app" / "sh.ppy.osu" / "data" / "osu",
+            home / "Library" / "Application Support" / "osu",
+        ])
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            candidates.append(Path(appdata) / "osu")
 
     for p in candidates:
         if (p / "client.realm").exists():
@@ -58,6 +71,9 @@ def detect_osu_dir() -> str:
     for p in candidates:
         if p.exists():
             return str(p)
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        return str((Path(appdata) / "osu") if appdata else (home / "AppData" / "Roaming" / "osu"))
     return str(home / ".local" / "share" / "osu")
 
 
@@ -67,15 +83,23 @@ _DESKTOP_PLACEHOLDERS = {"%u", "%U", "%f", "%F", "%i", "%c", "%k"}
 
 def parse_launcher_command(cmd_str: str) -> tuple[dict[str, str], list[str], str | None]:
     """Parse a launcher command that may contain leading `/usr/bin/env`, `KEY=VALUE` env vars,
-    `~` home paths, or `.desktop` Exec placeholders (%u/%f).
+    `~` home paths, Windows backslash paths, or `.desktop` Exec placeholders (%u/%f).
 
-    Returns (extra_env, argv_without_resolved_exe_replaced, resolved_exe_path_or_none).
+    Returns (extra_env, argv, resolved_exe_path_or_none).
     """
     raw = (cmd_str or "").strip()
     if not raw:
         return {}, [], None
+    if raw.lower() == "auto" and sys.platform == "win32":
+        return {}, ["auto"], "auto"
+    # Direct existing file path (important on Windows when path contains spaces without quotes!)
+    expanded_whole = os.path.expanduser(raw.strip('"').strip("'"))
+    if os.path.isfile(expanded_whole):
+        return {}, [expanded_whole], expanded_whole
     try:
-        tokens = shlex.split(raw)
+        tokens = shlex.split(raw, posix=(sys.platform != "win32"))
+        if sys.platform == "win32":
+            tokens = [t.strip('"').strip("'") for t in tokens]
     except ValueError:
         tokens = raw.split()
 
@@ -229,8 +253,31 @@ def _detect_launcher_from_desktop_files() -> str | None:
     return candidates[0][1]
 
 
+def _detect_windows_osu_launcher() -> str:
+    """Auto-detect osu!lazer executable on Windows 10/11 (falling back to native URI/file 'auto' handler)."""
+    home = Path.home()
+    local_app = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+    prog_files = Path(os.environ.get("PROGRAMFILES") or r"C:\Program Files")
+    candidates = [
+        local_app / "osulazer" / "current" / "osu!.exe",
+        local_app / "osulazer" / "osu!.exe",
+        prog_files / "osu!lazer" / "osu!.exe",
+        prog_files / "osu!" / "osu!.exe",
+    ]
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+    found = shutil.which("osu!.exe")
+    if found and "lazer" in found.lower():
+        return found
+    return "auto"
+
+
 def detect_osu_launcher() -> str:
     """Auto-detect command or executable used to open native osu!lazer (never osu!stable/wine)."""
+    if sys.platform == "win32":
+        return _detect_windows_osu_launcher()
+
     # 1. Running native osu!lazer process (exact AppImage / binary path)
     from_proc = _detect_launcher_from_proc()
     if from_proc:
@@ -610,9 +657,10 @@ def validate_environment(settings: dict[str, Any] | None = None) -> dict[str, An
 
     launcher_cmd = str(cfg["paths"]["osu_launcher"] or "").strip()
     _, _, resolved_bin = parse_launcher_command(launcher_cmd)
-    launcher_ok = bool(resolved_bin)
+    launcher_ok = bool(resolved_bin) or (sys.platform == "win32" and (not launcher_cmd or launcher_cmd.lower() == "auto"))
 
     return {
+        "platform": "windows" if sys.platform == "win32" else "linux",
         "osu_dir_exists": osu_dir.exists(),
         "realm_exists": realm_path.exists(),
         "realm_size_mb": round(realm_path.stat().st_size / (1024 * 1024), 1) if realm_path.exists() else 0.0,

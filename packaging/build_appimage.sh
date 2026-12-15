@@ -39,7 +39,9 @@ echo "==> Installing Python runtime dependencies..."
   "uvicorn[standard]>=0.32.0" \
   "websockets>=14.0" \
   "numpy>=2.0.0" \
-  "rosu-pp-py>=4.0.0"
+  "rosu-pp-py>=4.0.0" \
+  "pystray>=0.19.5" \
+  "pillow>=10.0.0"
 
 # Trim caches & test suites inside bundled Python to keep AppImage lean
 find "${APPDIR}/usr/python" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true

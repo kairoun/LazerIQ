@@ -12,6 +12,15 @@ from backend.api import app
 from backend.db import init_db
 
 
+@pytest.fixture(autouse=True)
+def _isolate_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Ensure tests never depend on the developer's personal data/settings.json filters."""
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "isolated_settings.json")
+    monkeypatch.setattr(settings, "_CACHE", None)
+    yield
+    settings.invalidate_cache()
+
+
 def _make_synthetic_db(tmp_path: Path) -> sqlite3.Connection:
     db_path = tmp_path / "test_farm.db"
     conn = sqlite3.connect(str(db_path))

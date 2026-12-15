@@ -6,6 +6,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -14,7 +15,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import DATA_DIR, PROJECT_ROOT
+from .platform_utils import IS_WINDOWS, clean_subprocess_env, popen_detached_kwargs
 from .settings import get_tosu_port, get_web_port
+
+WINDOWS_RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+WINDOWS_RUN_VALUE_NAME = "LAZERIQ"
+
 
 def _resolve_tosu_dir() -> Path:
     env_dir = os.environ.get("OSU_COACH_BIN_DIR") or os.environ.get("LAZERIQ_BIN_DIR")
@@ -23,6 +29,9 @@ def _resolve_tosu_dir() -> Path:
     if os.environ.get("APPIMAGE"):
         xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
         return xdg_data / "lazeriq" / "bin" / "tosu"
+    if IS_WINDOWS and (os.environ.get("LAZERIQ_PACKAGED") == "1" or getattr(sys, "frozen", False)):
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        return local_app / "LAZERIQ" / "bin" / "tosu"
     return PROJECT_ROOT / "bin" / "tosu"
 
 
@@ -56,25 +65,28 @@ class TosuManager:
         }
 
     def find_binary(self) -> Path | None:
+        exe_name = "tosu.exe" if IS_WINDOWS else "tosu"
         candidates = [
-            TOSU_DIR / "tosu",
+            TOSU_DIR / exe_name,
             PROJECT_ROOT / "bin" / "tosu-bin",
-            Path.home() / ".local" / "bin" / "tosu",
+            Path.home() / ".local" / "bin" / exe_name,
         ]
         for c in candidates:
-            if c.is_file() and os.access(c, os.X_OK):
+            if c.is_file() and (IS_WINDOWS or os.access(c, os.X_OK)):
                 return c
-        found = shutil.which("tosu")
+        found = shutil.which(exe_name) or shutil.which("tosu")
         if found:
             return Path(found)
         # Also search inside TOSU_DIR recursively
         if TOSU_DIR.exists():
-            for p in TOSU_DIR.rglob("tosu"):
+            for p in TOSU_DIR.rglob(exe_name):
                 if p.is_file():
                     return p
         return None
 
     def get_ptrace_scope(self) -> int:
+        if IS_WINDOWS:
+            return 0
         p = Path("/proc/sys/kernel/yama/ptrace_scope")
         try:
             return int(p.read_text().strip())
@@ -82,6 +94,8 @@ class TosuManager:
             return 0
 
     def has_ptrace_cap(self, binary: Path | None) -> bool:
+        if IS_WINDOWS:
+            return True
         if not binary or not binary.exists():
             return False
         getcap_bin = shutil.which("getcap") or "/usr/sbin/getcap"
@@ -162,6 +176,9 @@ class TosuManager:
         if not local_env.exists():
             local_env.write_text(env_content, encoding="utf-8")
 
+        if IS_WINDOWS:
+            return
+
         xdg_cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "tosu" / "tosu.env"
         xdg_cfg.parent.mkdir(parents=True, exist_ok=True)
         if xdg_cfg.exists():
@@ -188,7 +205,7 @@ class TosuManager:
                 "total_mb": 0.0,
                 "speed_mb_s": 0.0,
                 "version": "",
-                "message": "Ищу последний релиз tosu для Linux…",
+                "message": f"Ищу последний релиз tosu для {'Windows' if IS_WINDOWS else 'Linux'}…",
                 "error": None,
             })
             self._emit_progress()
@@ -205,17 +222,18 @@ class TosuManager:
 
             tag = release.get("tag_name") or "latest"
             assets = release.get("assets") or []
-            linux_asset = None
+            target_os = "windows" if IS_WINDOWS else "linux"
+            os_asset = None
             for a in assets:
                 name = (a.get("name") or "").lower()
-                if "linux" in name and name.endswith(".zip"):
-                    linux_asset = a
+                if target_os in name and name.endswith(".zip"):
+                    os_asset = a
                     break
-            if not linux_asset:
-                raise RuntimeError("Не найден Linux-архив в последнем релизе tosuapp/tosu")
+            if not os_asset:
+                raise RuntimeError(f"Не найден {target_os}-архив в последнем релизе tosuapp/tosu")
 
-            dl_url = linux_asset["browser_download_url"]
-            total_bytes = int(linux_asset.get("size") or 0)
+            dl_url = os_asset["browser_download_url"]
+            total_bytes = int(os_asset.get("size") or 0)
             total_mb = round(total_bytes / (1024 * 1024), 1) if total_bytes else 0.0
 
             self.install_state.update({
@@ -228,7 +246,7 @@ class TosuManager:
             self._emit_progress()
 
             TOSU_DIR.mkdir(parents=True, exist_ok=True)
-            zip_path = TOSU_DIR / "tosu-linux.zip"
+            zip_path = TOSU_DIR / f"tosu-{target_os}.zip"
 
             dl_req = urllib.request.Request(dl_url, headers=headers)
             t_start = time.monotonic()
@@ -282,17 +300,19 @@ class TosuManager:
             except OSError:
                 pass
 
-            # Locate binary and ensure executable bit
+            # Locate binary and ensure executable bit (Linux)
+            exe_name = "tosu.exe" if IS_WINDOWS else "tosu"
             bin_path = None
-            for p in TOSU_DIR.rglob("tosu"):
+            for p in TOSU_DIR.rglob(exe_name):
                 if p.is_file():
                     bin_path = p
                     break
             if not bin_path:
-                raise RuntimeError("Исполняемый файл tosu не найден после распаковки")
+                raise RuntimeError(f"Исполняемый файл {exe_name} не найден после распаковки")
 
-            st_mode = bin_path.stat().st_mode
-            bin_path.chmod(st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            if not IS_WINDOWS:
+                st_mode = bin_path.stat().st_mode
+                bin_path.chmod(st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             self._write_clean_tosu_env(bin_path.parent)
             (TOSU_DIR / "version.txt").write_text(tag, encoding="utf-8")
 
@@ -323,7 +343,9 @@ class TosuManager:
             self._emit_progress()
 
     def grant_memory_permission(self) -> dict[str, Any]:
-        """Grant cap_sys_ptrace=eip to tosu via graphical pkexec dialog so no terminal is needed."""
+        """Grant cap_sys_ptrace=eip to tosu via graphical pkexec dialog (Linux only; Windows needs none)."""
+        if IS_WINDOWS:
+            return {"ok": True, "has_ptrace_cap": True}
         binary = self.find_binary()
         if not binary:
             return {"ok": False, "error": "Сначала установите tosu"}
@@ -367,16 +389,7 @@ class TosuManager:
                 return {"ok": True, "already_running": True}
             self._write_clean_tosu_env(binary.parent)
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            clean_env = dict(os.environ)
-            appdir = clean_env.get("APPDIR", "")
-            for k in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "PYTHONHOME", "PYTHONPATH"):
-                clean_env.pop(k, None)
-            if appdir and "LD_LIBRARY_PATH" in clean_env:
-                kept = [p for p in clean_env["LD_LIBRARY_PATH"].split(":") if p and not p.startswith(appdir)]
-                if kept:
-                    clean_env["LD_LIBRARY_PATH"] = ":".join(kept)
-                else:
-                    clean_env.pop("LD_LIBRARY_PATH", None)
+            clean_env = clean_subprocess_env()
             with open(DATA_DIR / "tosu.log", "wb") as log_file:
                 self._proc = subprocess.Popen(
                     [str(binary)],
@@ -384,7 +397,7 @@ class TosuManager:
                     env=clean_env,
                     stdout=log_file,
                     stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                    **popen_detached_kwargs(),
                 )
 
         # Wait briefly for HTTP/WS port to open
@@ -411,8 +424,65 @@ class TosuManager:
             self._proc = None
         return {"ok": True}
 
-    # ---------- systemd --user 1-click autostart ----------
+    # ---------- Cross-platform 1-click autostart (Windows Registry Run / Linux systemd --user) ----------
+    def _windows_autostart_command(self) -> str:
+        launcher_exe = os.environ.get("LAZERIQ_LAUNCHER_EXE")
+        if launcher_exe and os.path.isfile(launcher_exe):
+            return f'"{Path(launcher_exe).resolve()}" --headless'
+        py = Path(sys.executable)
+        pyw = py.with_name("pythonw.exe")
+        py_bin = pyw if pyw.is_file() else py
+        return f'"{py_bin}" -m backend.launcher --headless'
+
+    def _get_windows_autostart_status(self) -> dict[str, Any]:
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            val = ""
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_RUN_REG_PATH, 0, winreg.KEY_READ) as key:
+                    val, _ = winreg.QueryValueEx(key, WINDOWS_RUN_VALUE_NAME)
+            except FileNotFoundError:
+                val = ""
+            enabled = bool(val)
+            return {
+                "available": True,
+                "backend": "windows_registry",
+                "installed": enabled,
+                "enabled": enabled,
+                "active": enabled,
+                "service_path": f"HKCU\\{WINDOWS_RUN_REG_PATH}\\{WINDOWS_RUN_VALUE_NAME}",
+                "command": val,
+            }
+        except Exception:
+            return {
+                "available": False,
+                "backend": "windows_registry",
+                "installed": False,
+                "enabled": False,
+                "active": False,
+                "service_path": "",
+            }
+
+    def _set_windows_autostart(self, enable: bool) -> dict[str, Any]:
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WINDOWS_RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+                if enable:
+                    winreg.SetValueEx(key, WINDOWS_RUN_VALUE_NAME, 0, winreg.REG_SZ, self._windows_autostart_command())
+                else:
+                    try:
+                        winreg.DeleteValue(key, WINDOWS_RUN_VALUE_NAME)
+                    except FileNotFoundError:
+                        pass
+            return {"ok": True, "autostart": self._get_windows_autostart_status()}
+        except Exception as exc:
+            return {"ok": False, "error": f"Ошибка настройки автозагрузки Windows: {exc}"}
+
     def get_autostart_status(self) -> dict[str, Any]:
+        if IS_WINDOWS:
+            return self._get_windows_autostart_status()
         service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
         systemctl = shutil.which("systemctl")
         enabled = False
@@ -427,6 +497,7 @@ class TosuManager:
                 pass
         return {
             "available": systemctl is not None,
+            "backend": "systemd",
             "installed": service_path.exists(),
             "enabled": enabled,
             "active": active,
@@ -434,6 +505,8 @@ class TosuManager:
         }
 
     def set_autostart(self, enable: bool) -> dict[str, Any]:
+        if IS_WINDOWS:
+            return self._set_windows_autostart(enable)
         systemctl = shutil.which("systemctl")
         if not systemctl:
             return {"ok": False, "error": "systemctl не найден в системе"}
@@ -481,7 +554,17 @@ class TosuManager:
             return {"ok": True, "autostart": self.get_autostart_status()}
 
     def sync_autostart_path(self) -> bool:
-        """If autostart is enabled and we are running from a newer/moved AppImage, update the systemd unit automatically."""
+        """If autostart is enabled and we are running from a newer/moved AppImage or Windows EXE, update it automatically."""
+        if IS_WINDOWS:
+            st = self._get_windows_autostart_status()
+            if not st.get("enabled"):
+                return False
+            expected = self._windows_autostart_command()
+            if st.get("command") == expected:
+                return False
+            res = self._set_windows_autostart(True)
+            return bool(res.get("ok"))
+
         appimage_path = os.environ.get("APPIMAGE")
         if not appimage_path:
             return False

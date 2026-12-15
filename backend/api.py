@@ -6,8 +6,10 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -17,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import urllib.parse
 
-from . import analytics, coach_engine, farm_engine, replay_scene, settings, skillset_tagger, skin_manager
+from . import analytics, coach_engine, farm_engine, platform_utils, replay_scene, settings, skillset_tagger, skin_manager
 from .config import FRONTEND_DIR, PROJECT_ROOT
 from .db import get_conn, init_db
 from .live_monitor import LiveMonitor
@@ -119,11 +121,15 @@ _sync_state: dict[str, Any] = {
 def api_health() -> dict[str, Any]:
     raw_app = os.environ.get("APPIMAGE") or ""
     real_app = str(Path(raw_app).resolve()) if raw_app else ""
+    raw_win = os.environ.get("LAZERIQ_LAUNCHER_EXE") or ""
+    real_win = str(Path(raw_win).resolve()) if raw_win else ""
     return {
         "status": "ok",
         "stage": 3,
+        "platform": "windows" if platform_utils.IS_WINDOWS else "linux",
         "app_version": APP_VERSION,
         "appimage": real_app,
+        "launcher_exe": real_win,
         "pid": os.getpid(),
         "sync": _sync_state,
         "tosu_connected": live_monitor.tosu_connected,
@@ -184,9 +190,57 @@ def api_set_autostart(req: AutostartRequest) -> dict[str, Any]:
     return tosu_manager.set_autostart(req.enabled)
 
 
+@app.post("/api/system/shutdown")
+def api_system_shutdown(request: Request) -> dict[str, Any]:
+    """Cleanly stop LAZERIQ & managed tosu (localhost-only, used for seamless self-upgrade & tray exit)."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    def _exit_soon() -> None:
+        time.sleep(0.2)
+        try:
+            tosu_manager.stop_tosu()
+        except Exception:
+            pass
+        os._exit(0)
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        threading.Thread(target=_exit_soon, daemon=True).start()
+    return {"ok": True}
+
+
 @app.post("/api/system/restart")
 def api_system_restart() -> dict[str, Any]:
-    """Restart LAZERIQ via systemd --user (if active) or re-exec standalone AppImage."""
+    """Restart LAZERIQ across systemd (Linux), AppImage (Linux), Windows packaged EXE, or dev launcher."""
+    if platform_utils.IS_WINDOWS:
+        launcher_exe = os.environ.get("LAZERIQ_LAUNCHER_EXE")
+        if launcher_exe and os.path.isfile(launcher_exe):
+            cmd = [launcher_exe, "--headless"]
+        else:
+            py = Path(sys.executable)
+            pyw = py.with_name("pythonw.exe")
+            cmd = [str(pyw if pyw.is_file() else py), "-m", "backend.launcher", "--headless"]
+
+        def _delayed_win_restart() -> None:
+            try:
+                time.sleep(0.25)
+                tosu_manager.stop_tosu()
+                subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    **platform_utils.popen_detached_kwargs(),
+                )
+                time.sleep(0.2)
+                os._exit(0)
+            except Exception:
+                pass
+
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            threading.Thread(target=_delayed_win_restart, daemon=True).start()
+        return {"ok": True, "service": "windows", "message": "LAZERIQ перезапускается…"}
+
     auto_st = tosu_manager.get_autostart_status()
     systemctl = shutil.which("systemctl")
     appimage_path = os.environ.get("APPIMAGE")
@@ -217,8 +271,8 @@ def api_system_restart() -> dict[str, Any]:
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
                 )
-                import time
                 time.sleep(0.25)
+                tosu_manager.stop_tosu()
                 os._exit(0)
             except Exception:
                 pass
@@ -948,24 +1002,31 @@ def api_beatmap_bg(md5: str) -> Response:
 
 
 def _clean_external_launch_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
-    """Strip LAZERIQ AppImage runtime variables so launching osu.AppImage / system binaries never inherits our mount."""
-    env = dict(os.environ)
-    appdir = env.get("APPDIR", "")
-    for key in ("APPIMAGE", "APPDIR", "ARGV0", "OWD", "PYTHONHOME", "PYTHONPATH", "PYTHONDONTWRITEBYTECODE"):
-        env.pop(key, None)
-    if appdir and "LD_LIBRARY_PATH" in env:
-        kept = [p for p in env["LD_LIBRARY_PATH"].split(":") if p and not p.startswith(appdir)]
-        if kept:
-            env["LD_LIBRARY_PATH"] = ":".join(kept)
-        else:
-            env.pop("LD_LIBRARY_PATH", None)
-    if extra_env:
-        env.update(extra_env)
-    return env
+    """Strip LAZERIQ AppImage/packaged runtime variables before launching external binaries."""
+    return platform_utils.clean_subprocess_env(extra_env)
 
 
 def _launch_osu_lazer(arg: str) -> None:
     cmd_str = settings.get_osu_launcher()
+    if platform_utils.IS_WINDOWS:
+        # On Windows, 'auto' or empty natively dispatches osu:// URIs & .osr files to osu!lazer via ShellExecute
+        if not cmd_str or cmd_str.strip().lower() == "auto":
+            os.startfile(arg)  # type: ignore[attr-defined]
+            return
+        extra_env, argv, resolved = settings.parse_launcher_command(cmd_str)
+        if resolved and resolved != "auto":
+            subprocess.Popen(
+                [*argv, arg],
+                env=_clean_external_launch_env(extra_env),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                **platform_utils.popen_detached_kwargs(),
+            )
+            return
+        # Fallback to native Windows association if custom path is stale
+        os.startfile(arg)  # type: ignore[attr-defined]
+        return
+
     extra_env, argv, resolved = settings.parse_launcher_command(cmd_str)
     if not resolved:
         # Auto-fallback: if saved path is stale (e.g. /usr/bin/osu-lazer), re-detect from /proc or .desktop
@@ -984,7 +1045,7 @@ def _launch_osu_lazer(arg: str) -> None:
         env=_clean_external_launch_env(extra_env),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        **platform_utils.popen_detached_kwargs(),
     )
 
 

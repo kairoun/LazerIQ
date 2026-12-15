@@ -1707,8 +1707,8 @@ function renderLiveSnapshot(snap) {
     </div>
     <div class="sys-item">
       <span>Автозапуск LAZERIQ</span>
-      <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="autostartToggle" title="systemd --user"></button>
-      <button class="btn-subtle btn-with-ic" id="btnRestartService" title="Перезапустить фоновый сервис osu-coach.service">${uiIcon("refresh", 13)}<span>Перезапустить сервис</span></button>
+      <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="autostartToggle" title="${auto.backend === "windows_registry" ? "Автозагрузка Windows" : "systemd --user"}"></button>
+      <button class="btn-subtle btn-with-ic" id="btnRestartService" title="Перезапустить LAZERIQ">${uiIcon("refresh", 13)}<span>Перезапустить сервис</span></button>
     </div>
   `;
 
@@ -2786,7 +2786,7 @@ function renderSettingsBody() {
         </div>
         <div class="s-field">
           <label>Папка данных osu!lazer (содержит client.realm и files/)</label>
-          <input id="sOsuDir" class="s-input" value="${esc(pa.osu_dir || "")}" placeholder="~/.local/share/osu"/>
+          <input id="sOsuDir" class="s-input" value="${esc(pa.osu_dir || "")}" placeholder="${env.platform === "windows" ? "%APPDATA%\\osu" : "~/.local/share/osu"}"/>
         </div>
         <div class="s-row">
           ${env.realm_exists
@@ -2795,7 +2795,7 @@ function renderSettingsBody() {
         </div>
         <div class="s-field">
           <label>Команда запуска игры (для кнопок «В игру» и «Карта»)</label>
-          <input id="sOsuLauncher" class="s-input" value="${esc(pa.osu_launcher || "")}" placeholder="osu-lazer или /путь/к/osu.AppImage"/>
+          <input id="sOsuLauncher" class="s-input" value="${esc(pa.osu_launcher || "")}" placeholder="${env.platform === "windows" ? "auto или C:\\...\\osu!.exe" : "osu-lazer или /путь/к/osu.AppImage"}"/>
         </div>
         <div>
           ${env.launcher_ok
@@ -3175,7 +3175,7 @@ function renderSettingsBody() {
           <button class="sys-toggle ${sv.tosu_autostart ? "on" : ""}" id="tTosuAuto"></button>
         </div>
         <div class="s-row">
-          <span>Автозапуск сервиса LAZERIQ (systemd --user)</span>
+          <span>Автозапуск сервиса LAZERIQ (${auto.backend === "windows_registry" ? "Автозагрузка Windows" : "systemd --user"})</span>
           <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
         </div>
         <div class="s-row" style="margin-top:4px">

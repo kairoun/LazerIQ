@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from . import settings as _settings
+from .platform_utils import IS_WINDOWS
 
 PROJECT_ROOT = _settings.PROJECT_ROOT
 DATA_DIR = _settings.DATA_DIR
@@ -13,14 +14,16 @@ def _resolve_realm_bridge() -> Path:
     env_bin = os.environ.get("OSU_COACH_REALM_BRIDGE") or os.environ.get("LAZERIQ_REALM_BRIDGE")
     if env_bin:
         return Path(env_bin).expanduser()
+    exe_name = "RealmBridge.exe" if IS_WINDOWS else "RealmBridge"
     for cand in (
-        PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / "RealmBridge",
-        PROJECT_ROOT / "realm_bridge" / "publish" / "RealmBridge",
-        PROJECT_ROOT / "bin" / "RealmBridge",
+        PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / exe_name,
+        PROJECT_ROOT / "realm_bridge" / "publish" / exe_name,
+        PROJECT_ROOT / "bin" / exe_name,
+        PROJECT_ROOT / "bin" / "realm_bridge" / exe_name,
     ):
         if cand.exists():
             return cand
-    return PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / "RealmBridge"
+    return PROJECT_ROOT / "realm_bridge" / "bin" / "Release" / "net10.0" / exe_name
 
 
 REALM_BRIDGE_BIN = _resolve_realm_bridge()

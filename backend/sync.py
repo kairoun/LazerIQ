@@ -16,6 +16,7 @@ from typing import Any
 from . import skillset_tagger
 from .config import DATA_DIR, REALM_BRIDGE_BIN
 from .db import get_conn, init_db
+from .platform_utils import copy_file_share_read, popen_hidden_kwargs
 from .settings import (
     get_client_realm_path,
     get_online_sync_enabled,
@@ -96,7 +97,7 @@ def export_realm_snapshot(
     with tempfile.TemporaryDirectory(prefix="osu_coach_realm_") as tmpdir:
         tmp_path = Path(tmpdir)
         realm_copy = tmp_path / "client.realm"
-        shutil.copy2(rpath, realm_copy)
+        copy_file_share_read(rpath, realm_copy)
         out_dir = tmp_path / "out"
         out_dir.mkdir(exist_ok=True)
 
@@ -105,6 +106,7 @@ def export_realm_snapshot(
             capture_output=True,
             text=True,
             check=True,
+            **popen_hidden_kwargs(),
         )
         beatmaps = json.loads((out_dir / "beatmaps.json").read_text(encoding="utf-8"))
         collections = json.loads((out_dir / "collections.json").read_text(encoding="utf-8"))

@@ -152,10 +152,14 @@ PYEOF
   fi
 fi
 
-# Open browser automatically once the local server responds (unless --headless)
-if [[ "${HEADLESS}" -eq 0 ]] && command -v xdg-open >/dev/null 2>&1; then
-  ( wait_for_health_and_open || true ) &
-fi
-
 echo "Starting LAZERIQ (${THIS_VERSION}) on ${URL} ..."
-exec "${PY_BIN}" -m uvicorn backend.api:app --host 127.0.0.1 --port "${PORT}"
+LAUNCHER_ARGS=(--port "${PORT}")
+if [[ "${HEADLESS}" -eq 1 ]]; then
+  LAUNCHER_ARGS+=(--headless)
+fi
+for arg in "$@"; do
+  if [[ "$arg" == "--no-tray" ]]; then
+    LAUNCHER_ARGS+=(--no-tray)
+  fi
+done
+exec "${PY_BIN}" -m backend.launcher "${LAUNCHER_ARGS[@]}"

@@ -161,24 +161,35 @@ def test_appimage_writable_data_dir_resolution(tmp_path: Path, monkeypatch):
 
 
 def test_parse_launcher_command_env_vars_and_appimage_env_cleanup(tmp_path: Path, monkeypatch):
-    from backend import api as api_mod
+    from backend import api as api_mod, platform_utils
 
     fake_app = tmp_path / "osu.AppImage"
     fake_app.write_text("#!/bin/sh\n", encoding="utf-8")
 
     # 1. `/usr/bin/env PIPEWIRE_LATENCY=32/44100 /path/osu.AppImage %u`
-    env1, argv1, res1 = settings.parse_launcher_command(f"/usr/bin/env PIPEWIRE_LATENCY=32/44100 {fake_app} %u")
+    env1, argv1, res1 = settings.parse_launcher_command(f'/usr/bin/env PIPEWIRE_LATENCY=32/44100 "{fake_app}" %u')
     assert env1 == {"PIPEWIRE_LATENCY": "32/44100"}
     assert argv1 == [str(fake_app)]
     assert res1 == str(fake_app)
 
     # 2. Direct `PIPEWIRE_LATENCY=32/44100 /path/osu.AppImage` without `/usr/bin/env`
-    env2, argv2, res2 = settings.parse_launcher_command(f"PIPEWIRE_LATENCY=32/44100 {fake_app}")
+    env2, argv2, res2 = settings.parse_launcher_command(f'PIPEWIRE_LATENCY=32/44100 "{fake_app}"')
     assert env2 == {"PIPEWIRE_LATENCY": "32/44100"}
     assert argv2 == [str(fake_app)]
     assert res2 == str(fake_app)
 
-    # 3. Clean AppImage env strips LAZERIQ's APPDIR/LD_LIBRARY_PATH while preserving extra_env
+    # 3. Direct path with spaces (common on Windows)
+    spaced_dir = tmp_path / "My Games"
+    spaced_dir.mkdir()
+    spaced_exe = spaced_dir / "osu!.exe"
+    spaced_exe.write_text("", encoding="utf-8")
+    env3, argv3, res3 = settings.parse_launcher_command(str(spaced_exe))
+    assert env3 == {}
+    assert argv3 == [str(spaced_exe)]
+    assert res3 == str(spaced_exe)
+
+    # 4. Clean AppImage env strips LAZERIQ's APPDIR/LD_LIBRARY_PATH while preserving extra_env
+    monkeypatch.setattr(platform_utils, "IS_WINDOWS", False)
     monkeypatch.setenv("APPDIR", "/tmp/.mount_LAZERI123")
     monkeypatch.setenv("APPIMAGE", "/home/user/LAZERIQ.AppImage")
     monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_LAZERI123/usr/lib:/usr/local/lib")
@@ -202,6 +213,9 @@ def test_health_reports_version_and_autostart_syncs_new_appimage(tmp_path: Path,
     svc = fake_systemd / tm_mod.SYSTEMD_SERVICE_NAME
     svc.write_text(f'[Service]\nExecStart="{old_app}" --headless\n', encoding="utf-8")
 
+    # Force Linux systemd branch so this test runs cleanly on both Linux and Windows CI runners
+    monkeypatch.setattr(tm_mod, "IS_WINDOWS", False)
+    monkeypatch.setattr(tm_mod.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
     monkeypatch.setattr(tm_mod, "SYSTEMD_USER_DIR", fake_systemd)
     monkeypatch.setenv("APPIMAGE", str(new_app))
 
@@ -221,3 +235,36 @@ def test_health_reports_version_and_autostart_syncs_new_appimage(tmp_path: Path,
     assert body["appimage"] == str(new_app.resolve())
     assert isinstance(body["pid"], int) and body["pid"] > 0
     assert body["app_version"]
+    assert body["platform"] in ("linux", "windows")
+
+
+def test_windows_data_dir_tray_icon_and_share_copy(tmp_path: Path, monkeypatch):
+    from backend import platform_utils, tray
+
+    # Share-read file copy works cleanly
+    src = tmp_path / "src.bin"
+    dst = tmp_path / "dst.bin"
+    payload = b"LAZERIQ_REALM_BYTES_" * 512
+    src.write_bytes(payload)
+    platform_utils.copy_file_share_read(src, dst)
+    assert dst.read_bytes() == payload
+
+    # Tray icon loads cleanly via Pillow (RGBA 64x64)
+    img = tray.load_tray_image()
+    assert img.mode == "RGBA"
+    assert img.size[0] <= 64 and img.size[1] <= 64
+
+    # Packaged Windows data dir resolves to %LOCALAPPDATA%\LAZERIQ\data
+    monkeypatch.delenv("OSU_COACH_DATA_DIR", raising=False)
+    monkeypatch.delenv("LAZERIQ_DATA_DIR", raising=False)
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.setenv("LAZERIQ_PACKAGED", "1")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalApp"))
+    monkeypatch.setattr(settings.sys, "platform", "win32")
+    assert settings.resolve_data_dir() == tmp_path / "LocalApp" / "LAZERIQ" / "data"
+
+    # Shutdown endpoint responds 200 OK (pytest guard prevents actual process exit)
+    client = TestClient(app)
+    r_sd = client.post("/api/system/shutdown")
+    assert r_sd.status_code == 200
+    assert r_sd.json()["ok"] is True

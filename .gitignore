@@ -8,6 +8,8 @@ __pycache__/
 # .NET build outputs
 realm_bridge/bin/
 realm_bridge/obj/
+packaging/windows_launcher/bin/
+packaging/windows_launcher/obj/
 
 # Local user data, DB, settings, caches, and downloaded binaries
 data/
