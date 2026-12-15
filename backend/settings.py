@@ -398,6 +398,9 @@ def default_settings() -> dict[str, Any]:
             "completed": False,
             "version": 1,
         },
+        "ui": {
+            "language": "auto",  # "auto" | "en" | "ru"
+        },
     }
 
 
@@ -544,6 +547,13 @@ def sanitize_settings(raw: dict[str, Any], base: dict[str, Any] | None = None) -
         if "version" in ob:
             out["onboarding"]["version"] = _clamp_int(ob["version"], 1, 1, 100)
 
+    ui = raw.get("ui")
+    if isinstance(ui, dict):
+        if "language" in ui:
+            lang_val = str(ui["language"] or "auto").strip().lower()
+            if lang_val in ("auto", "en", "ru"):
+                out["ui"]["language"] = lang_val
+
     return out
 
 
@@ -672,9 +682,11 @@ def validate_environment(settings: dict[str, Any] | None = None) -> dict[str, An
 
 def resolve_osu_profile(raw_input: str, timeout: int = 10) -> dict[str, Any]:
     """Resolve an osu! user ID, username, or profile URL via osu.ppy.sh without requiring API OAuth."""
+    from . import i18n
+
     s = (raw_input or "").strip()
     if not s:
-        return {"ok": False, "error": "Введите User ID, никнейм или ссылку на профиль osu!"}
+        return {"ok": False, "error": i18n.t("be.settings.empty_query")}
 
     # Extract identifier from URL like https://osu.ppy.sh/users/8874346/osu
     m = re.search(r"osu\.ppy\.sh/users/([^/?#]+)", s, re.IGNORECASE)
@@ -693,7 +705,7 @@ def resolve_osu_profile(raw_input: str, timeout: int = 10) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", errors="replace")
     except Exception as exc:
-        return {"ok": False, "error": f"Не удалось получить профиль с osu.ppy.sh: {exc}"}
+        return {"ok": False, "error": i18n.t("be.settings.fetch_err", err=exc)}
 
     u: dict[str, Any] | None = None
     dm = re.search(r'data-initial-data="([^"]+)"', body)
@@ -717,7 +729,7 @@ def resolve_osu_profile(raw_input: str, timeout: int = 10) -> dict[str, Any]:
                 u = None
 
     if not u:
-        return {"ok": False, "error": "Игрок не найден на osu.ppy.sh"}
+        return {"ok": False, "error": i18n.t("be.settings.not_found")}
 
     stats = u.get("statistics") or {}
     return {

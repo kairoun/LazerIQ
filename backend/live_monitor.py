@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import analytics
+from . import analytics, i18n
 from .db import get_conn, init_db
 from .replay_analyzer import analyze_pending_replays
 from .settings import (
@@ -93,7 +93,7 @@ class LiveMonitor:
             "peak_bucket": None,
             "peak_acc": None,
             "peak_misses": None,
-            "reason": "Ожидание расчёта по сессиям",
+            "reason": i18n.t("be.live.waiting_peak"),
         }
         self._bm_cache: dict[str, dict[str, Any]] = {}
 
@@ -729,8 +729,12 @@ class LiveMonitor:
                         alerts.append({
                             "type": "mindblock",
                             "level": "warn",
-                            "title": f"Похоже на майндблок ({len(same_streak)} ретраев подряд)",
-                            "text": f"«{same_streak[0].get('title', 'Карта')}» обрывается в среднем на {avg_prog:.0f}%. Смени карту на 2–3 минуты, чтобы сбросить паттерн.",
+                            "title": i18n.t("be.live.mb_title", count=len(same_streak)),
+                            "text": i18n.t(
+                                "be.live.mb_text",
+                                title=same_streak[0].get("title") or i18n.t("be.live.map_fallback"),
+                                pct=f"{avg_prog:.0f}",
+                            ),
                         })
 
         # 2. Tilt detector
@@ -741,8 +745,8 @@ class LiveMonitor:
                 alerts.append({
                     "type": "tilt",
                     "level": "danger",
-                    "title": f"Признаки тильта ({len(quits_8m)} квитов/фейлов за 8 мин)",
-                    "text": "Сделай паузу на 5 минут или переключись на комфортные разминочные карты.",
+                    "title": i18n.t("be.live.tilt_title", count=len(quits_8m)),
+                    "text": i18n.t("be.live.tilt_text"),
                 })
             else:
                 urs = [float(a["live_ur"]) for a in recent if a.get("live_ur") and 30 <= float(a["live_ur"]) <= 260]
@@ -753,8 +757,8 @@ class LiveMonitor:
                         alerts.append({
                             "type": "ur_spike",
                             "level": "warn",
-                            "title": f"Скачок UR (+{tail_ur - base_ur:.0f} к базе сессии)",
-                            "text": f"Последние 3 попытки идут на {tail_ur:.0f} UR против твоих {base_ur:.0f} UR — руки устают или сбился ритм.",
+                            "title": i18n.t("be.live.ur_title", delta=f"{tail_ur - base_ur:.0f}"),
+                            "text": i18n.t("be.live.ur_text", tail=f"{tail_ur:.0f}", base=f"{base_ur:.0f}"),
                         })
 
         # 3. Session fatigue alert
@@ -764,8 +768,8 @@ class LiveMonitor:
             alerts.append({
                 "type": "fatigue",
                 "level": "info",
-                "title": f"Сессия идёт {int(elapsed_min)} мин (зона усталости)",
-                "text": f"Порог усталости — {fatigue_lim} мин. Хороший момент закрепить пару любимых карт и отдохнуть.",
+                "title": i18n.t("be.live.fatigue_title", mins=int(elapsed_min)),
+                "text": i18n.t("be.live.fatigue_text", limit=fatigue_lim),
             })
 
         return alerts
@@ -795,7 +799,7 @@ class LiveMonitor:
             pw["peak_end"] = lim
             pw["scale_max"] = max(120, lim + 30)
             pw["source"] = "manual"
-            pw["reason"] = f"Ручной порог усталости из настроек ({lim} мин)"
+            pw["reason"] = i18n.t("be.live.manual_fatigue", limit=lim)
         return pw
 
     def get_snapshot(self) -> dict[str, Any]:

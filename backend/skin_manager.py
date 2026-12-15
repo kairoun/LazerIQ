@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from . import i18n
 from .config import DATA_DIR, REALM_BRIDGE_BIN
 from .platform_utils import copy_file_share_read, popen_hidden_kwargs
 from .settings import get_client_realm_path, get_osu_files_dir
@@ -187,7 +188,7 @@ def _load_custom_skins() -> list[dict[str, Any]]:
             "id": f"custom:{d.name}",
             "slug": d.name,
             "name": meta.get("name") or d.name,
-            "creator": meta.get("author") or "Импорт .osk",
+            "creator": meta.get("author") or i18n.t("be.skin.imported_creator"),
             "source": "custom",
             "files_count": len(files_map),
             "files": files_map,
@@ -200,7 +201,7 @@ def list_all_skins(force_refresh: bool = False) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = [
         {
             "id": "builtin",
-            "name": "Встроенный скин (чистый вектор)",
+            "name": i18n.t("be.skin.builtin_name"),
             "creator": "LAZERIQ",
             "source": "builtin",
             "files_count": 0,
@@ -340,7 +341,7 @@ def get_skin_config(skin_id: str) -> dict[str, Any]:
 def import_osk_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     """Safely extract an uploaded .osk zip archive into data/skins/<slug>/."""
     if not raw_bytes or len(raw_bytes) > 250 * 1024 * 1024:
-        return {"ok": False, "error": "Файл пуст или превышает 250 МБ"}
+        return {"ok": False, "error": i18n.t("be.skin.empty_or_large")}
 
     stem = Path(filename or "custom_skin.osk").stem
     slug = _slugify(stem)
@@ -368,14 +369,14 @@ def import_osk_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
                 extracted += 1
     except zipfile.BadZipFile:
         shutil.rmtree(target, ignore_errors=True)
-        return {"ok": False, "error": "Файл не является корректным .osk/.zip архивом"}
+        return {"ok": False, "error": i18n.t("be.skin.bad_zip")}
     except Exception as exc:
         shutil.rmtree(target, ignore_errors=True)
-        return {"ok": False, "error": f"Ошибка распаковки скина: {exc}"}
+        return {"ok": False, "error": i18n.t("be.skin.extract_err", err=exc)}
 
     if extracted == 0:
         shutil.rmtree(target, ignore_errors=True)
-        return {"ok": False, "error": "В архиве не найдено файлов скина"}
+        return {"ok": False, "error": i18n.t("be.skin.no_files")}
 
     skin_id = f"custom:{slug}"
     cfg = get_skin_config(skin_id)

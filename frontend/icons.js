@@ -169,17 +169,20 @@
     return ordered.length ? ordered.join("") : "NM";
   }
 
-  function renderModPickerHtml(activeModsStr, label = "Моды") {
+  function renderModPickerHtml(activeModsStr, label) {
+    const _t = (k, fallback) => (window.I18N ? window.I18N.t(k) : fallback);
+    const lbl = label || _t("common.mods_label", "Mods");
     const activeSet = new Set(parseMods(activeModsStr).map(m => m.acronym === "NC" ? "DT" : m.acronym));
     const isNm = activeSet.size === 0;
-    const nmBtn = `<button type="button" class="mod-pick-btn mod-pick-nm ${isNm ? "active" : ""}" data-pick-mod="NM" title="Без модов (No Mod)"><span>NM</span></button>`;
+    const nmTitle = _t("common.nm_title", "No Mod (NM)");
+    const nmBtn = `<button type="button" class="mod-pick-btn mod-pick-nm ${isNm ? "active" : ""}" data-pick-mod="NM" title="${nmTitle}"><span>NM</span></button>`;
     const modBtns = CUSTOM_MOD_ORDER.map(acr => {
       const spec = MOD_SPECS[acr];
       const on = activeSet.has(acr);
       return `<button type="button" class="mod-pick-btn ${on ? "active" : ""}" data-pick-mod="${acr}" style="--mb-bg:${spec.bg};--mb-bd:${spec.border};--mb-fg:${spec.fg}" title="${spec.name}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${spec.icon}</svg><span>${acr}</span></button>`;
     }).join("");
     return `
-      <span class="mod-pick-label">${label}</span>
+      <span class="mod-pick-label">${lbl}</span>
       <div class="mod-pick-group">
         ${nmBtn}
         <span class="mod-pick-sep" aria-hidden="true"></span>

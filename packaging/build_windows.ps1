@@ -83,10 +83,11 @@ try {
 }
 Copy-Item -Force (Join-Path $LauncherOut "LAZERIQ.exe") (Join-Path $StageDir "LAZERIQ.exe")
 
-# 5. Copy LAZERIQ backend, frontend assets & VERSION
-Write-Host "==> Copying backend & frontend..."
+# 5. Copy LAZERIQ backend, frontend assets, locales & VERSION
+Write-Host "==> Copying backend, frontend & locales..."
 Copy-Item -Recurse -Force (Join-Path $RootDir "backend") (Join-Path $StageDir "app\backend")
 Copy-Item -Recurse -Force (Join-Path $RootDir "frontend") (Join-Path $StageDir "app\frontend")
+Copy-Item -Recurse -Force (Join-Path $RootDir "locales") (Join-Path $StageDir "app\locales")
 Set-Content -Path (Join-Path $StageDir "app\VERSION") -Value $Version -NoNewline -Encoding UTF8
 Get-ChildItem -Path (Join-Path $StageDir "app") -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 

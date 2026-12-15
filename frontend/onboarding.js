@@ -11,6 +11,10 @@
     settingsCloseHandler: null,
   };
 
+  function tr(key, vars) {
+    return window.I18N ? window.I18N.t(key, vars) : key;
+  }
+
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   }
@@ -19,7 +23,7 @@
     return window.UI_ICONS && typeof window.UI_ICONS[name] === "function" ? window.UI_ICONS[name](size) : "";
   }
 
-  // Clean vector fallback emblem for Iris until user drops ComfyUI PNG/WebP sprites into frontend/assets/mascot/
+  // Clean vector fallback emblem for Iris until user drops PNG/WebP sprites into frontend/assets/mascot/
   function renderIrisVectorFallback(pose) {
     const moodAccent = {
       welcome: "#ff66ab",
@@ -36,7 +40,7 @@
     }[pose] || "";
 
     return `
-      <div class="ob-iris-fallback" title="Помести спрайты welcome/guide/excited/focus (.png или .webp) в frontend/assets/mascot/">
+      <div class="ob-iris-fallback" title="Place welcome/guide/excited/focus (.png or .webp) in frontend/assets/mascot/">
         <svg viewBox="0 0 120 135" width="120" height="135" aria-hidden="true">
           <defs>
             <linearGradient id="irisBg" x1="0" y1="0" x2="1" y2="1">
@@ -67,104 +71,124 @@
     `;
   }
 
-  const STEPS = [
-    {
-      id: "welcome",
-      pose: "welcome",
-      tab: "overview",
-      selector: null,
-      title: "Привет! Я Айрис",
-      text: "Добро пожаловать в LAZERIQ — твоего личного помощника по osu!lazer. Я помогу спокойно настроить сервис за пару минут и покажу каждую вкладку: от формы и живого мониторинга до тренировок, фарма PP, динамики, сессий и плеера реплеев.",
-      tip: "Обучение занимает пару минут, а потом его всегда можно открыть заново в Настройках.",
-    },
-    {
-      id: "setup",
-      pose: "guide",
-      tab: "overview",
-      selector: "#settingsBtn",
-      clickOpensSettings: true,
-      title: "Настроим профиль и папку игры",
-      text: "Все параметры живут в окне Настроек — можешь нажать прямо на подсвеченную шестерёнку в правом верхнем углу или на кнопки ниже. После сохранения и закрытия Настроек мы сразу вернёмся сюда и проверим готовность.",
-      interactiveSetup: true,
-      tip: "Укажи свой профиль osu! во вкладке «Профиль» и проверь папку osu!lazer во вкладке «Игра и пути».",
-    },
-    {
-      id: "overview",
-      pose: "guide",
-      tab: "overview",
-      selector: "#tab-overview",
-      title: "Обзор: твоя форма и усталость",
-      text: "На этой вкладке видно самое важное: график усталости показывает, на какой минуте геймплея у тебя обычно лучший пик, а когда уже стоит передохнуть. Ниже — твои скиллсеты: зелёные сейчас на подъёме, а красные давно просятся на разминку.",
-      tip: "Сверху можно переключать период (7 дней, 30 дней, 90 дней или календарь), чтобы сравнить форму на разных отрезках.",
-    },
-    {
-      id: "live",
-      pose: "focus",
-      tab: "live",
-      selector: ".nav-tab[data-tab=\"live\"]",
-      title: "Live: отслеживание прямо во время игры",
-      text: "Когда ты играешь в osu!lazer, вкладка Live показывает каждую попытку в реальном времени — пассы, ретраи, квиты и фейлы, а таймер считает именно чистое время геймплея. Сервис подскажет, если начался майндблок, тильт или зона усталости.",
-      tip: "Для работы нужен помощник tosu — если его ещё нет, на вкладке Live появится кнопка, которая скачает и настроит его сама в один клик.",
-    },
-    {
-      id: "coach",
-      pose: "guide",
-      tab: "coach",
-      selector: ".nav-tab[data-tab=\"coach\"]",
-      title: "Коуч: тренировки под твои слабые места",
-      text: "Здесь собраны итоги недели, разбор последней сессии и готовая тренировка из трёх этапов: Разминка, Целевая работа и Пуш. Выбирай нужные моды (NM, HD, HR, DT, EZ, FL), оценивай карты лайком или дизлайком и добирай свежие кнопкой «Ещё».",
-      tip: "Цели каждой карты подстраиваются под твой реальный уровень и результаты прошлых тренировок, а «Сохранить в *coach/today» перенесёт подборку прямо в osu!lazer.",
-    },
-    {
-      id: "farm",
-      pose: "excited",
-      tab: "farm",
-      selector: ".nav-tab[data-tab=\"farm\"]",
-      title: "Фарм PP: комфортные карты на очки",
-      text: "Если сегодня хочется поднять PP — заходи сюда! Сервис опирается на твою форму и Топ-100, находит Ranked карты под выбранные моды и позволяет либо довериться автоподбору, либо вручную выбрать любимый скиллсет.",
-      tip: "Три готовых списка: «Уверенный фарм», «Близкие чоуки» (где до FC не хватило пары миссов) и «Потолок дня».",
-    },
-    {
-      id: "trends",
-      pose: "guide",
-      tab: "trends",
-      selector: ".nav-tab[data-tab=\"trends\"]",
-      title: "Динамика: прогресс на дистанции",
-      text: "На этой вкладке видно, как меняются твоя точность, сложность карт, число миссов, доля S-рангов и UR по дням, неделям или месяцам. Снизу показаны скиллсеты с самым заметным ростом или просадкой и то, как менялся твой фокус игры.",
-      tip: "Нажми на любой скиллсет в списке «Рост и просадки», чтобы сразу отфильтровать главный график только по нему.",
-    },
-    {
-      id: "sessions",
-      pose: "guide",
-      tab: "sessions",
-      selector: ".nav-tab[data-tab=\"sessions\"]",
-      title: "Сессии: история каждого игрового дня",
-      text: "Все твои игры автоматически разбиваются на отдельные сессии с чистым временем геймплея. Выбери любую сессию слева, чтобы увидеть график точности, миссов, SR или UR от первой до последней карты.",
-      tip: "Нажми на любую карту в списке или точку на графике сессии — она сразу откроется во вкладке «Реплеи» для детального разбора.",
-    },
-    {
-      id: "replays",
-      pose: "focus",
-      tab: "replays",
-      selector: ".nav-tab[data-tab=\"replays\"]",
-      title: "Реплеи: разбор каждой ошибки в плеере",
-      text: "Здесь разбирается каждый твой промах: ранний увод курсора, недолёт, перелёт, сбой тайминга или чтение. Нажми на любой таймкод ошибки, и откроется встроенный плеер в замедлении со звуком и твоим скином!",
-      tip: "На картах с Hidden или Flashlight в плеере можно временно отключать эти эффекты, чтобы спокойно рассмотреть траекторию курсора.",
-    },
-    {
-      id: "finish",
-      pose: "excited",
-      tab: "overview",
-      selector: "#settingsBtn",
-      title: "Всё готово к игре!",
-      text: "Если захочешь сменить скин плеера, подкрутить громкость, настроить рамки AR/CS или пройти это обучение снова — заглядывай в Настройки в правом верхнем углу. Удачных сессий и новых рекордов!",
-      tip: "Совет от Айрис: нажимай «Обновить» в шапке после долгой сессии или держи включённым Live, чтобы новые реплеи подтягивались сами.",
-    },
-  ];
+  function getSteps() {
+    return [
+      {
+        id: "welcome",
+        pose: "welcome",
+        tab: "overview",
+        selector: null,
+        title: tr("ob.step_welcome_title"),
+        text: tr("ob.step_welcome_text"),
+        tip: tr("ob.step_welcome_tip"),
+      },
+      {
+        id: "setup",
+        pose: "guide",
+        tab: "overview",
+        selector: "#settingsBtn",
+        clickOpensSettings: true,
+        title: tr("ob.step_setup_title"),
+        text: tr("ob.step_setup_text"),
+        interactiveSetup: true,
+        tip: tr("ob.step_setup_tip"),
+      },
+      {
+        id: "overview",
+        pose: "guide",
+        tab: "overview",
+        selector: "#tab-overview",
+        title: tr("ob.step_overview_title"),
+        text: tr("ob.step_overview_text"),
+        tip: tr("ob.step_overview_tip"),
+      },
+      {
+        id: "live",
+        pose: "focus",
+        tab: "live",
+        selector: '.nav-tab[data-tab="live"]',
+        title: tr("ob.step_live_title"),
+        text: tr("ob.step_live_text"),
+        tip: tr("ob.step_live_tip"),
+      },
+      {
+        id: "coach",
+        pose: "guide",
+        tab: "coach",
+        selector: '.nav-tab[data-tab="coach"]',
+        title: tr("ob.step_coach_title"),
+        text: tr("ob.step_coach_text"),
+        tip: tr("ob.step_coach_tip"),
+      },
+      {
+        id: "farm",
+        pose: "excited",
+        tab: "farm",
+        selector: '.nav-tab[data-tab="farm"]',
+        title: tr("ob.step_farm_title"),
+        text: tr("ob.step_farm_text"),
+        tip: tr("ob.step_farm_tip"),
+      },
+      {
+        id: "trends",
+        pose: "guide",
+        tab: "trends",
+        selector: '.nav-tab[data-tab="trends"]',
+        title: tr("ob.step_trends_title"),
+        text: tr("ob.step_trends_text"),
+        tip: tr("ob.step_trends_tip"),
+      },
+      {
+        id: "sessions",
+        pose: "guide",
+        tab: "sessions",
+        selector: '.nav-tab[data-tab="sessions"]',
+        title: tr("ob.step_sessions_title"),
+        text: tr("ob.step_sessions_text"),
+        tip: tr("ob.step_sessions_tip"),
+      },
+      {
+        id: "replays",
+        pose: "focus",
+        tab: "replays",
+        selector: '.nav-tab[data-tab="replays"]',
+        title: tr("ob.step_replays_title"),
+        text: tr("ob.step_replays_text"),
+        tip: tr("ob.step_replays_tip"),
+      },
+      {
+        id: "finish",
+        pose: "excited",
+        tab: "overview",
+        selector: "#settingsBtn",
+        title: tr("ob.step_finish_title"),
+        text: tr("ob.step_finish_text"),
+        tip: tr("ob.step_finish_tip"),
+      },
+    ];
+  }
+
+  function refreshStaticLabels() {
+    const nameEl = document.getElementById("obSpeakerName");
+    if (nameEl) nameEl.textContent = tr("ob.speaker_name");
+    const roleEl = document.getElementById("obSpeakerRole");
+    if (roleEl) roleEl.textContent = tr("ob.speaker_role");
+    const closeBtn = document.getElementById("obCloseReplayBtn");
+    if (closeBtn) {
+      closeBtn.title = tr("ob.close_title");
+      closeBtn.setAttribute("aria-label", tr("common.close"));
+    }
+    const prevBtn = document.getElementById("obPrevBtn");
+    if (prevBtn) prevBtn.textContent = tr("ob.prev");
+  }
 
   function ensureDom() {
     let root = document.getElementById("onboardingRoot");
-    if (root) return root;
+    if (root) {
+      refreshStaticLabels();
+      return root;
+    }
+    const total = getSteps().length;
     root = document.createElement("div");
     root.id = "onboardingRoot";
     root.className = "ob-root hidden";
@@ -177,12 +201,12 @@
           <div class="ob-body-col">
             <div class="ob-top-bar">
               <div class="ob-speaker">
-                <span class="ob-name">Айрис</span>
-                <span class="ob-role">гид LAZERIQ</span>
+                <span class="ob-name" id="obSpeakerName">${esc(tr("ob.speaker_name"))}</span>
+                <span class="ob-role" id="obSpeakerRole">${esc(tr("ob.speaker_role"))}</span>
               </div>
               <div class="ob-step-meta">
-                <span id="obStepCounter">Шаг 1 из ${STEPS.length}</span>
-                <button type="button" id="obCloseReplayBtn" class="btn-icon ob-close-btn hidden" title="Закрыть обучение" aria-label="Закрыть">${ic("x", 15)}</button>
+                <span id="obStepCounter">${esc(tr("ob.step_counter", { cur: 1, total }))}</span>
+                <button type="button" id="obCloseReplayBtn" class="btn-icon ob-close-btn hidden" title="${esc(tr("ob.close_title"))}" aria-label="${esc(tr("common.close"))}">${ic("x", 15)}</button>
               </div>
             </div>
             <div class="ob-progress-track"><div class="ob-progress-fill" id="obProgressFill"></div></div>
@@ -191,9 +215,9 @@
             <div class="ob-interactive hidden" id="obInteractive"></div>
             <div class="ob-tip hidden" id="obTip"></div>
             <div class="ob-actions">
-              <button type="button" class="btn-subtle" id="obPrevBtn">Назад</button>
+              <button type="button" class="btn-subtle" id="obPrevBtn">${esc(tr("ob.prev"))}</button>
               <div class="ob-dots" id="obDots"></div>
-              <button type="button" class="btn-accent" id="obNextBtn">Далее</button>
+              <button type="button" class="btn-accent" id="obNextBtn">${esc(tr("ob.next"))}</button>
             </div>
           </div>
         </div>
@@ -205,7 +229,8 @@
       if (obState.stepIdx > 0) goToStep(obState.stepIdx - 1);
     });
     document.getElementById("obNextBtn").addEventListener("click", () => {
-      if (obState.stepIdx < STEPS.length - 1) {
+      const steps = getSteps();
+      if (obState.stepIdx < steps.length - 1) {
         goToStep(obState.stepIdx + 1);
       } else {
         finishOnboarding();
@@ -215,7 +240,7 @@
       if (!obState.mandatory) closeOverlay();
     });
     document.getElementById("obSpotlight").addEventListener("click", () => {
-      const step = STEPS[obState.stepIdx];
+      const step = getSteps()[obState.stepIdx];
       if (step && step.clickOpensSettings && window.LazerApp?.openSettingsModal) {
         window.LazerApp.openSettingsModal("profile");
       }
@@ -228,7 +253,7 @@
     const backdrop = document.getElementById("obBackdrop");
     if (!spot || !backdrop) return;
     spot.classList.toggle("clickable", Boolean(clickable));
-    spot.title = clickable ? "Открыть Настройки LAZERIQ" : "";
+    spot.title = clickable ? tr("ob.spot_settings_title") : "";
     if (!selector) {
       spot.classList.add("hidden");
       backdrop.classList.remove("with-spot");
@@ -251,7 +276,6 @@
     const top = Math.max(4, r.top - pad);
     const left = Math.max(4, Math.min(r.left - pad, vw - r.width - pad * 2 - 4));
     const width = Math.min(vw - left - 4, r.width + pad * 2);
-    // Cap very tall panels so the highlight stays neat around the upper portion above the dialogue box
     const maxH = Math.max(44, Math.min(r.height + pad * 2, window.innerHeight - top - 290));
     spot.style.top = `${Math.round(top)}px`;
     spot.style.left = `${Math.round(left)}px`;
@@ -266,7 +290,7 @@
     if (!col) return;
     const url = obState.assets?.[pose] || obState.assets?.welcome || null;
     if (url) {
-      col.innerHTML = `<img src="${esc(url)}" alt="Айрис" class="ob-iris-img"/>`;
+      col.innerHTML = `<img src="${esc(url)}" alt="${esc(tr("ob.speaker_name"))}" class="ob-iris-img"/>`;
     } else {
       col.innerHTML = renderIrisVectorFallback(pose);
     }
@@ -280,39 +304,40 @@
     const prof = st.profile || {};
     const paths = st.paths || {};
     const stats = st.stats || {};
+    const loc = window.I18N ? window.I18N.localeTag() : "en-US";
 
     const profBadge = (prof.username || prof.user_id)
-      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Профиль: ${esc(prof.username || ("ID " + prof.user_id))}</span></span>`
-      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Профиль osu! ещё не указан</span></span>`;
+      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>${esc(tr("ob.setup_prof_ok", { name: prof.username || ("ID " + prof.user_id) }))}</span></span>`
+      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>${esc(tr("ob.setup_prof_missing"))}</span></span>`;
 
     const realmBadge = env.realm_exists
-      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Папка osu!lazer найдена (${(stats.beatmaps || 0).toLocaleString()} карт)</span></span>`
-      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Папка osu!lazer пока не найдена</span></span>`;
+      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>${esc(tr("ob.setup_realm_ok", { maps: (stats.beatmaps || 0).toLocaleString(loc) }))}</span></span>`
+      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>${esc(tr("ob.setup_realm_missing"))}</span></span>`;
 
     const tagBadge = Number(stats.skillset_tags || 0) > 0
-      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Скиллсеты готовы (${stats.skillset_tags})</span></span>`
-      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Карты ещё не размечены по скиллсетам</span></span>`;
+      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>${esc(tr("ob.setup_tags_ok", { count: stats.skillset_tags }))}</span></span>`
+      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>${esc(tr("ob.setup_tags_missing"))}</span></span>`;
 
     box.innerHTML = `
       <div class="ob-setup-grid">
         <div class="ob-setup-row">
           <div class="ob-setup-info">
-            <div class="ob-setup-lbl">1. Профиль osu!</div>
+            <div class="ob-setup-lbl">${esc(tr("ob.setup_prof_lbl"))}</div>
             ${profBadge}
           </div>
-          <button type="button" class="btn-subtle" id="obOpenSettingsProfile">Открыть «Профиль»</button>
+          <button type="button" class="btn-subtle" id="obOpenSettingsProfile">${esc(tr("ob.setup_btn_prof"))}</button>
         </div>
 
         <div class="ob-setup-row">
           <div class="ob-setup-info">
-            <div class="ob-setup-lbl">2. Папка osu!lazer и разметка карт</div>
+            <div class="ob-setup-lbl">${esc(tr("ob.setup_paths_lbl"))}</div>
             <div class="ob-status-pills">
               ${realmBadge}
               ${tagBadge}
             </div>
             <div class="ob-setup-path">${esc(paths.osu_dir || "~/.local/share/osu")}</div>
           </div>
-          <button type="button" class="btn-subtle" id="obOpenSettingsPaths">Открыть «Игра и пути»</button>
+          <button type="button" class="btn-subtle" id="obOpenSettingsPaths">${esc(tr("ob.setup_btn_paths"))}</button>
         </div>
       </div>
     `;
@@ -343,8 +368,10 @@
   }
 
   function goToStep(idx) {
-    obState.stepIdx = Math.max(0, Math.min(STEPS.length - 1, idx));
-    const step = STEPS[obState.stepIdx];
+    const steps = getSteps();
+    obState.stepIdx = Math.max(0, Math.min(steps.length - 1, idx));
+    const step = steps[obState.stepIdx];
+    refreshStaticLabels();
 
     if (step.tab && window.LazerApp && window.LazerApp.getActiveTab() !== step.tab) {
       window.LazerApp.switchTab(step.tab);
@@ -352,8 +379,11 @@
 
     renderMascot(step.pose);
 
-    document.getElementById("obStepCounter").textContent = `Шаг ${obState.stepIdx + 1} из ${STEPS.length}`;
-    document.getElementById("obProgressFill").style.width = `${Math.round(((obState.stepIdx + 1) / STEPS.length) * 100)}%`;
+    document.getElementById("obStepCounter").textContent = tr("ob.step_counter", {
+      cur: obState.stepIdx + 1,
+      total: steps.length,
+    });
+    document.getElementById("obProgressFill").style.width = `${Math.round(((obState.stepIdx + 1) / steps.length) * 100)}%`;
     document.getElementById("obTitle").textContent = step.title;
     document.getElementById("obText").textContent = step.text;
 
@@ -379,18 +409,17 @@
     prevBtn.style.visibility = obState.stepIdx === 0 ? "hidden" : "visible";
 
     const nextBtn = document.getElementById("obNextBtn");
-    const isLast = obState.stepIdx === STEPS.length - 1;
-    nextBtn.textContent = isLast ? "Начать пользоваться" : "Далее";
+    const isLast = obState.stepIdx === steps.length - 1;
+    nextBtn.textContent = isLast ? tr("ob.finish") : tr("ob.next");
 
     const closeBtn = document.getElementById("obCloseReplayBtn");
     closeBtn.classList.toggle("hidden", obState.mandatory);
 
     const dotsEl = document.getElementById("obDots");
-    dotsEl.innerHTML = STEPS.map((_, i) =>
+    dotsEl.innerHTML = steps.map((_, i) =>
       `<span class="ob-dot ${i === obState.stepIdx ? "active" : (i < obState.stepIdx ? "done" : "")}"></span>`
     ).join("");
 
-    // Position spotlight after tab switch layout settles
     requestAnimationFrame(() => updateSpotlight(step.selector, Boolean(step.clickOpensSettings)));
     setTimeout(() => updateSpotlight(step.selector, Boolean(step.clickOpensSettings)), 120);
   }
@@ -426,7 +455,7 @@
       await fetch("/api/onboarding/complete", { method: "POST" });
     } catch {}
     closeOverlay();
-    window.LazerApp?.showToast?.("Добро пожаловать в LAZERIQ!");
+    window.LazerApp?.showToast?.(tr("ob.done_toast"));
   }
 
   async function start(isReplay = false) {
@@ -442,7 +471,7 @@
     if (!obState.resizeHandler) {
       obState.resizeHandler = () => {
         if (obState.active) {
-          const st = STEPS[obState.stepIdx];
+          const st = getSteps()[obState.stepIdx];
           updateSpotlight(st?.selector, Boolean(st?.clickOpensSettings));
         }
       };
@@ -460,18 +489,14 @@
         if (!obState.active) return;
         document.getElementById("onboardingRoot")?.classList.remove("ob-paused");
         await refreshStatus();
-        const st = STEPS[obState.stepIdx];
-        if (st && st.interactiveSetup) {
-          renderInteractiveSetup();
-        }
-        requestAnimationFrame(() => updateSpotlight(st?.selector, Boolean(st?.clickOpensSettings)));
+        // Re-render current step in case user changed language inside Settings
+        goToStep(obState.stepIdx);
       };
       window.addEventListener("lazeriq:settings-closed", obState.settingsCloseHandler);
     }
     if (!obState.keyHandler) {
       obState.keyHandler = ev => {
         if (!obState.active) return;
-        // Let Escape close the real Settings modal when it's open on top of onboarding
         const settingsModal = document.getElementById("settingsModal");
         if (settingsModal && !settingsModal.classList.contains("hidden")) {
           return;

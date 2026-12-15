@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
+from . import i18n
 from .config import FRONTEND_DIR, PROJECT_ROOT
 from .platform_utils import IS_WINDOWS
 
@@ -133,12 +134,12 @@ def _run_linux_sni_tray(
                         "visible": Variant("b", True),
                     },
                     3: {
-                        "label": Variant("s", "Открыть в браузере"),
+                        "label": Variant("s", i18n.t("tray.open")),
                         "enabled": Variant("b", True),
                         "visible": Variant("b", True),
                     },
                     4: {
-                        "label": Variant("s", "Перезапустить"),
+                        "label": Variant("s", i18n.t("tray.restart")),
                         "enabled": Variant("b", True),
                         "visible": Variant("b", True),
                     },
@@ -147,7 +148,7 @@ def _run_linux_sni_tray(
                         "visible": Variant("b", True),
                     },
                     6: {
-                        "label": Variant("s", "Выход"),
+                        "label": Variant("s", i18n.t("tray.quit")),
                         "enabled": Variant("b", True),
                         "visible": Variant("b", True),
                     },
@@ -432,10 +433,10 @@ def run_tray_blocking(
         menu = pystray.Menu(
             pystray.MenuItem(f"LAZERIQ ({version})", None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Открыть в браузере", _act_open, default=True),
-            pystray.MenuItem("Перезапустить", _act_restart),
+            pystray.MenuItem(i18n.t("tray.open"), _act_open, default=True),
+            pystray.MenuItem(i18n.t("tray.restart"), _act_restart),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Выход", _act_quit),
+            pystray.MenuItem(i18n.t("tray.quit"), _act_quit),
         )
 
         icon = pystray.Icon("LAZERIQ", image, f"LAZERIQ — {url}", menu)

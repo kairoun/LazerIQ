@@ -12,67 +12,72 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import analytics, platform_utils, pp_mods
+from . import analytics, i18n, platform_utils, pp_mods
 from .config import REALM_BRIDGE_BIN
 from .settings import get_client_realm_path, get_settings
 from .sync import parse_iso_dt
 
 WORKOUT_GOALS: dict[str, dict[str, Any]] = {
     "auto": {
-        "label": "Умный подбор",
-        "desc": "Коуч сам подбирает карты под твои просевшие скиллсеты и главные ошибки.",
+        "label": "Smart Pick",
+        "desc": "Automatically targets slumping skillsets and your top miss patterns.",
         "warmup": ["*streams/flow aim", "*jumps/wide & geometric", "*streams/bursts"],
         "core": [],  # dynamically resolved from cold/weak skillsets
         "push": ["*streams/spaced streams", "*jumps/cross-screen", "*streams/stamina"],
     },
     "aim_control": {
-        "label": "Aim Control (против Aim Ahead)",
-        "desc": "Учит доводить курсор до конца и не уводить его раньше клика.",
+        "label": "Aim Control",
+        "desc": "Fixes leaving circles early and sharpens snap control on jumps & tech.",
         "warmup": ["*jumps/linear", "*jumps/wide & geometric"],
         "core": ["*tech/aim control", "*tech/slider tech", "*jumps/sharp"],
         "push": ["*jumps/cross-screen", "*jumps/sharp"],
     },
     "streams_push": {
-        "label": "Стримы и Stamina",
-        "desc": "Закрепление flow aim, спейсинга и выносливости на длинных стримах.",
+        "label": "Streams & Stamina",
+        "desc": "Builds flow aim, spacing control, and endurance on longer streams.",
         "warmup": ["*streams/bursts", "*streams/flow aim"],
         "core": ["*streams/flow aim", "*streams/stamina"],
         "push": ["*streams/spaced streams", "*streams/stamina"],
     },
     "speed_up": {
-        "label": "Разгон Speed (205+ BPM)",
-        "desc": "Плавный выход на высокий BPM через быстрые бёрсты, катстримы и спид.",
+        "label": "Speed Push (205+ BPM)",
+        "desc": "Ramps up tapping speed through fast bursts, cutstreams, and speed maps.",
         "warmup": ["*streams/bursts", "*skillset/alt"],
         "core": ["*streams/cutstreams", "*streams/speed"],
         "push": ["*streams/speed", "*streams/stamina"],
     },
     "consistency": {
-        "label": "Марафоны и нервы",
-        "desc": "Длинные карты 4–6+ минут на стабильность точности и контроль концовок.",
+        "label": "Consistency & Marathons",
+        "desc": "Long 4–6+ min maps for steady accuracy and nerve control on endings.",
         "warmup": ["*streams/flow aim", "*jumps/stamina"],
         "core": ["*consistency/marathon", "*jumps/stamina"],
         "push": ["*consistency/marathon", "*streams/spaced streams"],
     },
     "reading_tech": {
-        "label": "Tech и Reading",
-        "desc": "Подтягиваем главные зоны роста профиля: слайдертек, фингер-контроль и чтение.",
+        "label": "Tech & Reading",
+        "desc": "Sharpens slidertech, finger control, and complex reading patterns.",
         "warmup": ["*skillset/reading", "*tech/finger control"],
         "core": ["*tech/slider tech", "*tech/finger control", "*tech/aim control"],
         "push": ["*tech/slider tech", "*skillset/reading"],
     },
 }
 
-SUBTYPE_RU = {
-    "aim_ahead": "рано увёл курсор",
-    "aim_behind": "курсор опоздал",
-    "undershoot": "недолёт",
-    "overshoot": "перелёт",
-    "overstream": "ранний клик (overstream)",
-    "understream": "поздний клик (understream)",
-    "tap_timing": "сбой тайминга",
-    "notelock_or_read": "чтение / notelock",
-    "aim_and_tap": "срыв aim + tap",
-}
+
+def get_workout_goals_list() -> list[dict[str, str]]:
+    return [
+        {
+            "id": k,
+            "label": i18n.t(f"be.coach.goal_{k}_label"),
+            "desc": i18n.t(f"be.coach.goal_{k}_desc"),
+        }
+        for k in WORKOUT_GOALS
+    ]
+
+
+def _subtype_label(sub: str) -> str:
+    key = f"miss.{sub}"
+    res = i18n.t(key)
+    return res if res != key else (sub or "miss")
 
 
 def is_osu_lazer_running() -> bool:
@@ -155,15 +160,15 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
     if aim_m > 0 and aim_ahead / max(1, aim_m) >= 0.42:
         pct = round(100 * aim_ahead / max(1, aim_m))
         priorities.append({
-            "title": f"Контроль доводки курсора (рано уводишь: {pct}% aim-миссов)",
-            "text": "Ты часто уводишь курсор с кружка чуть раньше клика. Помогут карты из *tech/aim control и *jumps/linear с акцентом на чёткое попадание без спешки.",
+            "title": i18n.t("be.coach.prio_aim_ahead_title", pct=pct),
+            "text": i18n.t("be.coach.prio_aim_ahead_text"),
             "goal": "aim_control",
         })
     elif aim_m > 0 and (undershoot + aim_behind) / max(1, aim_m) >= 0.48:
         pct = round(100 * (undershoot + aim_behind) / max(1, aim_m))
         priorities.append({
-            "title": f"Доводка и скорость курсора ({pct}% миссов — недолёт/опоздание)",
-            "text": "Курсор чуть не успевает дойти до края кружка на широких переходах. Сфокусируйся на чистой разминке и уверенном чтении траектории.",
+            "title": i18n.t("be.coach.prio_aim_late_title", pct=pct),
+            "text": i18n.t("be.coach.prio_aim_late_text"),
             "goal": "aim_control",
         })
 
@@ -176,31 +181,35 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
         if d_acc is not None:
             detail.append(f"Acc {d_acc:+.2f}%")
         if d_miss is not None:
-            detail.append(f"миссы {d_miss:+.1f}/карту")
+            detail.append(i18n.t("overview.card_misses", val=f"{d_miss:+.1f}"))
         priorities.append({
-            "title": f"Вернуть форму в {col_clean}",
-            "text": f"За последнюю неделю здесь просадка ({', '.join(detail) or 'ниже базы'}). Проведи целевую тренировку на комфортных {max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f} SR.",
+            "title": i18n.t("be.coach.prio_cold_title", col=col_clean),
+            "text": i18n.t(
+                "be.coach.prio_cold_text",
+                detail=", ".join(detail) or i18n.t("be.coach.prio_cold_fallback"),
+                sr=f"{max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f}",
+            ),
             "goal": "streams_push" if "stream" in col_clean else ("reading_tech" if "tech" in col_clean else "aim_control"),
         })
 
     if miss_r is not None and miss_b is not None and (miss_r - miss_b) >= 1.2:
         priorities.append({
-            "title": f"Снизить число миссов ({miss_r:.1f} за карту против {miss_b:.1f} обычно)",
-            "text": "Число срывов выросло — скорее всего, сложность карт слегка обгоняет текущий контроль. Верни 2–3 карты на стабильные S-ранги перед пушем.",
+            "title": i18n.t("be.coach.prio_misses_title", cur=f"{miss_r:.1f}", base=f"{miss_b:.1f}"),
+            "text": i18n.t("be.coach.prio_misses_text"),
             "goal": "consistency",
         })
 
     if len(priorities) < 3:
         priorities.append({
-            "title": "Подтянуть Tech & Reading для универсальности",
-            "text": "Контроль сложных ритмов и слайдертека напрямую снижает число случайных срывов на основных картах. 20 минут *tech/slider tech и *tech/finger control 2 раза в неделю дадут заметный рост.",
+            "title": i18n.t("be.coach.prio_tech_title"),
+            "text": i18n.t("be.coach.prio_tech_text"),
             "goal": "reading_tech",
         })
 
     if len(priorities) < 3:
         priorities.append({
-            "title": "Разгон скорости и выносливости в стримах",
-            "text": "Постепенный выход на более быстрые бёрсты и длинные стримы расширяет комфортный потолок SR без потери точности.",
+            "title": i18n.t("be.coach.prio_speed_title"),
+            "text": i18n.t("be.coach.prio_speed_text"),
             "goal": "speed_up",
         })
 
@@ -330,7 +339,7 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
                     "timestamp": chosen.get("timestamp", "00:00:000"),
                     "pattern": chosen.get("pattern", "other"),
                     "subtype": chosen.get("subtype", ""),
-                    "reason_ru": SUBTYPE_RU.get(chosen.get("subtype", ""), chosen.get("subtype", "ошибка")),
+                    "reason_ru": _subtype_label(chosen.get("subtype", "")),
                     "offset_ms": chosen.get("offset_ms"),
                     "_rank": choke_score,
                 })
@@ -340,27 +349,28 @@ def build_session_debrief(conn: sqlite3.Connection, session_id: int | None = Non
 
     # Build crisp 1-line headline verdict focused on accuracy, cleanliness & difficulty (not UR-only)
     if acc_delta is not None and acc_delta >= 0.7 and (miss_delta is None or miss_delta <= 0.3):
-        verdict = f"Сильная сессия: точность +{acc_delta:.2f}% к базе, {sess_s_ranks} S-рангов из {len(plays)}."
+        verdict = i18n.t("be.coach.debrief_strong", delta=f"{acc_delta:.2f}", s_ranks=sess_s_ranks, total=len(plays))
     elif miss_delta is not None and miss_delta <= -1.2:
-        verdict = f"Чистая сессия: в среднем {sess_avg_miss:.1f} миссов/карту (на {abs(miss_delta):.1f} меньше обычного)."
+        verdict = i18n.t("be.coach.debrief_clean", cur=f"{sess_avg_miss:.1f}", delta=f"{abs(miss_delta):.1f}")
     elif (acc_delta is not None and acc_delta <= -1.0) or (miss_delta is not None and miss_delta >= 2.0):
-        verdict = f"Тяжёлая сессия: точность {(sess.get('avg_acc') or 0):.1f}% и {sess_avg_miss:.1f} миссов/карту — похоже на усталость или сложный пуш."
+        verdict = i18n.t("be.coach.debrief_tough", acc=f"{(sess.get('avg_acc') or 0):.1f}", misses=f"{sess_avg_miss:.1f}")
     else:
-        verdict = f"Ровная рабочая сессия ({sess['plays_count']} карт, фокус: {(sess.get('dominant_collection') or 'смешанный').lstrip('*')})."
+        focus = (sess.get("dominant_collection") or "").lstrip("*") or i18n.t("be.coach.debrief_mixed")
+        verdict = i18n.t("be.coach.debrief_steady", plays=sess["plays_count"], focus=focus)
 
     top_sub = subtype_counter.most_common(1)[0] if subtype_counter else None
     top_pat = pattern_counter.most_common(1)[0] if pattern_counter else None
     takeaways: list[str] = []
     if top_sub:
-        takeaways.append(f"Главная причина миссов в сессии — {SUBTYPE_RU.get(top_sub[0], top_sub[0])} ({top_sub[1]} раз).")
+        takeaways.append(i18n.t("be.coach.takeaway_sub", reason=_subtype_label(top_sub[0]), count=top_sub[1]))
     if top_pat and top_pat[0] != "other":
-        takeaways.append(f"Больше всего ошибок пришлось на паттерн «{top_pat[0]}» ({top_pat[1]}).")
+        takeaways.append(i18n.t("be.coach.takeaway_pat", pattern=top_pat[0], count=top_pat[1]))
     fat_acc = sess.get("fatigue_acc_delta")
     if fat_acc is not None:
         if fat_acc <= -0.8:
-            takeaways.append(f"К концу сессии проявилась усталость: точность просела на {abs(fat_acc):.1f}%.")
+            takeaways.append(i18n.t("be.coach.takeaway_fat_drop", delta=f"{abs(fat_acc):.1f}"))
         elif fat_acc >= 0.6:
-            takeaways.append(f"Хорошо разыгрался по ходу сессии: точность выросла на +{fat_acc:.1f}% к финалу.")
+            takeaways.append(i18n.t("be.coach.takeaway_fat_up", delta=f"{fat_acc:.1f}"))
 
     # Recent sessions dropdown list (for switching debriefs)
     recent_sessions = [
@@ -786,7 +796,7 @@ def _resolve_phase_specs(
     cfg = WORKOUT_GOALS[goal]
     excluded_cols = set(wcfg.get("excluded_collections") or [])
     core_cols = list(cfg["core"])
-    auto_reason = cfg["desc"]
+    auto_reason = i18n.t(f"be.coach.goal_{goal}_desc")
     if goal == "auto":
         ov = analytics.get_overview(conn, range_days=30)
         cold = [f["collection"] for f in ov.get("form", []) if f["status"] == "cold" and f["collection"] not in excluded_cols][:2]
@@ -794,12 +804,12 @@ def _resolve_phase_specs(
         core_cols = list(dict.fromkeys(cold + rusty))
         if not core_cols:
             core_cols = [c for c in ("*tech/aim control", "*streams/flow aim", "*tech/slider tech") if c not in excluded_cols] or ["*streams/flow aim"]
-        auto_reason = "Подобрано под просевшие и заброшенные скиллсеты: " + ", ".join(c.lstrip("*") for c in core_cols)
+        auto_reason = i18n.t("be.coach.auto_reason", cols=", ".join(c.lstrip("*") for c in core_cols))
 
     is_marathon = goal == "consistency"
     specs = {
         "warmup": {
-            "title": "1. Разминка",
+            "title": i18n.t("be.coach.phase_warmup"),
             "collections": cfg["warmup"],
             "sr_lo": base_sr - 1.25,
             "sr_hi": base_sr - 0.45,
@@ -808,7 +818,7 @@ def _resolve_phase_specs(
             "dur_frac": 0.25,
         },
         "core": {
-            "title": "2. Целевая работа",
+            "title": i18n.t("be.coach.phase_core"),
             "collections": core_cols,
             "sr_lo": base_sr - 0.55,
             "sr_hi": base_sr + 0.25,
@@ -817,7 +827,7 @@ def _resolve_phase_specs(
             "dur_frac": 0.50,
         },
         "push": {
-            "title": "3. Пуш потолка",
+            "title": i18n.t("be.coach.phase_push"),
             "collections": cfg["push"],
             "sr_lo": base_sr + 0.15,
             "sr_hi": base_sr + 0.95,
@@ -902,7 +912,8 @@ def generate_workout(
 
     return {
         "goal": goal,
-        "goal_label": cfg["label"],
+        "goal_label": i18n.t(f"be.coach.goal_{goal}_label"),
+        "lang": i18n.get_active_language(),
         "mods": mods_key,
         "mods_list": mods_list,
         "reason": auto_reason,
@@ -928,13 +939,7 @@ def _ensure_active_workouts_table(conn: sqlite3.Connection) -> None:
 
 
 def _ru_misses(n: int) -> str:
-    n_abs = abs(int(n))
-    mod10, mod100 = n_abs % 10, n_abs % 100
-    if mod10 == 1 and mod100 != 11:
-        return f"{n_abs} мисс"
-    if 2 <= mod10 <= 4 and not (12 <= mod100 <= 14):
-        return f"{n_abs} мисса"
-    return f"{n_abs} миссов"
+    return i18n.plural_misses(n)
 
 
 def _weighted_percentile(pairs: list[tuple[float, float]], p: float) -> float:
@@ -1028,22 +1033,24 @@ def _compute_workout_adaptation(
     if mode == "relaxed":
         return {
             "adapt_ver": 2,
+            "lang": i18n.get_active_language(),
             "mode": "relaxed",
             "step": -1,
             "prev_rate": None,
             "prev_played": 0,
             "prev_completed": 0,
-            "label": "Мягкий режим (из настроек)",
+            "label": i18n.t("be.coach.adapt_relaxed"),
         }
     if mode == "strict":
         return {
             "adapt_ver": 2,
+            "lang": i18n.get_active_language(),
             "mode": "strict",
             "step": 1,
             "prev_rate": None,
             "prev_played": 0,
             "prev_completed": 0,
-            "label": "Жёсткий режим (из настроек)",
+            "label": i18n.t("be.coach.adapt_strict"),
         }
 
     # Scan up to 40 recent past workouts so empty clicked-through presets don't push real workouts out
@@ -1149,12 +1156,13 @@ def _compute_workout_adaptation(
 
     if raw_played < 4 or weighted_played <= 0:
         lbl = (
-            f"Авто: стандартный баланс ({raw_comp}/{raw_played} в прошлых тренировках)"
+            i18n.t("be.coach.adapt_few", comp=raw_comp, played=raw_played)
             if raw_played > 0
-            else "Авто: стандартный баланс (sightread)"
+            else i18n.t("be.coach.adapt_default")
         )
         return {
             "adapt_ver": 2,
+            "lang": i18n.get_active_language(),
             "mode": "auto",
             "step": 0,
             "prev_rate": round(100.0 * raw_comp / raw_played) if raw_played > 0 else None,
@@ -1167,19 +1175,20 @@ def _compute_workout_adaptation(
     rate_pct = round(rate * 100.0)
     if rate < 0.30:
         step = -2
-        lbl = f"Авто, мягче (−2): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
+        lbl = i18n.t("be.coach.adapt_softer2", pct=rate_pct, comp=raw_comp, played=raw_played)
     elif rate < 0.50:
         step = -1
-        lbl = f"Авто, мягче (−1): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
+        lbl = i18n.t("be.coach.adapt_softer1", pct=rate_pct, comp=raw_comp, played=raw_played)
     elif rate > 0.80 and raw_played >= 6:
         step = 1
-        lbl = f"Авто, выше (+1): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
+        lbl = i18n.t("be.coach.adapt_harder1", pct=rate_pct, comp=raw_comp, played=raw_played)
     else:
         step = 0
-        lbl = f"Авто, оптимальный баланс ({rate_pct}%, {raw_comp}/{raw_played} в прошлых тренировках)"
+        lbl = i18n.t("be.coach.adapt_optimal", pct=rate_pct, comp=raw_comp, played=raw_played)
 
     return {
         "adapt_ver": 2,
+        "lang": i18n.get_active_language(),
         "mode": "auto",
         "step": step,
         "prev_rate": rate_pct,
@@ -1203,7 +1212,7 @@ def _build_map_challenge(
     col = m.get("collection") or ""
     col_clean = col.lstrip("*")
     obj_cnt = max(150, int(m.get("total_objects") or 0) or int(round(float(m.get("duration_min") or 2.0) * 320)))
-    adapt = adaptation or {"mode": "auto", "step": 0, "label": "Авто: стандартный баланс"}
+    adapt = adaptation or {"mode": "auto", "step": 0, "label": i18n.t("be.coach.adapt_default")}
     step = int(adapt.get("step") or 0)
 
     # Select best matching sample from player's own score history
@@ -1213,23 +1222,23 @@ def _build_map_challenge(
         s1 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.45]
         if len(s1) >= 12:
             sample = s1
-            basis_scope = f"по {len(s1)} играм в {col_clean} ({max(1.0, sr - 0.45):.1f}–{sr + 0.45:.1f} SR)"
+            basis_scope = i18n.t("be.coach.basis_col", n=len(s1), col=col_clean, lo=f"{max(1.0, sr - 0.45):.1f}", hi=f"{sr + 0.45:.1f}")
         else:
             s2 = [h for h in history if col in h["collections"] and abs(h["sr"] - sr) <= 0.85]
             if len(s2) >= 10:
                 sample = s2
-                basis_scope = f"по {len(s2)} играм в {col_clean} ({max(1.0, sr - 0.85):.1f}–{sr + 0.85:.1f} SR)"
+                basis_scope = i18n.t("be.coach.basis_col", n=len(s2), col=col_clean, lo=f"{max(1.0, sr - 0.85):.1f}", hi=f"{sr + 0.85:.1f}")
 
     if not sample:
         s3 = [h for h in history if abs(h["sr"] - sr) <= 0.35]
         if len(s3) >= 15:
             sample = s3
-            basis_scope = f"по {len(s3)} играм на {max(1.0, sr - 0.35):.1f}–{sr + 0.35:.1f} SR"
+            basis_scope = i18n.t("be.coach.basis_sr", n=len(s3), lo=f"{max(1.0, sr - 0.35):.1f}", hi=f"{sr + 0.35:.1f}")
         else:
             s4 = [h for h in history if abs(h["sr"] - sr) <= 0.75]
             if len(s4) >= 8:
                 sample = s4
-                basis_scope = f"по {len(s4)} играм на {max(1.0, sr - 0.75):.1f}–{sr + 0.75:.1f} SR"
+                basis_scope = i18n.t("be.coach.basis_sr", n=len(s4), lo=f"{max(1.0, sr - 0.75):.1f}", hi=f"{sr + 0.75:.1f}")
 
     # Sightread- & cold-hand-calibrated percentiles (targeting ~55-70% completion on solid effort):
     # - warmup: cold hands -> comfortable entry (acc p35 - 0.2%, miss p58, acc cap 98.8%)
@@ -1262,14 +1271,14 @@ def _build_map_challenge(
             max_misses = 2
         elif phase_id == "push" and max_misses < 3 and sr >= base_sr + 0.25:
             max_misses = 3
-        basis = f"{basis_scope}: медиана {med_acc:.1f}% acc, ~{med_rate:.1f} миссов/1000 нот (в карте {obj_cnt} нот)"
+        basis = i18n.t("be.coach.basis_detail", scope=basis_scope, acc=f"{med_acc:.1f}", rate=f"{med_rate:.1f}", objs=obj_cnt)
     else:
         sr_diff = sr - base_sr
         med_acc = 96.5
         med_rate = 6.0
         target_acc = round(min(98.4, max(92.0, 96.2 - max(0.0, sr_diff) * 1.1 + acc_step_delta)), 1)
         max_misses = max(1, int(round(6.0 * miss_mult * (obj_cnt / 1000.0))))
-        basis = f"мало истории — стартовая оценка под {obj_cnt} нот"
+        basis = i18n.t("be.coach.basis_low", objs=obj_cnt)
 
     if prev_best:
         pb_acc = float(prev_best.get("acc") or 0.0)
@@ -1280,15 +1289,20 @@ def _build_map_challenge(
             if new_acc != target_acc or new_miss != max_misses:
                 target_acc, max_misses = new_acc, new_miss
                 kind = "pb_beat"
-                basis += f", скорректировано под твой прошлый рекорд ({pb_acc:.1f}%, {_ru_misses(pb_miss)})"
+                basis += i18n.t("be.coach.basis_pb", acc=f"{pb_acc:.1f}", misses=_ru_misses(pb_miss))
         elif phase_id == "warmup" and pb_acc >= target_acc and pb_miss <= max_misses:
             target_acc = round(min(99.0, pb_acc + 0.1), 1)
             max_misses = min(max_misses, pb_miss)
 
-    miss_txt = "FC (без миссов)" if max_misses == 0 else f"не более {max_misses} {'мисса' if max_misses == 1 else 'миссов'}"
+    if max_misses == 0:
+        miss_txt = i18n.t("be.coach.goal_fc")
+    else:
+        word = i18n.t("be.coach.goal_miss_word_1") if max_misses == 1 else i18n.t("be.coach.goal_miss_word_n")
+        miss_txt = i18n.t("be.coach.goal_max_misses", n=max_misses, word=word)
     label = f"≥{target_acc:.1f}%, {miss_txt}"
     return {
         "algo_ver": 4,
+        "lang": i18n.get_active_language(),
         "challenge_mode": adapt.get("mode", "auto"),
         "adapt_step": step,
         "adapt_label": adapt.get("label", ""),
@@ -1326,9 +1340,25 @@ def _annotate_workout_progress(
     base_sr = float(workout.get("base_sr") or 6.0)
     history: list[dict[str, Any]] | None = None
 
-    challenges_changed = False
+    active_lang = i18n.get_active_language()
+    lang_changed = workout.get("lang") != active_lang
+    if lang_changed:
+        g = workout.get("goal") or "auto"
+        workout["lang"] = active_lang
+        workout["goal_label"] = i18n.t(f"be.coach.goal_{g}_label")
+        if g == "auto":
+            _, workout["reason"] = _resolve_phase_specs(conn, g, base_sr, wcfg)
+        else:
+            workout["reason"] = i18n.t(f"be.coach.goal_{g}_desc")
+
+    challenges_changed = lang_changed
     adaptation = workout.get("adaptation")
-    if not isinstance(adaptation, dict) or adaptation.get("mode") != challenge_mode or adaptation.get("adapt_ver") != 2:
+    if (
+        not isinstance(adaptation, dict)
+        or adaptation.get("mode") != challenge_mode
+        or adaptation.get("adapt_ver") != 2
+        or adaptation.get("lang") != active_lang
+    ):
         adaptation = _compute_workout_adaptation(conn, created_at, challenge_mode=challenge_mode)
         workout["adaptation"] = adaptation
         challenges_changed = True
@@ -1420,6 +1450,8 @@ def _annotate_workout_progress(
     fb_votes = _load_feedback_profile(conn, workout.get("goal") or "auto")["votes_by_md5"]
     for ph_obj in workout.get("phases") or []:
         ph_id = ph_obj.get("id") or "core"
+        if ph_id in ("warmup", "core", "push"):
+            ph_obj["title"] = i18n.t(f"be.coach.phase_{ph_id}")
         if isinstance(ph_obj.get("target_sr"), str) and "\u2605" in ph_obj["target_sr"]:
             ph_obj["target_sr"] = ph_obj["target_sr"].replace("\u2605", "").strip()
             challenges_changed = True
@@ -1445,9 +1477,9 @@ def _annotate_workout_progress(
             m.setdefault("mods", mods_key)
             m["vote"] = fb_votes.get(m["md5"], 0)
 
-            # Compute data-driven v4 adaptive challenge (recomputes if mode changed or upgraded)
+            # Compute data-driven v4 adaptive challenge (recomputes if mode or language changed)
             ch = m.get("challenge")
-            if not ch or ch.get("algo_ver") != 4 or ch.get("challenge_mode") != challenge_mode:
+            if not ch or ch.get("algo_ver") != 4 or ch.get("challenge_mode") != challenge_mode or ch.get("lang") != active_lang:
                 if history is None:
                     history = _load_challenge_history(conn)
                 ch = _build_map_challenge(
@@ -1486,15 +1518,15 @@ def _annotate_workout_progress(
                 best = max(atts, key=lambda a: a["acc"] - a["nmiss"] * 0.6)
                 gaps = []
                 if best["acc"] < t_acc:
-                    gaps.append(f"ещё +{t_acc - best['acc']:.1f}% точности")
+                    gaps.append(i18n.t("be.coach.gap_acc", delta=f"{t_acc - best['acc']:.1f}"))
                 if best["nmiss"] > max_m:
                     diff_m = best["nmiss"] - max_m
-                    gaps.append(f"на {_ru_misses(diff_m)} меньше")
+                    gaps.append(i18n.t("be.coach.gap_misses", misses=_ru_misses(diff_m)))
                 m["status"] = "attempted"
                 m["played"] = True
                 m["challenge_passed"] = False
                 m["play_result"] = best
-                m["gap_text"] = "нужно " + " и ".join(gaps) if gaps else None
+                m["gap_text"] = i18n.t("be.coach.gap_need", gaps=i18n.t("be.coach.gap_and").join(gaps)) if gaps else None
 
     workout["completed_maps"] = completed
     workout["played_maps"] = played_cnt
@@ -1749,17 +1781,17 @@ def export_collection_to_realm(
     cname = (collection_name or get_settings()["workout"].get("export_collection_name") or "*coach/today").strip() or "*coach/today"
     rpath = realm_path if realm_path is not None else get_client_realm_path()
     if not md5s:
-        return {"ok": False, "error": "Список карт пуст"}
+        return {"ok": False, "error": i18n.t("be.coach.export_empty")}
     if not rpath.exists():
-        return {"ok": False, "error": f"Не найден {rpath}"}
+        return {"ok": False, "error": i18n.t("be.coach.export_no_realm", path=rpath)}
     if not REALM_BRIDGE_BIN.exists():
-        return {"ok": False, "error": "RealmBridge не собран"}
+        return {"ok": False, "error": i18n.t("be.coach.export_no_bridge")}
 
     if is_osu_lazer_running():
         return {
             "ok": False,
             "osu_running": True,
-            "error": f"osu!lazer сейчас открыт. Закрой игру на 3 секунды и нажми кнопку снова, чтобы безопасно сохранить коллекцию {cname}.",
+            "error": i18n.t("be.coach.export_osu_running", collection=cname),
         }
 
     # Always create a backup right before mutating client.realm
@@ -1780,7 +1812,7 @@ def export_collection_to_realm(
         )
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or "").strip()
-            return {"ok": False, "error": f"Ошибка записи Realm: {err}"}
+            return {"ok": False, "error": i18n.t("be.coach.export_realm_err", err=err)}
         return {
             "ok": True,
             "collection": cname,

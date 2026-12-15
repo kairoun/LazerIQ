@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from . import i18n
 from .settings import get_osu_files_dir
 
 
@@ -206,7 +207,7 @@ def tag_beatmaps_locally(conn: sqlite3.Connection, overwrite_existing: bool = Fa
     ]
 
     if not tasks:
-        return {"ok": True, "classified": 0, "collections_updated": 0, "message": "Все карты уже размечены скиллсетами."}
+        return {"ok": True, "classified": 0, "collections_updated": 0, "message": i18n.t("be.tagger.all_tagged")}
 
     workers = max(1, min(os.cpu_count() or 4, 6))
     if len(tasks) < 64 or workers == 1:
@@ -250,5 +251,5 @@ def tag_beatmaps_locally(conn: sqlite3.Connection, overwrite_existing: bool = Fa
         "classified": len(results),
         "tags_added": len(pairs),
         "collections_updated": len(col_counts),
-        "message": f"Размечено {len(results):,} карт по {len(col_counts)} скиллсет-коллекциям (только в базе osu! Coach).",
+        "message": i18n.t("be.tagger.tagged_msg", maps=f"{len(results):,}", cols=len(col_counts)),
     }

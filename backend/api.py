@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import urllib.parse
 
-from . import analytics, coach_engine, farm_engine, platform_utils, replay_scene, settings, skillset_tagger, skin_manager
+from . import analytics, coach_engine, farm_engine, i18n, platform_utils, replay_scene, settings, skillset_tagger, skin_manager
 from .config import FRONTEND_DIR, PROJECT_ROOT
 from .db import get_conn, init_db
 from .live_monitor import LiveMonitor
@@ -240,7 +240,7 @@ def api_system_restart() -> dict[str, Any]:
 
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             threading.Thread(target=_delayed_win_restart, daemon=True).start()
-        return {"ok": True, "service": "windows", "message": "LAZERIQ перезапускается…"}
+        return {"ok": True, "service": "windows", "message": i18n.t("be.api.restarting_win")}
 
     auto_st = tosu_manager.get_autostart_status()
     systemctl = shutil.which("systemctl")
@@ -260,7 +260,7 @@ def api_system_restart() -> dict[str, Any]:
                 pass
 
         threading.Thread(target=_delayed_systemd_restart, daemon=True).start()
-        return {"ok": True, "service": "osu-coach.service", "message": "Сервис перезапускается…"}
+        return {"ok": True, "service": "osu-coach.service", "message": i18n.t("be.api.restarting_svc")}
 
     if appimage_path and os.path.isfile(appimage_path):
         def _delayed_appimage_restart() -> None:
@@ -279,9 +279,9 @@ def api_system_restart() -> dict[str, Any]:
                 pass
 
         threading.Thread(target=_delayed_appimage_restart, daemon=True).start()
-        return {"ok": True, "service": "appimage", "message": "AppImage перезапускается…"}
+        return {"ok": True, "service": "appimage", "message": i18n.t("be.api.restarting_appimage")}
 
-    return {"ok": False, "error": "Автозапуск не включён — перезапусти приложение вручную"}
+    return {"ok": False, "error": i18n.t("be.api.restart_manual")}
 
 
 # ---------- STAGE 3: PERSONAL COACH (WEEKLY, DEBRIEF, WORKOUTS, *coach/today) ----------
@@ -326,21 +326,13 @@ class FarmExpandRequest(BaseModel):
 def api_coach_status() -> dict[str, Any]:
     return {
         "osu_running": coach_engine.is_osu_lazer_running(),
-        "goals": [
-            {"id": k, "label": v["label"], "desc": v["desc"]}
-            for k, v in coach_engine.WORKOUT_GOALS.items()
-        ],
+        "goals": coach_engine.get_workout_goals_list(),
     }
 
 
 @app.get("/api/coach/goals")
 def api_coach_goals() -> dict[str, Any]:
-    return {
-        "goals": [
-            {"id": k, "label": v["label"], "desc": v["desc"]}
-            for k, v in coach_engine.WORKOUT_GOALS.items()
-        ]
-    }
+    return {"goals": coach_engine.get_workout_goals_list()}
 
 
 @app.get("/api/coach/weekly")
@@ -358,7 +350,7 @@ def api_coach_debrief(session_id: int | None = Query(None)) -> dict[str, Any]:
     try:
         res = coach_engine.build_session_debrief(conn, session_id=session_id)
         if not res:
-            raise HTTPException(status_code=404, detail="Нет сессий для разбора")
+            raise HTTPException(status_code=404, detail=i18n.t("be.api.no_sessions"))
         return res
     finally:
         conn.close()
@@ -522,7 +514,35 @@ def api_mascot_assets() -> dict[str, Any]:
                     found = f"/static/assets/mascot/{pose}.{ext}?v={int(cand.stat().st_mtime)}"
                     break
         assets[pose] = found
-    return {"name": "Айрис", "assets": assets}
+    return {"name": i18n.t("ob.speaker_name"), "assets": assets}
+
+
+# ---------- INTERNATIONALIZATION (i18n) ----------
+@app.get("/api/i18n")
+def api_get_i18n(lang: str | None = Query(None)) -> Response:
+    import json as _json
+
+    info = i18n.get_locale_info()
+    target = (lang or info["active"]).strip().lower()
+    if target not in i18n.SUPPORTED_LANGUAGES:
+        target = info["active"]
+    payload = {
+        "lang": target,
+        "configured": info["configured"],
+        "detected": info["detected"],
+        "strings": i18n.get_bundle(target),
+        "info": info,
+    }
+    return Response(
+        content=_json.dumps(payload, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+@app.post("/api/i18n/open-locale-file")
+def api_open_locale_file(lang: str = Query("ru")) -> dict[str, Any]:
+    return i18n.open_locale_file(lang)
 
 
 # ---------- SETTINGS & PORTABILITY MAINTENANCE ----------
@@ -556,6 +576,7 @@ def api_get_settings() -> dict[str, Any]:
     return {
         "settings": cfg,
         "env": env,
+        "i18n": i18n.get_locale_info(),
         "collections": cols,
         "skins": skin_manager.list_all_skins(),
         "autostart": tosu_manager.get_autostart_status(),
@@ -567,6 +588,11 @@ def api_get_settings() -> dict[str, Any]:
 def api_put_settings(payload: dict[str, Any]) -> dict[str, Any]:
     before = settings.get_settings()
     updated = settings.save_settings(payload)
+
+    language_changed = (before.get("ui") or {}).get("language") != (updated.get("ui") or {}).get("language")
+    if language_changed:
+        i18n.invalidate_cache()
+        live_monitor.refresh_peak_window()
 
     rebuilt_sessions = None
     if before["live"]["session_gap_minutes"] != updated["live"]["session_gap_minutes"]:
@@ -589,6 +615,8 @@ def api_put_settings(payload: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "settings": updated,
         "env": settings.validate_environment(updated),
+        "i18n": i18n.get_locale_info(),
+        "language_changed": language_changed,
         "rebuilt_sessions": rebuilt_sessions,
         "workout_filters_changed": workout_filters_changed,
         "restart_recommended": port_changed or (before["service"]["tosu_port"] != updated["service"]["tosu_port"]),
@@ -1044,7 +1072,7 @@ def _launch_osu_lazer(arg: str) -> None:
             shown = argv[0] if argv else (cmd_str or "osu-lazer")
             raise HTTPException(
                 status_code=500,
-                detail=f"Команда запуска игры не найдена: {shown}. Укажи путь к osu.AppImage в Настройках → Игра и пути.",
+                detail=i18n.t("be.api.launcher_not_found", cmd=shown),
             )
     subprocess.Popen(
         [*argv, arg],
@@ -1116,7 +1144,7 @@ def api_open_beatmap_in_game(md5: str) -> dict[str, Any]:
     elif sid > 0:
         url = f"osu://s/{sid}"
     else:
-        raise HTTPException(status_code=400, detail="У локальной карты нет online ID — используйте кнопку открытия результата")
+        raise HTTPException(status_code=400, detail=i18n.t("be.api.no_online_id"))
 
     _launch_osu_lazer(url)
     return {"ok": True, "mode": "beatmap_uri", "target": url}

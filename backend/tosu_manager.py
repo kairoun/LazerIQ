@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
+from . import i18n
 from .config import DATA_DIR, PROJECT_ROOT
 from .platform_utils import IS_WINDOWS, clean_subprocess_env, popen_detached_kwargs
 from .settings import get_tosu_port, get_web_port
@@ -205,7 +206,7 @@ class TosuManager:
                 "total_mb": 0.0,
                 "speed_mb_s": 0.0,
                 "version": "",
-                "message": f"Ищу последний релиз tosu для {'Windows' if IS_WINDOWS else 'Linux'}…",
+                "message": i18n.t("be.tosu.searching", os="Windows" if IS_WINDOWS else "Linux"),
                 "error": None,
             })
             self._emit_progress()
@@ -230,7 +231,7 @@ class TosuManager:
                     os_asset = a
                     break
             if not os_asset:
-                raise RuntimeError(f"Не найден {target_os}-архив в последнем релизе tosuapp/tosu")
+                raise RuntimeError(i18n.t("be.tosu.no_archive", os=target_os))
 
             dl_url = os_asset["browser_download_url"]
             total_bytes = int(os_asset.get("size") or 0)
@@ -241,7 +242,7 @@ class TosuManager:
                 "version": tag,
                 "percent": 12.0,
                 "total_mb": total_mb,
-                "message": f"Скачиваю tosu {tag} ({total_mb} МБ)…",
+                "message": i18n.t("be.tosu.downloading", tag=tag, mb=total_mb),
             })
             self._emit_progress()
 
@@ -276,7 +277,7 @@ class TosuManager:
                             "downloaded_mb": round(downloaded / (1024 * 1024), 1),
                             "total_mb": total_mb,
                             "speed_mb_s": round(speed, 1),
-                            "message": f"Скачивание tosu {tag}: {downloaded/(1024*1024):.1f} / {total_mb:.1f} МБ ({speed:.1f} МБ/с)",
+                            "message": i18n.t("be.tosu.dl_progress", tag=tag, done=f"{downloaded/(1024*1024):.1f}", total=f"{total_mb:.1f}", speed=f"{speed:.1f}"),
                         })
                         self._emit_progress()
                         last_emit = now
@@ -285,7 +286,7 @@ class TosuManager:
                 "stage": "extracting",
                 "percent": 82.0,
                 "downloaded_mb": round(downloaded / (1024 * 1024), 1),
-                "message": "Распаковываю архив и настраиваю конфигурацию…",
+                "message": i18n.t("be.tosu.extracting"),
             })
             self._emit_progress()
 
@@ -308,7 +309,7 @@ class TosuManager:
                     bin_path = p
                     break
             if not bin_path:
-                raise RuntimeError(f"Исполняемый файл {exe_name} не найден после распаковки")
+                raise RuntimeError(i18n.t("be.tosu.no_exe", exe=exe_name))
 
             if not IS_WINDOWS:
                 st_mode = bin_path.stat().st_mode
@@ -319,7 +320,7 @@ class TosuManager:
             self.install_state.update({
                 "stage": "verifying",
                 "percent": 94.0,
-                "message": "Проверяю установленный бинарник…",
+                "message": i18n.t("be.tosu.verifying"),
             })
             self._emit_progress()
             time.sleep(0.25)
@@ -328,7 +329,7 @@ class TosuManager:
                 "active": False,
                 "stage": "done",
                 "percent": 100.0,
-                "message": f"tosu {tag} успешно установлен!",
+                "message": i18n.t("be.tosu.installed_ok", tag=tag),
                 "error": None,
             })
             self._emit_progress()
@@ -337,7 +338,7 @@ class TosuManager:
             self.install_state.update({
                 "active": False,
                 "stage": "error",
-                "message": "Не удалось установить tosu",
+                "message": i18n.t("be.tosu.install_failed"),
                 "error": str(exc),
             })
             self._emit_progress()
@@ -348,13 +349,13 @@ class TosuManager:
             return {"ok": True, "has_ptrace_cap": True}
         binary = self.find_binary()
         if not binary:
-            return {"ok": False, "error": "Сначала установите tosu"}
+            return {"ok": False, "error": i18n.t("be.tosu.install_first")}
         pkexec = shutil.which("pkexec")
         setcap = shutil.which("setcap") or "/usr/sbin/setcap"
         if not pkexec:
             return {
                 "ok": False,
-                "error": f"pkexec не найден. Выполните вручную: sudo setcap cap_sys_ptrace=eip {binary}",
+                "error": i18n.t("be.tosu.no_pkexec", binary=binary),
             }
         try:
             proc = subprocess.run(
@@ -364,7 +365,7 @@ class TosuManager:
                 timeout=45,
             )
             if proc.returncode != 0:
-                msg = (proc.stderr or proc.stdout or "").strip() or "Отменено пользователем"
+                msg = (proc.stderr or proc.stdout or "").strip() or i18n.t("be.tosu.cancelled")
                 return {"ok": False, "error": msg}
             ok = self.has_ptrace_cap(binary)
             # Restart tosu if already running so new capability applies
@@ -373,14 +374,14 @@ class TosuManager:
                 self.start_tosu()
             return {"ok": ok, "has_ptrace_cap": ok}
         except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "Истекло время ожидания подтверждения пароля"}
+            return {"ok": False, "error": i18n.t("be.tosu.timeout")}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
     def start_tosu(self) -> dict[str, Any]:
         binary = self.find_binary()
         if not binary:
-            return {"ok": False, "error": "tosu не установлен"}
+            return {"ok": False, "error": i18n.t("be.tosu.not_installed")}
         if self.is_port_open():
             return {"ok": True, "already_running": True}
 
@@ -405,7 +406,7 @@ class TosuManager:
             if self.is_port_open():
                 return {"ok": True, "pid": self._proc.pid if self._proc else None}
             if self._proc and self._proc.poll() is not None:
-                return {"ok": False, "error": f"tosu завершился с кодом {self._proc.returncode}"}
+                return {"ok": False, "error": i18n.t("be.tosu.exited", code=self._proc.returncode)}
             time.sleep(0.2)
 
         return {"ok": True, "pid": self._proc.pid if self._proc else None, "note": "starting"}
@@ -478,7 +479,7 @@ class TosuManager:
                         pass
             return {"ok": True, "autostart": self._get_windows_autostart_status()}
         except Exception as exc:
-            return {"ok": False, "error": f"Ошибка настройки автозагрузки Windows: {exc}"}
+            return {"ok": False, "error": i18n.t("be.tosu.win_auto_err", err=exc)}
 
     def get_autostart_status(self) -> dict[str, Any]:
         if IS_WINDOWS:
@@ -509,7 +510,7 @@ class TosuManager:
             return self._set_windows_autostart(enable)
         systemctl = shutil.which("systemctl")
         if not systemctl:
-            return {"ok": False, "error": "systemctl не найден в системе"}
+            return {"ok": False, "error": i18n.t("be.tosu.no_systemctl")}
 
         SYSTEMD_USER_DIR.mkdir(parents=True, exist_ok=True)
         service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME

@@ -7,16 +7,11 @@
   const PF_X = 64;
   const PF_Y = 48;
 
-  const SUBTYPE_RU = {
-    aim_ahead: "рано увёл курсор",
-    aim_behind: "курсор опоздал",
-    undershoot: "недолёт",
-    overshoot: "перелёт",
-    overstream: "ранний клик (overstream)",
-    understream: "поздний клик (understream)",
-    tap_timing: "сбой тайминга",
-    notelock_or_read: "чтение / notelock",
-    aim_and_tap: "срыв aim + tap",
+  const _t = (k, vars) => (window.I18N ? window.I18N.t(k, vars) : k);
+  const subtypeLabel = sub => {
+    const k = `miss.${sub}`;
+    const v = _t(k);
+    return v !== k ? v : (sub || "miss");
   };
 
   function fmtMs(ms) {
@@ -1268,7 +1263,7 @@
       document.addEventListener("keydown", this._boundKeyDown);
       getAudioCtx();
 
-      document.getElementById("plTitle").textContent = "Загружаю сцену и аудио…";
+      document.getElementById("plTitle").textContent = _t("player.loading");
       document.getElementById("plSub").textContent = "";
       document.getElementById("plToggleHd")?.classList.add("hidden");
       document.getElementById("plToggleFl")?.classList.add("hidden");
@@ -1283,7 +1278,7 @@
         ensureSkinLoaded(this.playerCfg.skin_id),
       ]);
       if (!scene) {
-        document.getElementById("plTitle").textContent = "Реплей недоступен для просмотра";
+        document.getElementById("plTitle").textContent = _t("player.unavailable");
         return;
       }
 
@@ -1380,7 +1375,7 @@
       if (tickBox) {
         tickBox.innerHTML = errs.map((e, i) => {
           const left = clamp((e.time_ms / dur) * 100, 0, 100);
-          return `<div class="pl-tick ${i === this.activeErrIdx ? "active" : ""}" style="left:${left.toFixed(2)}%" data-err-idx="${i}" title="${fmtMs(e.time_ms)} — ${SUBTYPE_RU[e.subtype] || e.subtype}"></div>`;
+          return `<div class="pl-tick ${i === this.activeErrIdx ? "active" : ""}" style="left:${left.toFixed(2)}%" data-err-idx="${i}" title="${fmtMs(e.time_ms)} — ${subtypeLabel(e.subtype)}"></div>`;
         }).join("");
         tickBox.querySelectorAll(".pl-tick").forEach(el => {
           el.addEventListener("click", ev => {
@@ -1397,8 +1392,8 @@
       const btnPlay = document.getElementById("plPlayBtn");
       if (btnPlay) {
         btnPlay.innerHTML = this.playing
-          ? `${ic ? ic.pause(13) : ""}<span>Пауза</span>`
-          : `${ic ? ic.play(13) : ""}<span>Старт</span>`;
+          ? `${ic ? ic.pause(13) : ""}<span>${_t("player.pause")}</span>`
+          : `${ic ? ic.play(13) : ""}<span>${_t("player.play")}</span>`;
       }
 
       document.querySelectorAll("#plSpeedGroup .seg-btn").forEach(b => {
@@ -1412,8 +1407,8 @@
         if (hasHd) {
           hdBtn.classList.toggle("active", !this.disableHd);
           hdBtn.innerHTML = this.disableHd
-            ? `${ic ? ic.eye(14) : ""}<span>HD выкл (NM)</span>`
-            : `${ic ? ic.eyeOff(14) : ""}<span>HD вкл</span>`;
+            ? `${ic ? ic.eye(14) : ""}<span>${_t("player.hd_off")}</span>`
+            : `${ic ? ic.eyeOff(14) : ""}<span>${_t("player.hd_on")}</span>`;
         }
       }
 
@@ -1424,8 +1419,8 @@
         if (hasFl) {
           flBtn.classList.toggle("active", !this.disableFl);
           flBtn.innerHTML = this.disableFl
-            ? `${ic ? ic.eye(14) : ""}<span>FL выкл</span>`
-            : `${ic ? ic.eyeOff(14) : ""}<span>FL вкл</span>`;
+            ? `${ic ? ic.eye(14) : ""}<span>${_t("player.fl_off")}</span>`
+            : `${ic ? ic.eyeOff(14) : ""}<span>${_t("player.fl_on")}</span>`;
         }
       }
 
@@ -1434,8 +1429,8 @@
       const muteBtn = document.getElementById("plToggleMute");
       if (muteBtn) {
         muteBtn.innerHTML = this.muted
-          ? `${ic ? ic.volumeOff(14) : ""}<span>Звук выкл</span>`
-          : `${ic ? ic.volumeOn(14) : ""}<span>Звук</span>`;
+          ? `${ic ? ic.volumeOff(14) : ""}<span>${_t("player.sound_off")}</span>`
+          : `${ic ? ic.volumeOn(14) : ""}<span>${_t("player.sound_on")}</span>`;
         muteBtn.classList.toggle("active", !this.muted);
       }
 
@@ -1444,7 +1439,12 @@
       if (errBadge) {
         if (this.activeErrIdx >= 0 && errs[this.activeErrIdx]) {
           const e = errs[this.activeErrIdx];
-          errBadge.textContent = `Ошибка ${this.activeErrIdx + 1}/${errs.length} — ${fmtMs(e.time_ms)} (${SUBTYPE_RU[e.subtype] || e.subtype})`;
+          errBadge.textContent = _t("player.miss_badge", {
+            idx: this.activeErrIdx + 1,
+            total: errs.length,
+            ts: fmtMs(e.time_ms),
+            reason: subtypeLabel(e.subtype),
+          });
           errBadge.classList.remove("hidden");
         } else {
           errBadge.classList.add("hidden");
@@ -1755,11 +1755,11 @@
     const ic = window.UI_ICONS;
     if (ic) {
       const setBtn = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
-      setBtn("plReplayMoment", `${ic.replay(13)}<span>Повтор</span>`);
-      setBtn("plPrevErr", `${ic.prev(13)}<span>Пред. мисс</span>`);
-      setBtn("plNextErr", `<span>След. мисс</span>${ic.next(13)}`);
-      setBtn("plOpenSkinSettings", `${ic.settings(14)}<span>Скин</span>`);
-      setBtn("plOpenInGame", `${ic.play(12)}<span>В игру</span>`);
+      setBtn("plReplayMoment", `${ic.replay(13)}<span>${_t("player.replay_btn")}</span>`);
+      setBtn("plPrevErr", `${ic.prev(13)}<span>${_t("player.prev_miss")}</span>`);
+      setBtn("plNextErr", `<span>${_t("player.next_miss")}</span>${ic.next(13)}`);
+      setBtn("plOpenSkinSettings", `${ic.settings(14)}<span>${_t("player.skin_btn")}</span>`);
+      setBtn("plOpenInGame", `${ic.play(12)}<span>${_t("common.in_game")}</span>`);
       setBtn("plCloseBtn", ic.x(16));
     }
     document.getElementById("plToggleMute")?.addEventListener("click", () => {

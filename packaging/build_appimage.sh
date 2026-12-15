@@ -58,10 +58,11 @@ echo "==> Publishing self-contained RealmBridge (linux-x64)..."
 )
 chmod +x "${APPDIR}/usr/lib/realm_bridge/RealmBridge"
 
-# 4. Copy LAZERIQ application code & frontend assets
-echo "==> Copying backend & frontend..."
+# 4. Copy LAZERIQ application code, frontend assets & locales
+echo "==> Copying backend, frontend & locales..."
 cp -a "${ROOT_DIR}/backend" "${APPDIR}/usr/share/lazeriq/"
 cp -a "${ROOT_DIR}/frontend" "${APPDIR}/usr/share/lazeriq/"
+cp -a "${ROOT_DIR}/locales" "${APPDIR}/usr/share/lazeriq/"
 printf '%s\n' "${VERSION}" > "${APPDIR}/usr/share/lazeriq/VERSION"
 find "${APPDIR}/usr/share/lazeriq" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 

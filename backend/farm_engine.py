@@ -7,28 +7,39 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import coach_engine, pp_mods
+from . import coach_engine, i18n, pp_mods
 from .settings import get_settings
 from .sync import parse_iso_dt
 
 
 FARM_SKILLSET_FAMILIES: list[dict[str, str]] = [
-    {"id": "auto", "label": "Авто (под форму)"},
-    {"id": "family:jumps", "label": "Джампы"},
-    {"id": "family:streams", "label": "Стримы"},
-    {"id": "family:alt", "label": "Альт"},
-    {"id": "family:tech", "label": "Тек"},
-    {"id": "family:marathon", "label": "Марафоны"},
+    {"id": "auto", "label": "Auto (Form)"},
+    {"id": "family:jumps", "label": "Jumps"},
+    {"id": "family:streams", "label": "Streams"},
+    {"id": "family:alt", "label": "Alt"},
+    {"id": "family:tech", "label": "Tech"},
+    {"id": "family:marathon", "label": "Marathons"},
 ]
 
-_FAMILY_LABELS = {f["id"]: f["label"] for f in FARM_SKILLSET_FAMILIES}
+_FAMILY_KEY_MAP = {
+    "auto": "be.farm.fam_auto",
+    "family:jumps": "be.farm.fam_jumps",
+    "family:streams": "be.farm.fam_streams",
+    "family:alt": "be.farm.fam_alt",
+    "family:tech": "be.farm.fam_tech",
+    "family:marathon": "be.farm.fam_marathon",
+}
+
+
+def get_farm_skillset_families() -> list[dict[str, str]]:
+    return [{"id": fid, "label": i18n.t(tkey)} for fid, tkey in _FAMILY_KEY_MAP.items()]
 
 
 def normalize_farm_skillset(skillset: str | None) -> str:
     raw = str(skillset or "").strip()
     if not raw or raw.lower() == "auto":
         return "auto"
-    if raw in _FAMILY_LABELS:
+    if raw in _FAMILY_KEY_MAP:
         return raw
     if not raw.startswith("*"):
         raw = "*" + raw
@@ -41,7 +52,7 @@ def _resolve_skillset_collections(
 ) -> tuple[list[str] | None, str]:
     """Resolve user-chosen skillset filter into (matching_collection_names | None, display_label)."""
     if skillset_key == "auto":
-        return None, _FAMILY_LABELS["auto"]
+        return None, i18n.t("be.farm.fam_auto")
     if skillset_key == "family:jumps":
         cols = [
             r[0]
@@ -49,7 +60,7 @@ def _resolve_skillset_collections(
                 "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*jumps/%'"
             ).fetchall()
         ]
-        return (cols or ["*jumps/linear", "*jumps/wide & geometric", "*jumps/sharp"]), _FAMILY_LABELS[skillset_key]
+        return (cols or ["*jumps/linear", "*jumps/wide & geometric", "*jumps/sharp"]), i18n.t("be.farm.fam_jumps")
     if skillset_key == "family:streams":
         cols = [
             r[0]
@@ -57,7 +68,7 @@ def _resolve_skillset_collections(
                 "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*streams/%'"
             ).fetchall()
         ]
-        return (cols or ["*streams/flow aim", "*streams/bursts", "*streams/stamina", "*streams/speed"]), _FAMILY_LABELS[skillset_key]
+        return (cols or ["*streams/flow aim", "*streams/bursts", "*streams/stamina", "*streams/speed"]), i18n.t("be.farm.fam_streams")
     if skillset_key == "family:tech":
         cols = [
             r[0]
@@ -65,11 +76,11 @@ def _resolve_skillset_collections(
                 "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*tech/%' OR collection_name = '*skillset/reading'"
             ).fetchall()
         ]
-        return (cols or ["*tech/aim control", "*tech/slider tech", "*tech/finger control"]), _FAMILY_LABELS[skillset_key]
+        return (cols or ["*tech/aim control", "*tech/slider tech", "*tech/finger control"]), i18n.t("be.farm.fam_tech")
     if skillset_key == "family:alt":
-        return ["*skillset/alt"], _FAMILY_LABELS[skillset_key]
+        return ["*skillset/alt"], i18n.t("be.farm.fam_alt")
     if skillset_key == "family:marathon":
-        return ["*consistency/marathon"], _FAMILY_LABELS[skillset_key]
+        return ["*consistency/marathon"], i18n.t("be.farm.fam_marathon")
     return [skillset_key], skillset_key.lstrip("*")
 
 
@@ -126,7 +137,7 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
         (week_cut,),
     ).fetchall()
 
-    window_label = "за последние 7 дней"
+    window_label = i18n.t("be.farm.win_7d")
     if len(week_rows) < 6:
         month_cut = (ref_dt - timedelta(days=30)).isoformat()
         week_rows = conn.execute(
@@ -141,7 +152,7 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
             """,
             (month_cut,),
         ).fetchall()
-        window_label = "за последние 30 дней"
+        window_label = i18n.t("be.farm.win_30d")
 
     # Active session plays from recent scores + live_attempts
     sess_score_rows = [r for r in week_rows if str(r["date_utc"] or "") >= sess_cut]
@@ -293,7 +304,7 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
 
     # Session phase hint
     session_phase = "idle"
-    phase_label = f"Опора на форму {window_label}"
+    phase_label = i18n.t("be.farm.phase_idle", window=window_label)
     if session_active:
         sess_accs = [float(x.get("acc") or 0) for x in sess_items]
         sess_misses = [int(x.get("nmiss") or 0) for x in sess_items]
@@ -301,13 +312,13 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
         avg_sm = sum(sess_misses) / max(1, len(sess_misses))
         if len(sess_items) <= 4:
             session_phase = "warmup"
-            phase_label = f"Разминка сессии ({len(sess_items)} игр, ср. {avg_sa:.1f}%)"
+            phase_label = i18n.t("be.farm.phase_warmup", plays=len(sess_items), acc=f"{avg_sa:.1f}")
         elif len(sess_items) >= 14 and avg_sm >= 6.0:
             session_phase = "fatigue"
-            phase_label = f"Есть признаки усталости ({len(sess_items)} игр, {avg_sm:.1f} мисс/карту) — выбирай короткие и комфортные карты"
+            phase_label = i18n.t("be.farm.phase_fatigue", plays=len(sess_items), misses=f"{avg_sm:.1f}")
         else:
             session_phase = "peak"
-            phase_label = f"Активная сессия ({len(sess_items)} игр, ср. {avg_sa:.1f}%) — 60% веса отдано текущему состоянию"
+            phase_label = i18n.t("be.farm.phase_peak", plays=len(sess_items), acc=f"{avg_sa:.1f}")
 
     return {
         "session_active": session_active,
@@ -426,17 +437,17 @@ def _comfort_and_reason(
         score += 14.0
         if col and col in hot_col_set:
             score += 6.0
-        reasons.append(f"скиллсет {col_clean or selected_skillset_label}")
+        reasons.append(i18n.t("be.farm.reason_skill", name=col_clean or selected_skillset_label))
     elif col and col in hot_col_set:
         score += 18.0
-        reasons.append(f"горячий скиллсет {col_clean}")
+        reasons.append(i18n.t("be.farm.reason_hot", name=col_clean))
 
     eff_bpm = float(ms["bpm"])
     bpm_diff = abs(eff_bpm - float(form["sweet_bpm"]))
     if bpm_diff <= 12:
         score += 12.0
         if not reasons:
-            reasons.append(f"комфортный темп {int(round(eff_bpm))} BPM")
+            reasons.append(i18n.t("be.farm.reason_bpm", bpm=int(round(eff_bpm))))
     elif bpm_diff <= 25:
         score += 5.0
     elif bpm_diff > 45:
@@ -462,7 +473,7 @@ def _comfort_and_reason(
         score += 7.0
         if form.get("session_phase") == "fatigue" and eff_len <= 125000:
             score += 6.0
-            reasons.append("короткая карта под усталость")
+            reasons.append(i18n.t("be.farm.reason_short_fat"))
     elif eff_len > 260000:
         score -= 8.0 if form.get("session_phase") != "fatigue" else 16.0
 
@@ -471,17 +482,17 @@ def _comfort_and_reason(
     if choke_info is not None:
         ch_acc = float(choke_info["acc"])
         ch_miss = int(choke_info["nmiss"])
-        miss_txt = coach_engine._ru_misses(ch_miss)
-        reason = f"Прошлый трай {ch_acc:.1f}% и {miss_txt}, чистый проход улучшит результат"
+        miss_txt = i18n.plural_misses(ch_miss)
+        reason = i18n.t("be.farm.reason_choke", acc=f"{ch_acc:.1f}", misses=miss_txt)
         score = min(99.0, max(35.0, score + 10.0))
     else:
         if not reasons:
             if ar_diff <= 0.4 and cs_diff <= 0.4:
-                reasons.append(f"удобные AR {eff_ar:.1f} и CS {eff_cs:.1f}")
+                reasons.append(i18n.t("be.farm.reason_arcs", ar=f"{eff_ar:.1f}", cs=f"{eff_cs:.1f}"))
             else:
-                reasons.append("подходит под текущую точность и темп")
+                reasons.append(i18n.t("be.farm.reason_fit"))
         if mods_key != "NM":
-            reason = f"С +{mods_key}: {reasons[0]}"
+            reason = i18n.t("be.farm.reason_modded", mods=mods_key, reason=reasons[0])
         else:
             reason = reasons[0][0].upper() + reasons[0][1:]
 
@@ -985,13 +996,23 @@ def _annotate_farm_votes_and_progress(
                     "mods": r["mods"] or "NM",
                 }
 
+    sec_i18n = {
+        "comfortable": ("be.farm.sec_comf_title", "be.farm.sec_comf_sub"),
+        "chokes": ("be.farm.sec_chokes_title", "be.farm.sec_chokes_sub"),
+        "ceiling": ("be.farm.sec_ceil_title", "be.farm.sec_ceil_sub"),
+    }
     for sec in data.get("sections") or []:
+        sid = sec.get("id")
+        if sid in sec_i18n:
+            sec["title"] = i18n.t(sec_i18n[sid][0])
+            sec["subtitle"] = i18n.t(sec_i18n[sid][1])
         for m in sec.get("maps") or []:
             m["vote"] = fb_votes.get(m["md5"], 0)
             pr = played_best.get(m["md5"])
             m["play_result"] = pr
             m["played"] = pr is not None
 
+    data["lang"] = i18n.get_active_language()
     data["md5s"] = md5s
     data["total_maps"] = len(md5s)
     data["export_collection_name"] = "*coach/farm"
@@ -1041,31 +1062,32 @@ def generate_farm_recommendations(
     sections = [
         {
             "id": "comfortable",
-            "title": "1. Уверенный фарм",
-            "subtitle": "Комфортные карты под твою текущую форму с высоким шансом FC и реальным приростом PP",
+            "title": i18n.t("be.farm.sec_comf_title"),
+            "subtitle": i18n.t("be.farm.sec_comf_sub"),
             "maps": comf_maps,
         },
         {
             "id": "chokes",
-            "title": "2. Близкие чоуки",
-            "subtitle": "Карты с 1–5 миссами и хорошей точностью, которые проще всего дожать прямо сейчас",
+            "title": i18n.t("be.farm.sec_chokes_title"),
+            "subtitle": i18n.t("be.farm.sec_chokes_sub"),
             "maps": choke_maps,
         },
         {
             "id": "ceiling",
-            "title": "3. Потолок дня",
-            "subtitle": "Претенденты в Топ-15 профиля и личный рекорд на пике разминки",
+            "title": i18n.t("be.farm.sec_ceil_title"),
+            "subtitle": i18n.t("be.farm.sec_ceil_sub"),
             "maps": ceil_maps,
         },
     ]
 
     all_md5s = [m["md5"] for s in sections for m in s["maps"]]
     return {
+        "lang": i18n.get_active_language(),
         "mods": mods_key,
         "mods_list": mods_list,
         "skillset": skillset_key,
         "skillset_label": skillset_label,
-        "skillset_families": FARM_SKILLSET_FAMILIES,
+        "skillset_families": get_farm_skillset_families(),
         "available_skillsets": _list_available_farm_skillsets(conn),
         "ranked_maps_count": ranked_cnt,
         "form": form,
@@ -1113,12 +1135,12 @@ def get_or_create_farm(
             try:
                 saved = json.loads(row["workout_json"])
                 saved_cnt = sum(len(s.get("maps") or []) for s in (saved.get("sections") or []))
-                if saved_cnt > 0:
+                if saved_cnt > 0 and saved.get("lang") == i18n.get_active_language():
                     # Refresh form summary & available skillsets live while keeping map list pinned
                     saved["form"] = _analyze_farm_form(conn)
                     saved["skillset"] = skillset_key
                     saved["skillset_label"] = skillset_label
-                    saved["skillset_families"] = FARM_SKILLSET_FAMILIES
+                    saved["skillset_families"] = get_farm_skillset_families()
                     saved["available_skillsets"] = _list_available_farm_skillsets(conn)
                     return _annotate_farm_votes_and_progress(conn, saved, row["created_at"])
             except Exception:
@@ -1198,7 +1220,7 @@ def expand_farm_pool(
     saved["form"] = form
     saved["skillset"] = skillset_key
     saved["skillset_label"] = skillset_label
-    saved["skillset_families"] = FARM_SKILLSET_FAMILIES
+    saved["skillset_families"] = get_farm_skillset_families()
     saved["available_skillsets"] = _list_available_farm_skillsets(conn)
     annotated = _annotate_farm_votes_and_progress(conn, saved, created_at)
     with conn:

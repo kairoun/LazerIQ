@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import i18n
 from .sync import effective_score_play_sec, parse_iso_dt
 
 
@@ -55,7 +56,7 @@ def _derive_peak_window_from_curve(
             "peak_bucket": None,
             "peak_acc": None,
             "peak_misses": None,
-            "reason": "Недостаточно длинных сессий — используются стандартные границы чистого геймплея (0–15м / 15–55м / 55м+)",
+            "reason": i18n.t("be.analytics.fatigue_fallback"),
         }
 
     # Weighted means for UR and SR across populated buckets
@@ -127,7 +128,13 @@ def _derive_peak_window_from_curve(
         "peak_acc": best_b.get("avg_acc"),
         "peak_sr": best_b.get("avg_sr"),
         "peak_misses": best_b.get("avg_misses"),
-        "reason": f"Рассчитано по {sessions_analyzed} сессиям чистого геймплея (пик: {peak_label}, {best_b.get('avg_acc')}% на {best_b.get('avg_sr')} SR)",
+        "reason": i18n.t(
+            "be.analytics.fatigue_auto",
+            sessions=sessions_analyzed,
+            bucket=peak_label,
+            acc=best_b.get("avg_acc"),
+            sr=best_b.get("avg_sr"),
+        ),
     }
 
 
@@ -232,12 +239,12 @@ def get_overview(
     if date_from or date_to or (0 < range_days <= 45):
         form_start_iso = start_iso
         form_end_iso = end_iso
-        form_label = f"{start_iso[:10]} — {end_iso[:10]}" if (date_from or date_to) else f"{range_days} дн."
+        form_label = f"{start_iso[:10]} — {end_iso[:10]}" if (date_from or date_to) else i18n.t("be.analytics.form_days", days=range_days)
         base_end_dt = parse_iso_dt(start_iso)
     else:
         form_start_iso = (ref_dt - timedelta(days=21)).isoformat()
         form_end_iso = end_iso
-        form_label = "21 день"
+        form_label = i18n.t("be.analytics.form_21d")
         base_end_dt = ref_dt - timedelta(days=21)
 
     base_start_iso = (base_end_dt - timedelta(days=120)).isoformat()
@@ -394,11 +401,11 @@ def get_overview(
         for r in conn.execute("SELECT session_id FROM sessions WHERE plays_count >= 4")
     }
     buckets = [
-        ("0–10м (разминка)", 0, 10),
-        ("10–25м (вход)", 10, 25),
-        ("25–45м (пик)", 25, 45),
-        ("45–70м (нагрузка)", 45, 70),
-        ("70м+ (усталость)", 70, 9999),
+        (i18n.t("be.analytics.bucket_0"), 0, 10),
+        (i18n.t("be.analytics.bucket_1"), 10, 25),
+        (i18n.t("be.analytics.bucket_2"), 25, 45),
+        (i18n.t("be.analytics.bucket_3"), 45, 70),
+        (i18n.t("be.analytics.bucket_4"), 70, 9999),
     ]
     # Fit player's own expected accuracy & miss count vs SR inside the selected window (fallback to all-time if small)
     win_sr_rows = [
