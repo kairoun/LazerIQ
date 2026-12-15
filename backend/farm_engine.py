@@ -256,7 +256,7 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
             clean_cs.append((eff["cs"], cw))
         if eff["length_ms"] > 20000:
             clean_len.append((eff["length_ms"], cw))
-        if sr_val > 1.0:
+        if sr_val > 0.5:
             clean_sr.append((sr_val, cw))
 
         is_s = 1.0 if (int(o.get("rank_int") or 0) >= 4 or (acc >= 96.0 and nmiss == 0)) else 0.0
@@ -290,17 +290,17 @@ def _analyze_farm_form(conn: sqlite3.Connection) -> dict[str, Any]:
     ranked_cols.sort(key=lambda x: x["score"], reverse=True)
     hot_cols = ranked_cols[:3]
 
-    sweet_sr = round(_weighted_median(clean_sr, 6.0), 2)
-    sweet_bpm = round(_weighted_median(clean_bpm, 185.0), 0)
-    sweet_ar = round(_weighted_median(clean_ar, 9.3), 1)
+    sweet_sr = round(_weighted_median(clean_sr, 4.5), 2)
+    sweet_bpm = round(_weighted_median(clean_bpm, 175.0), 0)
+    sweet_ar = round(_weighted_median(clean_ar, 8.8), 1)
     sweet_cs = round(_weighted_median(clean_cs, 4.0), 1)
     sweet_len_ms = round(_weighted_median(clean_len, 135000.0), 0)
 
     # Expected FC accuracy: 72nd percentile of recent acc, clamped safely
     if acc_pairs:
-        exp_acc = round(max(95.5, min(99.5, coach_engine._weighted_percentile(acc_pairs, 72.0))), 1)
+        exp_acc = round(max(92.0, min(99.5, coach_engine._weighted_percentile(acc_pairs, 72.0))), 1)
     else:
-        exp_acc = 98.5
+        exp_acc = 97.5
 
     # Session phase hint
     session_phase = "idle"
@@ -593,7 +593,7 @@ def _collect_farm_candidates(
     hot_col_set = set(hot_cols)
     sweet_sr = float(form["sweet_sr"])
     sr_offset = float(wcfg.get("sr_offset") or 0.0)
-    center_sr = max(2.5, min(9.2, sweet_sr + sr_offset))
+    center_sr = max(1.2, min(11.5, sweet_sr + sr_offset))
 
     has_top = bool(shelf["has_top"])
     pp_floor = float(shelf["pp_floor"])
@@ -622,12 +622,12 @@ def _collect_farm_candidates(
         sr_floor_est = _sr_for_pp(pp_floor * 0.90)
         sr_med_est = _sr_for_pp(max(pp_median, pp_floor * 1.05))
         sr_top_est = _sr_for_pp(max(pp_max * 1.08, pp_top15 * 1.12))
-        target_sr_lo = max(1.8, min(center_sr - 0.2, sr_floor_est - 0.35) + sr_offset)
-        target_sr_hi = min(10.5, max(center_sr + 1.0, sr_top_est + 0.45) + sr_offset)
+        target_sr_lo = max(1.0, min(center_sr - 0.2, sr_floor_est - 0.35) + sr_offset)
+        target_sr_hi = min(12.0, max(center_sr + 1.0, sr_top_est + 0.45) + sr_offset)
         ideal_farm_sr = max(center_sr, sr_med_est) + sr_offset
     else:
-        target_sr_lo = max(1.8, center_sr - 0.85)
-        target_sr_hi = min(10.5, center_sr + 1.05)
+        target_sr_lo = max(1.0, center_sr - 0.85)
+        target_sr_hi = min(12.0, center_sr + 1.05)
         ideal_farm_sr = center_sr + 0.15
 
     wcfg_bounds = {

@@ -688,7 +688,7 @@ def resolve_osu_profile(raw_input: str, timeout: int = 10) -> dict[str, Any]:
     if not s:
         return {"ok": False, "error": i18n.t("be.settings.empty_query")}
 
-    # Extract identifier from URL like https://osu.ppy.sh/users/8874346/osu
+    # Extract identifier from URL like https://osu.ppy.sh/users/123456/osu
     m = re.search(r"osu\.ppy\.sh/users/([^/?#]+)", s, re.IGNORECASE)
     token = m.group(1) if m else s
     token = urllib.parse.quote(token, safe="")

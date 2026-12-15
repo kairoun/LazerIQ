@@ -40,8 +40,8 @@ WORKOUT_GOALS: dict[str, dict[str, Any]] = {
         "push": ["*streams/spaced streams", "*streams/stamina"],
     },
     "speed_up": {
-        "label": "Speed Push (205+ BPM)",
-        "desc": "Ramps up tapping speed through fast bursts, cutstreams, and speed maps.",
+        "label": "Speed Push",
+        "desc": "Ramps up tapping speed through fast bursts, cutstreams, and high-BPM maps.",
         "warmup": ["*streams/bursts", "*skillset/alt"],
         "core": ["*streams/cutstreams", "*streams/speed"],
         "push": ["*streams/speed", "*streams/stamina"],
@@ -182,12 +182,13 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
             detail.append(f"Acc {d_acc:+.2f}%")
         if d_miss is not None:
             detail.append(i18n.t("overview.card_misses", val=f"{d_miss:+.1f}"))
+        ref_sr = top_cold["recent"].get("sr") or sr_r or sr_b or 4.5
         priorities.append({
             "title": i18n.t("be.coach.prio_cold_title", col=col_clean),
             "text": i18n.t(
                 "be.coach.prio_cold_text",
                 detail=", ".join(detail) or i18n.t("be.coach.prio_cold_fallback"),
-                sr=f"{max(5.0, (top_cold['recent']['sr'] or 6.0) - 0.4):.1f}",
+                sr=f"{max(1.0, float(ref_sr) - 0.35):.1f}",
             ),
             "goal": "streams_push" if "stream" in col_clean else ("reading_tech" if "tech" in col_clean else "aim_control"),
         })
@@ -199,18 +200,64 @@ def build_weekly_report(conn: sqlite3.Connection, days: int = 7) -> dict[str, An
             "goal": "consistency",
         })
 
-    if len(priorities) < 3:
+    if len(priorities) < 3 and tap_m > 0 and tot_err_m >= 5 and (tap_m / max(1, tot_err_m)) >= 0.40:
+        tap_pct = round(100 * tap_m / max(1, tot_err_m))
         priorities.append({
-            "title": i18n.t("be.coach.prio_tech_title"),
-            "text": i18n.t("be.coach.prio_tech_text"),
-            "goal": "reading_tech",
+            "title": i18n.t("be.coach.prio_tap_title", pct=tap_pct),
+            "text": i18n.t("be.coach.prio_tap_text"),
+            "goal": "streams_push",
+        })
+
+    nerve_r = rs_r.get("avg_nerve_ratio")
+    if len(priorities) < 3 and nerve_r is not None and float(nerve_r) >= 1.15:
+        priorities.append({
+            "title": i18n.t("be.coach.prio_nerve_title", ratio=f"{float(nerve_r):.2f}"),
+            "text": i18n.t("be.coach.prio_nerve_text"),
+            "goal": "consistency",
+        })
+
+    if len(priorities) < 3 and len(declining) >= 2:
+        sec_cold = declining[1]
+        col2 = sec_cold["collection"].lstrip("*")
+        d_acc2 = sec_cold.get("acc_delta")
+        d_miss2 = sec_cold.get("misses_delta")
+        detail2 = []
+        if d_acc2 is not None:
+            detail2.append(f"Acc {d_acc2:+.2f}%")
+        if d_miss2 is not None:
+            detail2.append(i18n.t("overview.card_misses", val=f"{d_miss2:+.1f}"))
+        ref_sr2 = sec_cold["recent"].get("sr") or sr_r or sr_b or 4.5
+        priorities.append({
+            "title": i18n.t("be.coach.prio_cold_title", col=col2),
+            "text": i18n.t(
+                "be.coach.prio_cold_text",
+                detail=", ".join(detail2) or i18n.t("be.coach.prio_cold_fallback"),
+                sr=f"{max(1.0, float(ref_sr2) - 0.35):.1f}",
+            ),
+            "goal": "streams_push" if "stream" in col2 else ("reading_tech" if "tech" in col2 else "aim_control"),
+        })
+
+    if len(priorities) < 3 and neglected:
+        top_rusty = neglected[0]
+        r_col = top_rusty["collection"].lstrip("*")
+        priorities.append({
+            "title": i18n.t("be.coach.prio_rusty_title", col=r_col, days=int(top_rusty.get("days_idle") or 0)),
+            "text": i18n.t("be.coach.prio_rusty_text", col=r_col),
+            "goal": "streams_push" if "stream" in r_col else ("reading_tech" if "tech" in r_col else "auto"),
         })
 
     if len(priorities) < 3:
         priorities.append({
-            "title": i18n.t("be.coach.prio_speed_title"),
-            "text": i18n.t("be.coach.prio_speed_text"),
-            "goal": "speed_up",
+            "title": i18n.t("be.coach.prio_steady_title"),
+            "text": i18n.t("be.coach.prio_steady_text"),
+            "goal": "auto",
+        })
+
+    if len(priorities) < 3:
+        priorities.append({
+            "title": i18n.t("be.coach.prio_push_title"),
+            "text": i18n.t("be.coach.prio_push_text"),
+            "goal": "auto",
         })
 
     return {
@@ -799,39 +846,54 @@ def _resolve_phase_specs(
     auto_reason = i18n.t(f"be.coach.goal_{goal}_desc")
     if goal == "auto":
         ov = analytics.get_overview(conn, range_days=30)
-        cold = [f["collection"] for f in ov.get("form", []) if f["status"] == "cold" and f["collection"] not in excluded_cols][:2]
+        form_all = [f for f in ov.get("form", []) if f["collection"] not in excluded_cols]
+        cold = [f["collection"] for f in form_all if f["status"] == "cold"][:2]
         rusty = [f["collection"] for f in ov.get("neglected", []) if f["collection"] not in excluded_cols][:1]
         core_cols = list(dict.fromkeys(cold + rusty))
-        if not core_cols:
-            core_cols = [c for c in ("*tech/aim control", "*streams/flow aim", "*tech/slider tech") if c not in excluded_cols] or ["*streams/flow aim"]
-        auto_reason = i18n.t("be.coach.auto_reason", cols=", ".join(c.lstrip("*") for c in core_cols))
+        if core_cols:
+            auto_reason = i18n.t("be.coach.auto_reason", cols=", ".join(c.lstrip("*") for c in core_cols))
+        else:
+            active_cols = [
+                f["collection"]
+                for f in sorted(form_all, key=lambda x: int(x.get("recent", {}).get("plays", 0)), reverse=True)
+            ][:3]
+            core_cols = active_cols or [
+                c for c in ("*jumps/wide & geometric", "*streams/bursts", "*skillset/alt") if c not in excluded_cols
+            ] or ["*jumps/wide & geometric"]
+            auto_reason = i18n.t("be.coach.auto_reason_balanced", cols=", ".join(c.lstrip("*") for c in core_cols))
 
     is_marathon = goal == "consistency"
+    w_lo = max(0.8, base_sr - 1.25)
+    w_hi = max(w_lo + 0.45, base_sr - 0.45)
+    c_lo = max(0.9, base_sr - 0.55)
+    c_hi = max(c_lo + 0.55, base_sr + 0.25)
+    p_lo = max(1.1, base_sr + 0.15)
+    p_hi = max(p_lo + 0.65, base_sr + 0.95)
     specs = {
         "warmup": {
             "title": i18n.t("be.coach.phase_warmup"),
             "collections": cfg["warmup"],
-            "sr_lo": base_sr - 1.25,
-            "sr_hi": base_sr - 0.45,
-            "target_sr": f"{base_sr - 1.2:.1f}–{base_sr - 0.5:.1f}",
+            "sr_lo": w_lo,
+            "sr_hi": w_hi,
+            "target_sr": f"{w_lo:.1f}–{w_hi:.1f}",
             "prefer_long": False,
             "dur_frac": 0.25,
         },
         "core": {
             "title": i18n.t("be.coach.phase_core"),
             "collections": core_cols,
-            "sr_lo": base_sr - 0.55,
-            "sr_hi": base_sr + 0.25,
-            "target_sr": f"{base_sr - 0.5:.1f}–{base_sr + 0.2:.1f}",
+            "sr_lo": c_lo,
+            "sr_hi": c_hi,
+            "target_sr": f"{c_lo:.1f}–{c_hi:.1f}",
             "prefer_long": is_marathon,
             "dur_frac": 0.50,
         },
         "push": {
             "title": i18n.t("be.coach.phase_push"),
             "collections": cfg["push"],
-            "sr_lo": base_sr + 0.15,
-            "sr_hi": base_sr + 0.95,
-            "target_sr": f"{base_sr + 0.2:.1f}–{base_sr + 0.9:.1f}",
+            "sr_lo": p_lo,
+            "sr_hi": p_hi,
+            "target_sr": f"{p_lo:.1f}–{p_hi:.1f}",
             "prefer_long": is_marathon,
             "dur_frac": 0.25,
         },
@@ -857,17 +919,17 @@ def generate_workout(
     # Calibrate SR range to user's actual recent median SR + user's optional sr_offset
     sr_row = conn.execute(
         """
-        SELECT AVG(COALESCE(b.star_rating, 6.5)) AS avg_sr
+        SELECT AVG(b.star_rating) AS avg_sr
         FROM (
             SELECT md5 FROM scores WHERE source = 'local' ORDER BY date_utc DESC LIMIT 60
         ) recent
         LEFT JOIN beatmaps b ON b.md5 = recent.md5
-        WHERE b.star_rating BETWEEN 3.0 AND 9.5
+        WHERE b.star_rating BETWEEN 0.8 AND 12.0
         """
     ).fetchone()
-    raw_sr = float(sr_row["avg_sr"]) if (sr_row and sr_row["avg_sr"]) else 6.0
+    raw_sr = float(sr_row["avg_sr"]) if (sr_row and sr_row["avg_sr"]) else 4.5
     sr_offset = float(wcfg.get("sr_offset") or 0.0)
-    base_sr = max(3.2, min(8.5, raw_sr + sr_offset))
+    base_sr = max(1.2, min(11.5, raw_sr + sr_offset))
 
     specs, auto_reason = _resolve_phase_specs(conn, goal, base_sr, wcfg)
     fb_profile = _load_feedback_profile(conn, goal)
