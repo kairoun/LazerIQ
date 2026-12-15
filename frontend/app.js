@@ -1304,33 +1304,32 @@ async function selectReplay(scoreId) {
 let liveWs = null;
 let liveSnapshot = null;
 let seenAutoSyncSeq = null;
+let lastSetupCardSig = "";
 
 function renderSetupSvg(mode, percent) {
-  const r = 58, circ = 2 * Math.PI * r;
+  const r = 56, circ = 2 * Math.PI * r;
   const pct = Math.max(0, Math.min(100, percent || 0));
   const dash = (pct / 100) * circ;
   const isDl = mode === "downloading";
+  const isWaiting = mode === "waiting";
   const isDone = mode === "done";
   const ringColor = isDone ? "#82c44c" : "#e866a0";
 
+  let centerGlyph = `<path d="M80 56 V92 M66 80 L80 94 L94 80 M62 104 H98" stroke="#f2f0f7" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+  if (isDone) {
+    centerGlyph = `<path d="M62 82 L75 95 L100 66" stroke="#82c44c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  } else if (isDl) {
+    centerGlyph = `<text x="80" y="88" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">${Math.round(pct)}%</text>`;
+  } else if (isWaiting) {
+    centerGlyph = `<polygon points="71 62 102 80 71 98 71 62" fill="none" stroke="#e866a0" stroke-width="4" stroke-linejoin="round"/>`;
+  }
+
   return `
-    <div class="setup-visual ${isDl ? "downloading" : ""}">
-      <svg viewBox="0 0 160 160" width="150" height="150" fill="none">
-        <circle cx="80" cy="80" r="70" stroke="rgba(255,255,255,0.06)" stroke-width="1.5" stroke-dasharray="6 6"/>
-        <g class="orbit-spin">
-          <circle cx="80" cy="80" r="64" stroke="${ringColor}" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="28 110"/>
-          <circle cx="80" cy="16" r="4" fill="${ringColor}"/>
-        </g>
-        <circle cx="80" cy="80" r="${r}" stroke="rgba(255,255,255,0.08)" stroke-width="8"/>
-        <circle cx="80" cy="80" r="${r}" stroke="${ringColor}" stroke-width="8" stroke-linecap="round"
-          stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}"
-          transform="rotate(-90 80 80)"/>
-        ${isDone
-          ? `<path d="M62 82 L75 95 L100 66" stroke="#82c44c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`
-          : (isDl
-            ? `<text x="80" y="86" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">${Math.round(pct)}%</text>`
-            : `<path d="M80 56 V92 M66 80 L80 94 L94 80 M62 104 H98" stroke="#f2f0f7" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`
-          )}
+    <div class="setup-visual">
+      <svg viewBox="0 0 160 160" width="138" height="138" fill="none" aria-hidden="true">
+        <circle cx="80" cy="80" r="${r}" stroke="rgba(255,255,255,0.08)" stroke-width="7"/>
+        ${pct > 0 ? `<circle cx="80" cy="80" r="${r}" stroke="${ringColor}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" transform="rotate(-90 80 80)"/>` : ""}
+        ${centerGlyph}
       </svg>
     </div>
   `;
@@ -1377,6 +1376,7 @@ function renderLiveSnapshot(snap) {
 
   if (!showSetup && snap.tosu_connected) {
     setupCard.classList.add("hidden");
+    lastSetupCardSig = "hidden";
   } else {
     setupCard.classList.remove("hidden");
     const step1 = tosu.installed ? "done" : (inst.active ? "active" : "active");
@@ -1385,7 +1385,7 @@ function renderLiveSnapshot(snap) {
 
     let svgMode = "idle", svgPct = 0;
     let title = "Подключи Real-Time мониторинг в 1 клик";
-    let desc = "Для отслеживания ретраев, квитов, живого UR и детектора тильта нужен лёгкий модуль tosu. Программа сама скачает официальную Linux-сборку и настроит всё автоматически.";
+    let desc = "Для отслеживания ретраев, квитов, живого UR и детектора тильта нужен лёгкий модуль tosu. Программа сама скачает официальную сборку и настроит всё автоматически.";
     let actionsHtml = "";
 
     if (inst.active) {
@@ -1413,71 +1413,75 @@ function renderLiveSnapshot(snap) {
       svgMode = "done";
       svgPct = 100;
       title = `tosu ${tosu.version || ""} готов к работе`;
-      desc = "Запусти мониторинг — osu! Coach подключится к игре и начнёт фиксировать каждую попытку, ретраи и форму в реальном времени.";
+      desc = "Запусти мониторинг — LAZERIQ подключится к игре и начнёт фиксировать каждую попытку, ретраи и форму в реальном времени.";
       actionsHtml = `<button class="btn-accent btn-lg btn-with-ic" id="btnStartTosu">${uiIcon("play", 14)}<span>Запустить Live-мониторинг</span></button>`;
     } else {
-      svgMode = "downloading";
+      svgMode = "waiting";
       svgPct = 100;
       title = "tosu запущен — ожидание osu!lazer…";
       desc = "Открой osu!lazer и начни играть. Подключение произойдёт автоматически.";
       actionsHtml = `<button class="btn-subtle" id="btnStopTosu">Остановить tosu</button>`;
     }
 
-    const progressHtml = inst.active ? `
-      <div class="progress-wrap">
-        <div class="progress-top">
-          <span>${esc(inst.message || "Загрузка…")}</span>
-          <span>${Math.round(inst.percent || 0)}%</span>
+    const setupSig = `${svgMode}|${Math.round(svgPct)}|${title}|${desc}|${step1}|${step2}|${step3}|${inst.downloaded_mb || 0}|${inst.total_mb || 0}|${inst.speed_mb_s || 0}`;
+    if (setupSig !== lastSetupCardSig) {
+      lastSetupCardSig = setupSig;
+      const progressHtml = inst.active ? `
+        <div class="progress-wrap">
+          <div class="progress-top">
+            <span>${esc(inst.message || "Загрузка…")}</span>
+            <span>${Math.round(inst.percent || 0)}%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${(inst.percent || 4).toFixed(1)}%"></div>
+          </div>
+          <div class="progress-sub">${inst.total_mb ? `${inst.downloaded_mb} / ${inst.total_mb} МБ (${inst.speed_mb_s} МБ/с)` : "Подключение к GitHub Releases…"}</div>
         </div>
-        <div class="progress-track">
-          <div class="progress-fill animated" style="width:${(inst.percent || 4).toFixed(1)}%"></div>
-        </div>
-        <div class="progress-sub">${inst.total_mb ? `${inst.downloaded_mb} / ${inst.total_mb} МБ (${inst.speed_mb_s} МБ/с)` : "Подключение к GitHub Releases…"}</div>
-      </div>
-    ` : "";
+      ` : "";
 
-    setupCard.innerHTML = `
-      ${renderSetupSvg(svgMode, svgPct)}
-      <div class="setup-body">
-        <h2>${esc(title)}</h2>
-        <div class="setup-desc">${esc(desc)}</div>
-        <div class="stepper">
-          <span class="step-pill ${step1}">${tosu.installed ? uiIcon("check", 13) : "1."}<span>Установка tosu</span></span>
-          <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
-          <span class="step-pill ${step2}">${step2 === "done" ? uiIcon("check", 13) : "2."}<span>Доступ к памяти</span></span>
-          <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
-          <span class="step-pill ${step3}">${step3 === "done" ? uiIcon("check", 13) : "3."}<span>Живой мониторинг</span></span>
+      setupCard.innerHTML = `
+        ${renderSetupSvg(svgMode, svgPct)}
+        <div class="setup-body">
+          <h2>${esc(title)}</h2>
+          <div class="setup-desc">${esc(desc)}</div>
+          <div class="stepper">
+            <span class="step-pill ${step1}">${tosu.installed ? uiIcon("check", 13) : "1."}<span>Установка tosu</span></span>
+            <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
+            <span class="step-pill ${step2}">${step2 === "done" ? uiIcon("check", 13) : "2."}<span>Доступ к памяти</span></span>
+            <span class="step-arrow">${uiIcon("arrowRight", 13)}</span>
+            <span class="step-pill ${step3}">${step3 === "done" ? uiIcon("check", 13) : "3."}<span>Живой мониторинг</span></span>
+          </div>
+          ${progressHtml}
+          <div class="setup-actions">${actionsHtml}</div>
         </div>
-        ${progressHtml}
-        <div class="setup-actions">${actionsHtml}</div>
-      </div>
-    `;
+      `;
 
-    document.getElementById("btnInstallTosu")?.addEventListener("click", async () => {
-      await fetch("/api/tosu/install", { method: "POST" });
-      showToast("Начинаю загрузку tosu…");
-      pollLiveOnce();
-    });
-    document.getElementById("btnGrantMem")?.addEventListener("click", async () => {
-      showToast("Подтверди запрос пароля в системном окне…");
-      const r = await fetch("/api/tosu/grant-memory", { method: "POST" });
-      const d = await r.json();
-      if (d.ok) showToast("Доступ к памяти выдан!");
-      else showToast(d.error || "Не удалось выдать доступ");
-      pollLiveOnce();
-    });
-    document.getElementById("btnStartTosu")?.addEventListener("click", async () => {
-      const r = await fetch("/api/tosu/start", { method: "POST" });
-      const d = await r.json();
-      if (d.ok) showToast("Live-мониторинг запущен");
-      else showToast(d.error || "Ошибка запуска tosu");
-      pollLiveOnce();
-    });
-    document.getElementById("btnStopTosu")?.addEventListener("click", async () => {
-      await fetch("/api/tosu/stop", { method: "POST" });
-      showToast("tosu остановлен");
-      pollLiveOnce();
-    });
+      document.getElementById("btnInstallTosu")?.addEventListener("click", async () => {
+        await fetch("/api/tosu/install", { method: "POST" });
+        showToast("Начинаю загрузку tosu…");
+        pollLiveOnce();
+      });
+      document.getElementById("btnGrantMem")?.addEventListener("click", async () => {
+        showToast("Подтверди запрос пароля в системном окне…");
+        const r = await fetch("/api/tosu/grant-memory", { method: "POST" });
+        const d = await r.json();
+        if (d.ok) showToast("Доступ к памяти выдан!");
+        else showToast(d.error || "Не удалось выдать доступ");
+        pollLiveOnce();
+      });
+      document.getElementById("btnStartTosu")?.addEventListener("click", async () => {
+        const r = await fetch("/api/tosu/start", { method: "POST" });
+        const d = await r.json();
+        if (d.ok) showToast("Live-мониторинг запущен");
+        else showToast(d.error || "Ошибка запуска tosu");
+        pollLiveOnce();
+      });
+      document.getElementById("btnStopTosu")?.addEventListener("click", async () => {
+        await fetch("/api/tosu/stop", { method: "POST" });
+        showToast("tosu остановлен");
+        pollLiveOnce();
+      });
+    }
   }
 
   // 2. Alerts (Mindblock / Tilt / Fatigue)

@@ -634,14 +634,6 @@ body {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.85); }
 }
-@keyframes spinSlow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@keyframes shimmer {
-  0% { background-position: -240px 0; }
-  100% { background-position: 240px 0; }
-}
 
 .setup-card {
   display: grid;
@@ -652,13 +644,6 @@ body {
 }
 .setup-visual {
   display: flex; align-items: center; justify-content: center;
-}
-.setup-visual .orbit-spin {
-  transform-origin: 80px 80px;
-  animation: spinSlow 9s linear infinite;
-}
-.setup-visual.downloading .orbit-spin {
-  animation-duration: 2.2s;
 }
 
 .setup-body h2 { font-size: 20px; font-weight: 800; color: #fff; margin-bottom: 6px; }
@@ -685,11 +670,9 @@ body {
 }
 .progress-fill {
   height: 100%; border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), #f28ab9, var(--accent));
-  background-size: 240px 100%;
+  background: var(--accent);
   transition: width 0.22s ease;
 }
-.progress-fill.animated { animation: shimmer 1.2s linear infinite; }
 .progress-sub { font-size: 12.5px; color: var(--text-muted); margin-top: 6px; }
 
 .setup-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
