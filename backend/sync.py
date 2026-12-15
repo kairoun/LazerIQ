@@ -406,14 +406,26 @@ def sync_from_realm(
     }
 
 
+def effective_score_play_sec(length_ms: float | None, mods: str | None) -> float:
+    """Return active gameplay seconds for one completed beatmap play, accounting for DT/HT speed mods."""
+    base_sec = (float(length_ms) / 1000.0) if (length_ms and float(length_ms) > 5000.0) else 120.0
+    up = str(mods or "").upper()
+    if "DT" in up or "NC" in up:
+        base_sec /= 1.5
+    elif "HT" in up or "DC" in up:
+        base_sec /= 0.75
+    return max(10.0, min(3600.0, base_sec))
+
+
 def rebuild_sessions(conn: sqlite3.Connection, gap_minutes: int | None = None) -> int:
-    """Segment chronological local scores into gaming sessions and compute fatigue metrics."""
+    """Segment chronological local scores into gaming sessions and compute gameplay duration & fatigue metrics."""
     if gap_minutes is None:
         gap_minutes = get_session_gap_minutes()
     rows = conn.execute(
         """
-        SELECT s.score_id, s.date_utc, s.md5, s.acc, s.rank_int,
+        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.rank_int,
                COALESCE(b.star_rating, 0.0) AS sr,
+               COALESCE(b.length_ms, 0.0) AS length_ms,
                ra.ur AS ur
         FROM scores s
         LEFT JOIN beatmaps b ON b.md5 = s.md5
@@ -427,6 +439,48 @@ def rebuild_sessions(conn: sqlite3.Connection, gap_minutes: int | None = None) -
     col_map: dict[str, list[str]] = defaultdict(list)
     for r in conn.execute("SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%'"):
         col_map[r["md5"]].append(r["collection_name"])
+
+    # Load non-pass live_attempts (retries/quits/fails) so active failed attempts also count toward gameplay time
+    # Tuple: (start_dt, end_ts, md5, play_sec)
+    nonpass_attempts: list[tuple[datetime, float, str, float]] = []
+    try:
+        la_cols = {r["name"] for r in conn.execute("PRAGMA table_info(live_attempts)").fetchall()}
+        ps_expr = "la.play_sec" if "play_sec" in la_cols else "0.0 AS play_sec"
+        for la in conn.execute(
+            f"""
+            SELECT la.started_at, la.ended_at, la.md5, la.mods, la.progress_pct, {ps_expr},
+                   COALESCE(b.length_ms, 0.0) AS length_ms
+            FROM live_attempts la
+            LEFT JOIN beatmaps b ON b.md5 = la.md5
+            WHERE la.outcome IN ('retry', 'quit', 'fail')
+            ORDER BY la.started_at ASC
+            """
+        ).fetchall():
+            try:
+                t0 = parse_iso_dt(la["started_at"])
+            except Exception:
+                continue
+            eff_full = effective_score_play_sec(la["length_ms"], la["mods"])
+            prog = max(0.0, min(100.0, float(la["progress_pct"] or 0.0)))
+            end_ts = t0.timestamp()
+            if la["ended_at"]:
+                try:
+                    end_ts = parse_iso_dt(la["ended_at"]).timestamp()
+                except Exception:
+                    end_ts = t0.timestamp()
+            ps = float(la["play_sec"] or 0.0)
+            if ps <= 0.0:
+                wall_ps = max(0.0, end_ts - t0.timestamp())
+                prog_ps = eff_full * (prog / 100.0) if prog > 0.0 else 0.0
+                if wall_ps > 0.0 and prog_ps > 0.0:
+                    ps = min(wall_ps, prog_ps * 1.15 + 5.0)
+                else:
+                    ps = max(wall_ps, prog_ps)
+            ps = max(0.0, min(ps, eff_full * 1.05, 900.0))
+            if ps >= 3.0:
+                nonpass_attempts.append((t0, end_ts, str(la["md5"] or ""), ps))
+    except Exception:
+        pass
 
     if not rows:
         return 0
@@ -444,6 +498,9 @@ def rebuild_sessions(conn: sqlite3.Connection, gap_minutes: int | None = None) -
     if cur:
         groups.append(cur)
 
+    la_idx = 0
+    la_len = len(nonpass_attempts)
+
     with conn:
         conn.execute("DELETE FROM sessions")
         conn.execute("UPDATE scores SET session_id = NULL")
@@ -451,7 +508,28 @@ def rebuild_sessions(conn: sqlite3.Connection, gap_minutes: int | None = None) -
         for sess_idx, grp in enumerate(groups, start=1):
             start_dt = grp[0][1]
             end_dt = grp[-1][1]
-            dur_min = max(1.0, (end_dt - start_dt).total_seconds() / 60.0)
+            # Sum actual active gameplay time of completed maps + unpassed retries/quits/fails in this session
+            gameplay_sec = sum(effective_score_play_sec(r["length_ms"], r["mods"]) for r, _ in grp)
+            score_times_by_md5: dict[str, list[float]] = defaultdict(list)
+            for r, dt in grp:
+                score_times_by_md5[str(r["md5"] or "")].append(dt.timestamp())
+
+            win_lo = start_dt.timestamp() - 180.0
+            win_hi = end_dt.timestamp() + 180.0
+            while la_idx < la_len and nonpass_attempts[la_idx][0].timestamp() < win_lo:
+                la_idx += 1
+            j = la_idx
+            while j < la_len and nonpass_attempts[j][0].timestamp() <= win_hi:
+                la_t0, la_end_ts, la_md5, la_ps = nonpass_attempts[j]
+                # Avoid double-counting if this attempt actually completed and was saved in `scores`
+                already_saved = any(
+                    abs(st - la_end_ts) <= 75.0 or abs(st - la_t0.timestamp()) <= 75.0
+                    for st in score_times_by_md5.get(la_md5, ())
+                )
+                if not already_saved:
+                    gameplay_sec += la_ps
+                j += 1
+            dur_min = max(0.5, gameplay_sec / 60.0)
             n = len(grp)
             avg_sr = sum(float(r["sr"]) for r, _ in grp) / n
             avg_acc = sum(float(r["acc"]) for r, _ in grp) / n

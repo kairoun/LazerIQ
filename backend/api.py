@@ -311,12 +311,14 @@ class FarmFeedbackRequest(BaseModel):
     vote: int  # 1 = like, -1 = dislike, 0 = clear
     collection: str = ""
     mods: str = "NM"
+    skillset: str = "auto"
 
 
 class FarmExpandRequest(BaseModel):
     mods: str = "NM"
     section_id: str | None = None
     count: int = 2
+    skillset: str = "auto"
 
 
 @app.get("/api/coach/status")
@@ -426,12 +428,13 @@ def api_coach_workout_expand(req: WorkoutExpandRequest) -> dict[str, Any]:
 @app.get("/api/farm/recommendations")
 def api_farm_recommendations(
     mods: str = Query("NM"),
+    skillset: str = Query("auto"),
     refresh: bool = Query(False),
     seed: int | None = Query(None),
 ) -> dict[str, Any]:
     conn = get_conn()
     try:
-        return farm_engine.get_or_create_farm(conn, mods=mods, refresh=refresh, seed=seed)
+        return farm_engine.get_or_create_farm(conn, mods=mods, refresh=refresh, seed=seed, skillset=skillset)
     finally:
         conn.close()
 
@@ -446,6 +449,7 @@ def api_farm_feedback(req: FarmFeedbackRequest) -> dict[str, Any]:
             vote=req.vote,
             collection=req.collection,
             mods=req.mods,
+            skillset=req.skillset,
         )
     finally:
         conn.close()
@@ -460,6 +464,7 @@ def api_farm_expand(req: FarmExpandRequest) -> dict[str, Any]:
             mods=req.mods,
             section_id=req.section_id,
             count=req.count,
+            skillset=req.skillset,
         )
     finally:
         conn.close()

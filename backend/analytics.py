@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .sync import parse_iso_dt
+from .sync import effective_score_play_sec, parse_iso_dt
 
 
 def _safe_avg(vals: list[float]) -> float | None:
@@ -216,8 +216,8 @@ def get_overview(
 
     rows = conn.execute(
         """
-        SELECT s.score_id, s.date_utc, s.md5, s.acc, s.rank_int, s.nmiss, s.slider_breaks,
-               s.session_id, COALESCE(b.star_rating, 0.0) AS sr,
+        SELECT s.score_id, s.date_utc, s.md5, s.mods, s.acc, s.rank_int, s.nmiss, s.slider_breaks,
+               s.session_id, COALESCE(b.star_rating, 0.0) AS sr, COALESCE(b.length_ms, 0.0) AS length_ms,
                ra.ur, ra.ur_jumps, ra.ur_streams, ra.ur_bursts, ra.mean_offset_ms,
                ra.aim_misses, ra.tap_misses, ra.aim_ahead_misses, ra.aim_behind_misses,
                ra.undershoot_misses, ra.overshoot_misses, ra.overstream_misses, ra.understream_misses,
@@ -359,10 +359,10 @@ def get_overview(
     form_items.sort(key=lambda x: (x["recent"]["plays"], x["total_plays"]), reverse=True)
     neglected.sort(key=lambda x: x["days_idle"], reverse=True)
 
-    # Session fatigue curve within selected window
-    sess_starts = {
-        r["session_id"]: parse_iso_dt(r["started_at"])
-        for r in conn.execute("SELECT session_id, started_at FROM sessions WHERE plays_count >= 4")
+    # Session fatigue curve within selected window (measured by cumulative active gameplay minutes, not AFK time)
+    valid_sids = {
+        int(r["session_id"])
+        for r in conn.execute("SELECT session_id FROM sessions WHERE plays_count >= 4")
     }
     buckets = [
         ("0–15м (разминка)", 0, 15),
@@ -375,14 +375,17 @@ def get_overview(
         lbl: {"acc": [], "ur": [], "sr": [], "s": [], "miss": []} for lbl, _, _ in buckets
     }
     used_sessions: set[int] = set()
+    cum_play_min: dict[int, float] = defaultdict(float)
     for r in rows:
+        sid = r["session_id"]
+        if sid is None or int(sid) not in valid_sids:
+            continue
+        sid_i = int(sid)
+        mins = cum_play_min[sid_i]
+        cum_play_min[sid_i] += effective_score_play_sec(r["length_ms"], r["mods"]) / 60.0
         if not (start_iso <= r["date_utc"] <= end_iso):
             continue
-        sid = r["session_id"]
-        if sid not in sess_starts:
-            continue
-        used_sessions.add(int(sid))
-        mins = (parse_iso_dt(r["date_utc"]) - sess_starts[sid]).total_seconds() / 60.0
+        used_sessions.add(sid_i)
         for lbl, lo, hi in buckets:
             if lo <= mins < hi:
                 b_data[lbl]["acc"].append(float(r["acc"]))
@@ -708,9 +711,13 @@ def get_session_detail(conn: sqlite3.Connection, session_id: int) -> dict[str, A
             col_map[r["md5"]].append(r["collection_name"])
 
     plays = []
+    cum_min = 0.0
     for r in plays_rows:
         d = dict(r)
-        d["minute_offset"] = round((parse_iso_dt(r["date_utc"]) - start_dt).total_seconds() / 60.0, 1)
+        play_m = effective_score_play_sec(r["length_ms"], r["mods"]) / 60.0
+        cum_min += play_m
+        d["minute_offset"] = round(cum_min, 1)
+        d["wall_minute_offset"] = round((parse_iso_dt(r["date_utc"]) - start_dt).total_seconds() / 60.0, 1)
         d["collections"] = col_map.get(r["md5"], [])
         plays.append(d)
 

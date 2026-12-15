@@ -21,6 +21,8 @@ _MOD_ALIASES: dict[str, str] = {
     "NC": "DT",
 }
 _GAMEPLAY_MODS_SET = {"HD", "HR", "EZ", "DT", "NC", "FL", "HT", "DC", "NF", "SO", "DA", "MR"}
+_NON_MANUAL_MODS_SET = {"AT", "CN", "RX", "AP", "AUTO", "CINEMA", "RELAX", "AUTOPILOT"}
+_DIFFICULTY_REDUCING_MODS_SET = {"EZ", "HT", "DC"}
 
 
 def normalize_mods(mods_in: str | Iterable[str] | None) -> tuple[str, list[str]]:
@@ -99,14 +101,34 @@ def _parse_score_mods(mods_str: str | None) -> set[str]:
     return out
 
 
-def score_matches_mods(score_mods_str: str | None, required_mods_key: str) -> bool:
-    """Return True if a score's mods satisfy the requested training/farm mod filter."""
+def score_matches_mods(
+    score_mods_str: str | None,
+    required_mods_key: str,
+    allow_harder_for_nm: bool = False,
+) -> bool:
+    """Return True if a score's mods satisfy the requested training/farm mod filter.
+
+    When `allow_harder_for_nm=True` (used for workout/farm goal completion), playing with
+    difficulty-neutral or difficulty-increasing mods (HD, HR, DT/NC, FL, SD, PF, MR, CL)
+    counts toward an NM target as well, while non-manual mods (AT/CN/RX/AP) and
+    unrequested difficulty-reducing mods (EZ/HT/DC) do not.
+    """
     req_key, req_list = normalize_mods(required_mods_key)
     played = _parse_score_mods(score_mods_str)
+    if played & _NON_MANUAL_MODS_SET:
+        return False
     if req_key == "NM":
-        # Any score without major difficulty-altering mods satisfies NM
+        if allow_harder_for_nm:
+            return not bool(played & _DIFFICULTY_REDUCING_MODS_SET)
+        # Strict NM match (e.g. for matching NM chokes): no major difficulty-altering mods
         return not bool(played & _GAMEPLAY_MODS_SET)
-    return set(req_list).issubset(played)
+    req_set = set(req_list)
+    if not req_set.issubset(played):
+        return False
+    unrequested_easier = (played & _DIFFICULTY_REDUCING_MODS_SET) - req_set
+    if unrequested_easier:
+        return False
+    return True
 
 
 def _ar_to_preempt_ms(ar: float) -> float:

@@ -70,6 +70,7 @@ class LiveMonitor:
         self._last_play_hits: int = 0
         self._session_started_at: datetime | None = None
         self._last_activity_at: datetime | None = None
+        self._session_gameplay_sec: float = 0.0
         self._session_attempts: deque[dict[str, Any]] = deque(maxlen=150)
 
         # Auto-sync tracking (event-driven on pass + realm/lock watcher)
@@ -168,8 +169,10 @@ class LiveMonitor:
                         conn.close()
                 except Exception:
                     pass
-        # Compute attempt duration in seconds if ended_at available
-        if out.get("started_at") and out.get("ended_at"):
+        # Compute attempt gameplay duration in seconds (prefer active play_sec over wall-clock span)
+        if out.get("play_sec") is not None and float(out["play_sec"]) > 0:
+            out["duration_sec"] = max(1, int(round(float(out["play_sec"]))))
+        elif out.get("started_at") and out.get("ended_at"):
             try:
                 t0 = datetime.fromisoformat(str(out["started_at"]).replace("Z", "+00:00"))
                 t1 = datetime.fromisoformat(str(out["ended_at"]).replace("Z", "+00:00"))
@@ -230,6 +233,29 @@ class LiveMonitor:
         if self._loop and self._loop.is_running() and self._ws_clients:
             asyncio.run_coroutine_threadsafe(self.broadcast_now(), self._loop)
 
+    @staticmethod
+    def _speed_mult_from_mods(mods_str: str | None) -> float:
+        up = str(mods_str or "").upper()
+        if "DT" in up or "NC" in up:
+            return 1.5
+        if "HT" in up or "DC" in up:
+            return 0.75
+        return 1.0
+
+    @staticmethod
+    def _estimate_attempt_play_sec(att: dict[str, Any]) -> float:
+        ps = att.get("play_sec")
+        if ps is not None and float(ps) > 0.0:
+            return max(1.0, min(3600.0, float(ps)))
+        if att.get("started_at") and att.get("ended_at"):
+            try:
+                t0 = datetime.fromisoformat(str(att["started_at"]).replace("Z", "+00:00"))
+                t1 = datetime.fromisoformat(str(att["ended_at"]).replace("Z", "+00:00"))
+                return max(1.0, min(900.0, (t1 - t0).total_seconds()))
+            except Exception:
+                pass
+        return 0.0
+
     def _load_recent_attempts_from_db(self) -> None:
         conn = self._conn()
         try:
@@ -238,19 +264,36 @@ class LiveMonitor:
                 """
                 SELECT * FROM live_attempts
                 WHERE started_at >= ?
-                ORDER BY id DESC LIMIT 40
+                ORDER BY id DESC LIMIT 80
                 """,
                 (cutoff,),
             ).fetchall()
             self._session_attempts.clear()
-            for r in reversed(rows):
+            for r in reversed(rows[:40]):
                 self._session_attempts.append(dict(r))
+            self._session_gameplay_sec = 0.0
+            self._session_started_at = None
+            self._last_activity_at = None
             if rows:
-                latest_dt = datetime.fromisoformat(rows[0]["started_at"].replace("Z", "+00:00"))
-                if (datetime.now(timezone.utc) - latest_dt).total_seconds() < get_session_gap_minutes() * 60:
+                gap_sec = get_session_gap_minutes() * 60.0
+                now_utc = datetime.now(timezone.utc)
+                latest_dt = datetime.fromisoformat(str(rows[0]["ended_at"] or rows[0]["started_at"]).replace("Z", "+00:00"))
+                if (now_utc - latest_dt).total_seconds() < gap_sec:
                     self._last_activity_at = latest_dt
-                    first_dt = datetime.fromisoformat(rows[-1]["started_at"].replace("Z", "+00:00"))
+                    prev_dt = latest_dt
+                    first_dt = datetime.fromisoformat(str(rows[0]["started_at"]).replace("Z", "+00:00"))
+                    play_sum = 0.0
+                    for r in rows:
+                        r_dict = dict(r)
+                        r_end = datetime.fromisoformat(str(r_dict.get("ended_at") or r_dict["started_at"]).replace("Z", "+00:00"))
+                        r_start = datetime.fromisoformat(str(r_dict["started_at"]).replace("Z", "+00:00"))
+                        if (prev_dt - r_end).total_seconds() > gap_sec:
+                            break
+                        play_sum += self._estimate_attempt_play_sec(r_dict)
+                        first_dt = r_start
+                        prev_dt = r_start
                     self._session_started_at = first_dt
+                    self._session_gameplay_sec = round(play_sum, 1)
         finally:
             conn.close()
 
@@ -265,11 +308,13 @@ class LiveMonitor:
         self._session_attempts.clear()
         self._session_started_at = None
         self._last_activity_at = None
+        self._session_gameplay_sec = 0.0
         return deleted
 
     def _touch_session(self, now: datetime) -> None:
         if self._last_activity_at is None or (now - self._last_activity_at).total_seconds() > get_session_gap_minutes() * 60:
             self._session_started_at = now
+            self._session_gameplay_sec = 0.0
         self._last_activity_at = now
 
     def _matches_existing_saved_score(self, md5: str, max_combo: int, acc: float, misses: int) -> bool:
@@ -302,8 +347,8 @@ class LiveMonitor:
                     INSERT INTO live_attempts (
                         started_at, ended_at, md5, title, diff_name, artist, mods, outcome,
                         progress_pct, live_acc, live_ur, misses, max_combo, pp, pp_fc,
-                        star_rating, bpm, n300, n100, n50
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        star_rating, bpm, n300, n100, n50, play_sec
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         att["started_at"],
@@ -326,6 +371,7 @@ class LiveMonitor:
                         int(att.get("n300") or 0),
                         int(att.get("n100") or 0),
                         int(att.get("n50") or 0),
+                        round(float(att.get("play_sec") or 0.0), 1),
                     ),
                 )
                 att["id"] = cur.lastrowid
@@ -355,7 +401,18 @@ class LiveMonitor:
         att["live_acc"] = round(float(att.get("live_acc") or 0.0), 2)
         if att.get("live_ur") is not None:
             att["live_ur"] = round(float(att["live_ur"]), 1)
+        play_sec = float(att.get("_active_play_sec") or 0.0)
+        if play_sec < 1.0:
+            max_map = float(att.get("_max_map_sec") or 0.0)
+            try:
+                t0 = datetime.fromisoformat(str(att["started_at"]).replace("Z", "+00:00"))
+                wall = max(1.0, (now - t0).total_seconds())
+            except Exception:
+                wall = max_map or 1.0
+            play_sec = min(wall, max_map) if max_map >= 1.0 else min(wall, 600.0)
+        att["play_sec"] = round(max(1.0, play_sec), 1)
         self._touch_session(now)
+        self._session_gameplay_sec = round(self._session_gameplay_sec + att["play_sec"], 1)
         self._persist_attempt(att)
         if outcome == "pass":
             # Trigger fast event-driven sync (+1.8s) with up to 3 automatic retries if osu!lazer is still flushing Realm
@@ -555,12 +612,29 @@ class LiveMonitor:
                     "_last_hp": hp_val,
                     "_failed": play_failed,
                     "_engaged": False,
+                    "_active_play_sec": 0.0,
+                    "_max_map_sec": 0.0,
+                    "_last_frame_now": now,
+                    "play_sec": 0.0,
                 }
 
             a = self._active_attempt
+            speed_mult = self._speed_mult_from_mods(mods_name)
             # Only mark engaged & track progress once real gameplay has begun (hits >= 5, not stuck on preview audio)
             if total_hits >= 5:
                 a["_engaged"] = True
+            # Count active gameplay seconds ONLY when map clock is actually advancing (never while paused or in menus)
+            if prev_state == "playing" and time_live > self._last_play_time_ms:
+                dt_map_sec = (time_live - self._last_play_time_ms) / (1000.0 * speed_mult)
+                prev_now = a.get("_last_frame_now") or now
+                dt_wall_sec = max(0.0, (now - prev_now).total_seconds())
+                step_sec = min(dt_map_sec, dt_wall_sec, 120.0)
+                if step_sec > 0.0:
+                    a["_active_play_sec"] = float(a.get("_active_play_sec") or 0.0) + step_sec
+            if a["_engaged"] and time_live > time_first:
+                a["_max_map_sec"] = max(float(a.get("_max_map_sec") or 0.0), (time_live - time_first) / (1000.0 * speed_mult))
+            a["_last_frame_now"] = now
+            a["play_sec"] = round(float(a.get("_active_play_sec") or 0.0), 1)
             if a["_engaged"]:
                 a["progress_pct"] = max(float(a["progress_pct"]), progress_pct)
                 if acc > 0:
@@ -697,12 +771,19 @@ class LiveMonitor:
         return alerts
 
     def get_session_elapsed_min(self, now: datetime | None = None) -> float:
+        """Return active gameplay minutes accumulated in the current session (never counts AFK/menu/pause time)."""
         now = now or datetime.now(timezone.utc)
-        if not self._session_started_at or not self._last_activity_at:
-            return 0.0
-        if (now - self._last_activity_at).total_seconds() > get_session_gap_minutes() * 60:
-            return 0.0
-        return round(max(0.0, (now - self._session_started_at).total_seconds() / 60.0), 1)
+        gap_sec = get_session_gap_minutes() * 60.0
+        live_sec = 0.0
+        if self._active_attempt and not self._watching_replay:
+            live_sec = float(self._active_attempt.get("_active_play_sec") or 0.0)
+            if live_sec <= 0.0 and self._active_attempt.get("_engaged"):
+                live_sec = float(self._active_attempt.get("_max_map_sec") or 0.0)
+
+        expired = self._last_activity_at is None or (now - self._last_activity_at).total_seconds() > gap_sec
+        if expired:
+            return round(max(0.0, live_sec / 60.0), 1)
+        return round(max(0.0, (self._session_gameplay_sec + live_sec) / 60.0), 1)
 
     def _effective_peak_window(self) -> dict[str, Any]:
         pw = dict(self.peak_window)

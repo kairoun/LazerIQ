@@ -113,6 +113,13 @@ def test_live_monitor_attempt_state_machine_and_alerts(tmp_path: Path):
     conn.close()
     assert cnt == 7
 
+    # Sitting idle in menus for 15 minutes must NOT inflate gameplay session duration
+    dur_after_play = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=9))
+    dur_after_idle = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=24))
+    assert dur_after_play > 0.0
+    assert dur_after_idle == dur_after_play
+    assert dur_after_play < 6.0  # pure gameplay seconds, not 24 minutes of wall-clock open time
+
 
 def test_replay_watching_and_scrubbing_ignored(tmp_path: Path):
     test_db = tmp_path / "replay_filter.db"

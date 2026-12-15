@@ -12,6 +12,89 @@ from .settings import get_settings
 from .sync import parse_iso_dt
 
 
+FARM_SKILLSET_FAMILIES: list[dict[str, str]] = [
+    {"id": "auto", "label": "Авто (под форму)"},
+    {"id": "family:jumps", "label": "Джампы"},
+    {"id": "family:streams", "label": "Стримы"},
+    {"id": "family:alt", "label": "Альт"},
+    {"id": "family:tech", "label": "Тек"},
+    {"id": "family:marathon", "label": "Марафоны"},
+]
+
+_FAMILY_LABELS = {f["id"]: f["label"] for f in FARM_SKILLSET_FAMILIES}
+
+
+def normalize_farm_skillset(skillset: str | None) -> str:
+    raw = str(skillset or "").strip()
+    if not raw or raw.lower() == "auto":
+        return "auto"
+    if raw in _FAMILY_LABELS:
+        return raw
+    if not raw.startswith("*"):
+        raw = "*" + raw
+    return raw
+
+
+def _resolve_skillset_collections(
+    conn: sqlite3.Connection,
+    skillset_key: str,
+) -> tuple[list[str] | None, str]:
+    """Resolve user-chosen skillset filter into (matching_collection_names | None, display_label)."""
+    if skillset_key == "auto":
+        return None, _FAMILY_LABELS["auto"]
+    if skillset_key == "family:jumps":
+        cols = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*jumps/%'"
+            ).fetchall()
+        ]
+        return (cols or ["*jumps/linear", "*jumps/wide & geometric", "*jumps/sharp"]), _FAMILY_LABELS[skillset_key]
+    if skillset_key == "family:streams":
+        cols = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*streams/%'"
+            ).fetchall()
+        ]
+        return (cols or ["*streams/flow aim", "*streams/bursts", "*streams/stamina", "*streams/speed"]), _FAMILY_LABELS[skillset_key]
+    if skillset_key == "family:tech":
+        cols = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT collection_name FROM beatmap_collections WHERE collection_name LIKE '*tech/%' OR collection_name = '*skillset/reading'"
+            ).fetchall()
+        ]
+        return (cols or ["*tech/aim control", "*tech/slider tech", "*tech/finger control"]), _FAMILY_LABELS[skillset_key]
+    if skillset_key == "family:alt":
+        return ["*skillset/alt"], _FAMILY_LABELS[skillset_key]
+    if skillset_key == "family:marathon":
+        return ["*consistency/marathon"], _FAMILY_LABELS[skillset_key]
+    return [skillset_key], skillset_key.lstrip("*")
+
+
+def _list_available_farm_skillsets(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT bc.collection_name AS name, COUNT(DISTINCT b.md5) AS cnt
+        FROM beatmap_collections bc
+        JOIN beatmaps b ON b.md5 = bc.md5
+        WHERE b.status IN (1, 2)
+          AND bc.collection_name LIKE '*%'
+          AND LOWER(bc.collection_name) NOT LIKE '*coach/%'
+          AND bc.collection_name NOT LIKE '*low-star%'
+          AND bc.collection_name NOT LIKE '*other/%'
+        GROUP BY bc.collection_name
+        HAVING COUNT(DISTINCT b.md5) >= 3
+        ORDER BY cnt DESC, name ASC
+        """
+    ).fetchall()
+    return [
+        {"id": r["name"], "label": str(r["name"]).lstrip("*"), "ranked_count": int(r["cnt"] or 0)}
+        for r in rows
+    ]
+
+
 def _weighted_median(pairs: list[tuple[float, float]], default: float) -> float:
     if not pairs:
         return default
@@ -331,6 +414,7 @@ def _comfort_and_reason(
     mods_key: str,
     fb_score: float,
     choke_info: dict[str, Any] | None = None,
+    selected_skillset_label: str | None = None,
 ) -> tuple[float, str]:
     """Compute comfort score (0..100) and a concise Russian reason (no emojis, no middots)."""
     score = 52.0
@@ -338,7 +422,12 @@ def _comfort_and_reason(
 
     col = cand.get("collection_name") or ""
     col_clean = col.lstrip("*")
-    if col and col in hot_col_set:
+    if selected_skillset_label:
+        score += 14.0
+        if col and col in hot_col_set:
+            score += 6.0
+        reasons.append(f"скиллсет {col_clean or selected_skillset_label}")
+    elif col and col in hot_col_set:
         score += 18.0
         reasons.append(f"горячий скиллсет {col_clean}")
 
@@ -480,6 +569,8 @@ def _collect_farm_candidates(
     used_md5s: set[str],
     seen_titles: set[str],
     rng: random.Random,
+    target_cols: list[str] | None = None,
+    selected_skillset_label: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Query Ranked/Approved beatmaps, evaluate with rosu-pp-py, and partition into comfortable/chokes/ceiling."""
     disliked = fb_profile.get("disliked_md5s") or set()
@@ -572,62 +663,100 @@ def _collect_farm_candidates(
         clauses.append("b.bpm <= ?")
         params.append(float(bnds["base_bpm_hi"]))
 
-    # Fetch hot-collection candidates first, then broader Ranked/Approved maps
+    # Fetch candidates: strictly from `target_cols` when user chose a skillset,
+    # otherwise hot-collection candidates first + broader Ranked/Approved pool
     pool_by_md5: dict[str, dict[str, Any]] = {}
-    if hot_cols:
-        ph_hc = ",".join("?" for _ in hot_cols)
-        hc_rows = conn.execute(
+    if target_cols:
+        ph_tc = ",".join("?" for _ in target_cols)
+        tc_rows = conn.execute(
             f"""
             SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
                    b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
                    b.bg_hash, bc.collection_name
             FROM beatmap_collections bc
             JOIN beatmaps b ON b.md5 = bc.md5
-            WHERE bc.collection_name IN ({ph_hc}) AND {' AND '.join(clauses)}
-            LIMIT 260
+            WHERE bc.collection_name IN ({ph_tc}) AND {' AND '.join(clauses)}
+            LIMIT 420
             """,
-            [*hot_cols, *params],
+            [*target_cols, *params],
         ).fetchall()
-        for r in hc_rows:
+        for r in tc_rows:
             if r["md5"] not in pool_by_md5:
                 pool_by_md5[r["md5"]] = dict(r)
+    else:
+        if hot_cols:
+            ph_hc = ",".join("?" for _ in hot_cols)
+            hc_rows = conn.execute(
+                f"""
+                SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
+                       b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
+                       b.bg_hash, bc.collection_name
+                FROM beatmap_collections bc
+                JOIN beatmaps b ON b.md5 = bc.md5
+                WHERE bc.collection_name IN ({ph_hc}) AND {' AND '.join(clauses)}
+                LIMIT 260
+                """,
+                [*hot_cols, *params],
+            ).fetchall()
+            for r in hc_rows:
+                if r["md5"] not in pool_by_md5:
+                    pool_by_md5[r["md5"]] = dict(r)
 
-    broad_rows = conn.execute(
-        f"""
-        SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
-               b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
-               b.bg_hash,
-               (SELECT bc.collection_name FROM beatmap_collections bc
-                WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
-        FROM beatmaps b
-        WHERE {' AND '.join(clauses)}
-        LIMIT 300
-        """,
-        params,
-    ).fetchall()
-    for r in broad_rows:
-        if r["md5"] not in pool_by_md5:
-            d = dict(r)
-            if d.get("collection_name") in excluded_cols:
-                continue
-            pool_by_md5[r["md5"]] = d
+        broad_rows = conn.execute(
+            f"""
+            SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
+                   b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
+                   b.bg_hash,
+                   (SELECT bc.collection_name FROM beatmap_collections bc
+                    WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
+            FROM beatmaps b
+            WHERE {' AND '.join(clauses)}
+            LIMIT 300
+            """,
+            params,
+        ).fetchall()
+        for r in broad_rows:
+            if r["md5"] not in pool_by_md5:
+                d = dict(r)
+                if d.get("collection_name") in excluded_cols:
+                    continue
+                pool_by_md5[r["md5"]] = d
 
     # 2) Also pull user's Ranked/Approved local choke candidates (1..5 misses, high acc)
-    choke_rows = conn.execute(
-        """
-        SELECT s.md5, s.acc AS ch_acc, s.nmiss AS ch_miss, s.pp AS ch_pp, s.mods AS ch_mods, s.score_id AS ch_score_id,
-               b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
-               b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
-               (SELECT bc.collection_name FROM beatmap_collections bc
-                WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
-        FROM scores s
-        JOIN beatmaps b ON b.md5 = s.md5
-        WHERE s.source = 'local' AND b.status IN (1, 2)
-          AND s.nmiss BETWEEN 1 AND 5 AND s.acc >= 95.5
-        ORDER BY COALESCE(s.pp, 0) DESC, s.acc DESC, s.nmiss ASC
-        LIMIT 120
-        """
-    ).fetchall()
+    if target_cols:
+        ph_tc = ",".join("?" for _ in target_cols)
+        choke_rows = conn.execute(
+            f"""
+            SELECT s.md5, s.acc AS ch_acc, s.nmiss AS ch_miss, s.pp AS ch_pp, s.mods AS ch_mods, s.score_id AS ch_score_id,
+                   b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
+                   b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
+                   bc.collection_name
+            FROM scores s
+            JOIN beatmaps b ON b.md5 = s.md5
+            JOIN beatmap_collections bc ON bc.md5 = b.md5 AND bc.collection_name IN ({ph_tc})
+            WHERE s.source = 'local' AND b.status IN (1, 2)
+              AND s.nmiss BETWEEN 1 AND 5 AND s.acc >= 95.5
+            ORDER BY COALESCE(s.pp, 0) DESC, s.acc DESC, s.nmiss ASC
+            LIMIT 120
+            """,
+            target_cols,
+        ).fetchall()
+    else:
+        choke_rows = conn.execute(
+            """
+            SELECT s.md5, s.acc AS ch_acc, s.nmiss AS ch_miss, s.pp AS ch_pp, s.mods AS ch_mods, s.score_id AS ch_score_id,
+                   b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
+                   b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
+                   (SELECT bc.collection_name FROM beatmap_collections bc
+                    WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
+            FROM scores s
+            JOIN beatmaps b ON b.md5 = s.md5
+            WHERE s.source = 'local' AND b.status IN (1, 2)
+              AND s.nmiss BETWEEN 1 AND 5 AND s.acc >= 95.5
+            ORDER BY COALESCE(s.pp, 0) DESC, s.acc DESC, s.nmiss ASC
+            LIMIT 120
+            """
+        ).fetchall()
 
     choke_meta_by_md5: dict[str, dict[str, Any]] = {}
     for cr in choke_rows:
@@ -750,7 +879,11 @@ def _collect_farm_candidates(
         pp_gain = pp_mods.compute_profile_pp_gain(top_pps, expected_pp, existing_map_pp=existing_pp)
 
         fb_score = coach_engine._preference_score(c, liked_feats, disliked_feats)
-        comfort, reason = _comfort_and_reason(c, ms, form, hot_col_set, mods_key, fb_score, choke_info=choke_info)
+        comfort, reason = _comfort_and_reason(
+            c, ms, form, hot_col_set, mods_key, fb_score,
+            choke_info=choke_info,
+            selected_skillset_label=selected_skillset_label,
+        )
 
         card = _format_farm_card(
             c, ms, mods_key, est_acc, expected_pp, pp_gain, comfort, reason,
@@ -841,7 +974,7 @@ def _annotate_farm_votes_and_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in rows:
-            if not pp_mods.score_matches_mods(r["mods"], mods_key):
+            if not pp_mods.score_matches_mods(r["mods"], mods_key, allow_harder_for_nm=True):
                 continue
             if r["md5"] not in played_best:
                 played_best[r["md5"]] = {
@@ -875,9 +1008,12 @@ def generate_farm_recommendations(
     conn: sqlite3.Connection,
     mods: str = "NM",
     seed: int | None = None,
+    skillset: str = "auto",
 ) -> dict[str, Any]:
-    """Build full 3-section PP farm recommendations tailored to current session + 7d form and selected mods."""
+    """Build full 3-section PP farm recommendations tailored to current session + 7d form, skillset, and selected mods."""
     mods_key, mods_list = pp_mods.normalize_mods(mods)
+    skillset_key = normalize_farm_skillset(skillset)
+    target_cols, skillset_label = _resolve_skillset_collections(conn, skillset_key)
     wcfg = get_settings()["workout"]
     rng = random.Random(seed)
 
@@ -888,7 +1024,9 @@ def generate_farm_recommendations(
     used_md5s: set[str] = set()
     seen_titles: set[str] = set()
     comf_pool, choke_pool, ceil_pool = _collect_farm_candidates(
-        conn, form, shelf, mods_key, mods_list, fb_profile, wcfg, used_md5s, seen_titles, rng
+        conn, form, shelf, mods_key, mods_list, fb_profile, wcfg, used_md5s, seen_titles, rng,
+        target_cols=target_cols,
+        selected_skillset_label=skillset_label if target_cols else None,
     )
 
     comf_maps = _pick_unique(comf_pool, 6, used_md5s, seen_titles)
@@ -925,6 +1063,10 @@ def generate_farm_recommendations(
     return {
         "mods": mods_key,
         "mods_list": mods_list,
+        "skillset": skillset_key,
+        "skillset_label": skillset_label,
+        "skillset_families": FARM_SKILLSET_FAMILIES,
+        "available_skillsets": _list_available_farm_skillsets(conn),
         "ranked_maps_count": ranked_cnt,
         "form": form,
         "shelf": {
@@ -941,8 +1083,10 @@ def generate_farm_recommendations(
     }
 
 
-def _farm_storage_key(today_local: str, mods_key: str) -> str:
-    return f"farm:{today_local}:{mods_key}"
+def _farm_storage_key(today_local: str, mods_key: str, skillset_key: str = "auto") -> str:
+    if skillset_key == "auto":
+        return f"farm:{today_local}:{mods_key}"
+    return f"farm:{today_local}:{mods_key}:{skillset_key}"
 
 
 def get_or_create_farm(
@@ -950,12 +1094,15 @@ def get_or_create_farm(
     mods: str = "NM",
     refresh: bool = False,
     seed: int | None = None,
+    skillset: str = "auto",
 ) -> dict[str, Any]:
-    """Return today's pinned PP farm recommendations for `mods`."""
+    """Return today's pinned PP farm recommendations for `(mods, skillset)`."""
     mods_key, _ = pp_mods.normalize_mods(mods)
+    skillset_key = normalize_farm_skillset(skillset)
+    _, skillset_label = _resolve_skillset_collections(conn, skillset_key)
     coach_engine._ensure_active_workouts_table(conn)
     today_local = datetime.now().date().isoformat()
-    fkey = _farm_storage_key(today_local, mods_key)
+    fkey = _farm_storage_key(today_local, mods_key, skillset_key)
 
     if not refresh and seed is None:
         row = conn.execute(
@@ -967,13 +1114,17 @@ def get_or_create_farm(
                 saved = json.loads(row["workout_json"])
                 saved_cnt = sum(len(s.get("maps") or []) for s in (saved.get("sections") or []))
                 if saved_cnt > 0:
-                    # Refresh form summary live so session changes reflect immediately, while keeping map list pinned
+                    # Refresh form summary & available skillsets live while keeping map list pinned
                     saved["form"] = _analyze_farm_form(conn)
+                    saved["skillset"] = skillset_key
+                    saved["skillset_label"] = skillset_label
+                    saved["skillset_families"] = FARM_SKILLSET_FAMILIES
+                    saved["available_skillsets"] = _list_available_farm_skillsets(conn)
                     return _annotate_farm_votes_and_progress(conn, saved, row["created_at"])
             except Exception:
                 pass
 
-    data = generate_farm_recommendations(conn, mods=mods_key, seed=seed)
+    data = generate_farm_recommendations(conn, mods=mods_key, seed=seed, skillset=skillset_key)
     now_utc = datetime.now(timezone.utc).isoformat()
     annotated = _annotate_farm_votes_and_progress(conn, data, now_utc)
     if seed is None and int(annotated.get("total_maps") or 0) > 0:
@@ -993,14 +1144,17 @@ def expand_farm_pool(
     mods: str = "NM",
     section_id: str | None = None,
     count: int = 2,
+    skillset: str = "auto",
 ) -> dict[str, Any]:
     """Append additional Ranked/Approved farm cards to a section without reshuffling existing ones."""
     mods_key, mods_list = pp_mods.normalize_mods(mods)
+    skillset_key = normalize_farm_skillset(skillset)
+    target_cols, skillset_label = _resolve_skillset_collections(conn, skillset_key)
     cnt = max(1, min(6, int(count)))
 
-    current = get_or_create_farm(conn, mods=mods_key, refresh=False)
+    current = get_or_create_farm(conn, mods=mods_key, refresh=False, skillset=skillset_key)
     today_local = datetime.now().date().isoformat()
-    fkey = _farm_storage_key(today_local, mods_key)
+    fkey = _farm_storage_key(today_local, mods_key, skillset_key)
     row = conn.execute(
         "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
         (fkey,),
@@ -1020,7 +1174,9 @@ def expand_farm_pool(
 
     rng = random.Random()
     comf_pool, choke_pool, ceil_pool = _collect_farm_candidates(
-        conn, form, shelf, mods_key, mods_list, fb_profile, wcfg, set(used_md5s), set(seen_titles), rng
+        conn, form, shelf, mods_key, mods_list, fb_profile, wcfg, set(used_md5s), set(seen_titles), rng,
+        target_cols=target_cols,
+        selected_skillset_label=skillset_label if target_cols else None,
     )
     pools = {
         "comfortable": comf_pool,
@@ -1040,6 +1196,10 @@ def expand_farm_pool(
             added_total += len(new_cards)
 
     saved["form"] = form
+    saved["skillset"] = skillset_key
+    saved["skillset_label"] = skillset_label
+    saved["skillset_families"] = FARM_SKILLSET_FAMILIES
+    saved["available_skillsets"] = _list_available_farm_skillsets(conn)
     annotated = _annotate_farm_votes_and_progress(conn, saved, created_at)
     with conn:
         conn.execute(
@@ -1055,9 +1215,11 @@ def record_farm_feedback(
     vote: int = 1,
     collection: str = "",
     mods: str = "NM",
+    skillset: str = "auto",
 ) -> dict[str, Any]:
     """Record like (+1), dislike (-1), or clear (0) for a farm card; dislike removes it immediately."""
     mods_key, _ = pp_mods.normalize_mods(mods)
+    skillset_key = normalize_farm_skillset(skillset)
     coach_engine._ensure_feedback_table(conn)
     coach_engine._ensure_active_workouts_table(conn)
 
@@ -1099,7 +1261,7 @@ def record_farm_feedback(
             )
 
     today_local = datetime.now().date().isoformat()
-    fkey = _farm_storage_key(today_local, mods_key)
+    fkey = _farm_storage_key(today_local, mods_key, skillset_key)
     row = conn.execute(
         "SELECT workout_json FROM active_workouts WHERE workout_key = ?",
         (fkey,),
@@ -1118,5 +1280,5 @@ def record_farm_feedback(
                 (json.dumps(saved, ensure_ascii=False), fkey),
             )
 
-    farm = get_or_create_farm(conn, mods=mods_key, refresh=False)
+    farm = get_or_create_farm(conn, mods=mods_key, refresh=False, skillset=skillset_key)
     return {"ok": True, "vote": final_vote, "removed": removed, "farm": farm}

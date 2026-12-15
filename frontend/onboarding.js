@@ -5,10 +5,10 @@
     stepIdx: 0,
     status: null,
     assets: {},
-    setupMsg: "",
-    setupTagMsg: "",
     resizeHandler: null,
     keyHandler: null,
+    settingsOpenHandler: null,
+    settingsCloseHandler: null,
   };
 
   function esc(s) {
@@ -74,17 +74,19 @@
       tab: "overview",
       selector: null,
       title: "Привет! Я Айрис",
-      text: "Добро пожаловать в LAZERIQ — твоего личного помощника по osu!lazer. Я помогу спокойно настроить сервис за пару минут и покажу, где смотреть форму, собирать тренировки, фармить PP и разбирать ошибки без лишних сложностей.",
-      tip: "Обучение занимает меньше двух минут, а потом его всегда можно открыть заново в Настройках.",
+      text: "Добро пожаловать в LAZERIQ — твоего личного помощника по osu!lazer. Я помогу спокойно настроить сервис за пару минут и покажу каждую вкладку: от формы и живого мониторинга до тренировок, фарма PP, динамики, сессий и плеера реплеев.",
+      tip: "Обучение занимает пару минут, а потом его всегда можно открыть заново в Настройках.",
     },
     {
       id: "setup",
       pose: "guide",
       tab: "overview",
       selector: "#settingsBtn",
-      title: "Проверим базовую настройку",
-      text: "Чтобы LAZERIQ видел твои карты, реплеи и Топ-100, давай убедимся, что папка osu!lazer и профиль подключены. Всё можно проверить прямо здесь:",
+      clickOpensSettings: true,
+      title: "Настроим профиль и папку игры",
+      text: "Все параметры живут в окне Настроек — можешь нажать прямо на подсвеченную шестерёнку в правом верхнем углу или на кнопки ниже. После сохранения и закрытия Настроек мы сразу вернёмся сюда и проверим готовность.",
       interactiveSetup: true,
+      tip: "Укажи свой профиль osu! во вкладке «Профиль» и проверь папку osu!lazer во вкладке «Игра и пути».",
     },
     {
       id: "overview",
@@ -92,7 +94,7 @@
       tab: "overview",
       selector: "#tab-overview",
       title: "Обзор: твоя форма и усталость",
-      text: "На этой вкладке видно самое важное: график усталости показывает, на какой минуте сессии у тебя обычно лучший пик, а когда уже стоит передохнуть. Ниже — твои скиллсеты: зелёные сейчас на подъёме, а красные давно просятся на разминку.",
+      text: "На этой вкладке видно самое важное: график усталости показывает, на какой минуте геймплея у тебя обычно лучший пик, а когда уже стоит передохнуть. Ниже — твои скиллсеты: зелёные сейчас на подъёме, а красные давно просятся на разминку.",
       tip: "Сверху можно переключать период (7 дней, 30 дней, 90 дней или календарь), чтобы сравнить форму на разных отрезках.",
     },
     {
@@ -101,7 +103,7 @@
       tab: "live",
       selector: ".nav-tab[data-tab=\"live\"]",
       title: "Live: отслеживание прямо во время игры",
-      text: "Когда ты играешь в osu!lazer, вкладка Live показывает каждую попытку в реальном времени — пассы, ретраи, квиты и фейлы. Она подскажет, если ты застрял на одной карте (майндблок) или начал уставать.",
+      text: "Когда ты играешь в osu!lazer, вкладка Live показывает каждую попытку в реальном времени — пассы, ретраи, квиты и фейлы, а таймер считает именно чистое время геймплея. Сервис подскажет, если начался майндблок, тильт или зона усталости.",
       tip: "Для работы нужен помощник tosu — если его ещё нет, на вкладке Live появится кнопка, которая скачает и настроит его сама в один клик.",
     },
     {
@@ -110,8 +112,8 @@
       tab: "coach",
       selector: ".nav-tab[data-tab=\"coach\"]",
       title: "Коуч: тренировки под твои слабые места",
-      text: "Здесь собраны итоги недели, разбор последней сессии и готовая тренировка из трёх этапов: Разминка, Целевая работа и Пуш. Выбирай нужные моды (NM, HD, HR, DT, EZ, FL), ставь лайк понравившимся картам или убирай лишние дизлайком.",
-      tip: "Кнопка «Ещё» докинет свежих карт без сброса текущих, а «Сохранить в *coach/today» перенесёт подборку прямо в коллекции osu!lazer.",
+      text: "Здесь собраны итоги недели, разбор последней сессии и готовая тренировка из трёх этапов: Разминка, Целевая работа и Пуш. Выбирай нужные моды (NM, HD, HR, DT, EZ, FL), оценивай карты лайком или дизлайком и добирай свежие кнопкой «Ещё».",
+      tip: "Цели каждой карты подстраиваются под твой реальный уровень и результаты прошлых тренировок, а «Сохранить в *coach/today» перенесёт подборку прямо в osu!lazer.",
     },
     {
       id: "farm",
@@ -119,17 +121,35 @@
       tab: "farm",
       selector: ".nav-tab[data-tab=\"farm\"]",
       title: "Фарм PP: комфортные карты на очки",
-      text: "Если сегодня хочется поднять PP — заходи сюда! Я смотрю на твою игру за текущую сессию и последнюю неделю, сравниваю с твоим Топ-100 и нахожу Ranked карты, которые лучше всего ложатся под руки прямо сейчас.",
-      tip: "Три готовых списка: «Уверенный фарм», «Близкие чоуки» (где до FC не хватило пары миссов) и «Потолок дня». Все расчёты PP учитывают выбранные тобой моды!",
+      text: "Если сегодня хочется поднять PP — заходи сюда! Сервис опирается на твою форму и Топ-100, находит Ranked карты под выбранные моды и позволяет либо довериться автоподбору, либо вручную выбрать любимый скиллсет.",
+      tip: "Три готовых списка: «Уверенный фарм», «Близкие чоуки» (где до FC не хватило пары миссов) и «Потолок дня».",
+    },
+    {
+      id: "trends",
+      pose: "guide",
+      tab: "trends",
+      selector: ".nav-tab[data-tab=\"trends\"]",
+      title: "Динамика: прогресс на дистанции",
+      text: "На этой вкладке видно, как меняются твоя точность, сложность карт, число миссов, доля S-рангов и UR по дням, неделям или месяцам. Снизу показаны скиллсеты с самым заметным ростом или просадкой и то, как менялся твой фокус игры.",
+      tip: "Нажми на любой скиллсет в списке «Рост и просадки», чтобы сразу отфильтровать главный график только по нему.",
+    },
+    {
+      id: "sessions",
+      pose: "guide",
+      tab: "sessions",
+      selector: ".nav-tab[data-tab=\"sessions\"]",
+      title: "Сессии: история каждого игрового дня",
+      text: "Все твои игры автоматически разбиваются на отдельные сессии с чистым временем геймплея. Выбери любую сессию слева, чтобы увидеть график точности, миссов, SR или UR от первой до последней карты.",
+      tip: "Нажми на любую карту в списке или точку на графике сессии — она сразу откроется во вкладке «Реплеи» для детального разбора.",
     },
     {
       id: "replays",
       pose: "focus",
       tab: "replays",
       selector: ".nav-tab[data-tab=\"replays\"]",
-      title: "Сессии и Реплеи: разбор каждой ошибки",
-      text: "На вкладке «Сессии» лежат все твои игровые дни, а в «Реплеях» — подробный разбор каждого промаха. Нажми на любой таймкод ошибки, и прямо здесь откроется встроенный плеер в замедлении со звуком и твоим скином!",
-      tip: "Можно включать и отключать визуальный эффект Hidden в плеере, чтобы спокойно понять, куда ушёл курсор.",
+      title: "Реплеи: разбор каждой ошибки в плеере",
+      text: "Здесь разбирается каждый твой промах: ранний увод курсора, недолёт, перелёт, сбой тайминга или чтение. Нажми на любой таймкод ошибки, и откроется встроенный плеер в замедлении со звуком и твоим скином!",
+      tip: "На картах с Hidden или Flashlight в плеере можно временно отключать эти эффекты, чтобы спокойно рассмотреть траекторию курсора.",
     },
     {
       id: "finish",
@@ -137,8 +157,8 @@
       tab: "overview",
       selector: "#settingsBtn",
       title: "Всё готово к игре!",
-      text: "Если захочешь сменить скин плеера, подкрутить громкость, настроить рамки AR/CS или пройти это обучение снова — заглядывай в Настройки (шестерёнка в правом верхнем углу). Удачных сессий и новых рекордов!",
-      tip: "Совет от Айрис: нажимай «Обновить» в шапке после долгой сессии или включи Live, чтобы новые реплеи подтягивались сами.",
+      text: "Если захочешь сменить скин плеера, подкрутить громкость, настроить рамки AR/CS или пройти это обучение снова — заглядывай в Настройки в правом верхнем углу. Удачных сессий и новых рекордов!",
+      tip: "Совет от Айрис: нажимай «Обновить» в шапке после долгой сессии или держи включённым Live, чтобы новые реплеи подтягивались сами.",
     },
   ];
 
@@ -194,13 +214,21 @@
     document.getElementById("obCloseReplayBtn").addEventListener("click", () => {
       if (!obState.mandatory) closeOverlay();
     });
+    document.getElementById("obSpotlight").addEventListener("click", () => {
+      const step = STEPS[obState.stepIdx];
+      if (step && step.clickOpensSettings && window.LazerApp?.openSettingsModal) {
+        window.LazerApp.openSettingsModal("profile");
+      }
+    });
     return root;
   }
 
-  function updateSpotlight(selector) {
+  function updateSpotlight(selector, clickable = false) {
     const spot = document.getElementById("obSpotlight");
     const backdrop = document.getElementById("obBackdrop");
     if (!spot || !backdrop) return;
+    spot.classList.toggle("clickable", Boolean(clickable));
+    spot.title = clickable ? "Открыть Настройки LAZERIQ" : "";
     if (!selector) {
       spot.classList.add("hidden");
       backdrop.classList.remove("with-spot");
@@ -224,7 +252,7 @@
     const left = Math.max(4, Math.min(r.left - pad, vw - r.width - pad * 2 - 4));
     const width = Math.min(vw - left - 4, r.width + pad * 2);
     // Cap very tall panels so the highlight stays neat around the upper portion above the dialogue box
-    const maxH = Math.max(60, Math.min(r.height + pad * 2, window.innerHeight - top - 290));
+    const maxH = Math.max(44, Math.min(r.height + pad * 2, window.innerHeight - top - 290));
     spot.style.top = `${Math.round(top)}px`;
     spot.style.left = `${Math.round(left)}px`;
     spot.style.width = `${Math.round(width)}px`;
@@ -253,117 +281,47 @@
     const paths = st.paths || {};
     const stats = st.stats || {};
 
-    const realmBadge = env.realm_exists
-      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Папка osu!lazer найдена (${stats.beatmaps || 0} карт в базе)</span></span>`
-      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Папка osu!lazer пока не найдена</span></span>`;
-
     const profBadge = (prof.username || prof.user_id)
       ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Профиль: ${esc(prof.username || ("ID " + prof.user_id))}</span></span>`
       : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Профиль osu! ещё не указан</span></span>`;
 
-    const tagRow = Number(stats.skillset_tags || 0) > 0
-      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Скиллсеты готовы (${stats.skillset_tags} коллекций)</span></span>`
-      : `<button type="button" class="btn-subtle" id="obBtnTagLocal">Разметить карты по скиллсетам</button>`;
+    const realmBadge = env.realm_exists
+      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Папка osu!lazer найдена (${(stats.beatmaps || 0).toLocaleString()} карт)</span></span>`
+      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Папка osu!lazer пока не найдена</span></span>`;
+
+    const tagBadge = Number(stats.skillset_tags || 0) > 0
+      ? `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Скиллсеты готовы (${stats.skillset_tags})</span></span>`
+      : `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Карты ещё не размечены по скиллсетам</span></span>`;
 
     box.innerHTML = `
       <div class="ob-setup-grid">
         <div class="ob-setup-row">
           <div class="ob-setup-info">
-            <div class="ob-setup-lbl">1. Папка osu!lazer</div>
-            ${realmBadge}
-            <div class="ob-setup-path">${esc(paths.osu_dir || "~/.local/share/osu")}</div>
-          </div>
-          <button type="button" class="btn-subtle" id="obBtnAutoPath">Найти автоматически</button>
-        </div>
-
-        <div class="ob-setup-row">
-          <div class="ob-setup-info" style="flex:1">
-            <div class="ob-setup-lbl">2. Твой профиль osu!</div>
+            <div class="ob-setup-lbl">1. Профиль osu!</div>
             ${profBadge}
-            <div class="s-input-row" style="margin-top:6px">
-              <input id="obProfileInput" class="s-input" placeholder="Никнейм, User ID или ссылка osu.ppy.sh/users/..." value="${esc(prof.username || (prof.user_id || ""))}"/>
-              <button type="button" class="btn-subtle" id="obBtnCheckProf" style="white-space:nowrap">Проверить</button>
-            </div>
-            ${obState.setupMsg ? `<div style="margin-top:6px">${obState.setupMsg}</div>` : ""}
           </div>
+          <button type="button" class="btn-subtle" id="obOpenSettingsProfile">Открыть «Профиль»</button>
         </div>
 
         <div class="ob-setup-row">
           <div class="ob-setup-info">
-            <div class="ob-setup-lbl">3. Скиллсеты карт</div>
-            ${tagRow}
-            ${obState.setupTagMsg ? `<div class="ob-setup-path">${esc(obState.setupTagMsg)}</div>` : ""}
+            <div class="ob-setup-lbl">2. Папка osu!lazer и разметка карт</div>
+            <div class="ob-status-pills">
+              ${realmBadge}
+              ${tagBadge}
+            </div>
+            <div class="ob-setup-path">${esc(paths.osu_dir || "~/.local/share/osu")}</div>
           </div>
+          <button type="button" class="btn-subtle" id="obOpenSettingsPaths">Открыть «Игра и пути»</button>
         </div>
       </div>
     `;
 
-    document.getElementById("obBtnAutoPath")?.addEventListener("click", async ev => {
-      const btn = ev.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Ищу…";
-      try {
-        const r = await fetch("/api/settings/autodetect", { method: "POST" });
-        const d = await r.json();
-        if (d.ok) {
-          await fetch("/api/settings", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ paths: { osu_dir: d.osu_dir, osu_launcher: d.osu_launcher } }),
-          });
-          await refreshStatus();
-          renderInteractiveSetup();
-        }
-      } catch {}
-      btn.disabled = false;
+    document.getElementById("obOpenSettingsProfile")?.addEventListener("click", () => {
+      window.LazerApp?.openSettingsModal?.("profile");
     });
-
-    document.getElementById("obBtnCheckProf")?.addEventListener("click", async ev => {
-      const btn = ev.currentTarget;
-      const q = document.getElementById("obProfileInput")?.value || "";
-      btn.disabled = true;
-      btn.textContent = "Проверяю…";
-      try {
-        const r = await fetch("/api/settings/check-profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q }),
-        });
-        const res = await r.json();
-        if (res.ok) {
-          await fetch("/api/settings", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ profile: { user_id: res.user_id, username: res.username, online_sync: true } }),
-          });
-          obState.setupMsg = `<span class="s-pill-ok btn-with-ic">${ic("check", 13)}<span>Сохранено: ${esc(res.username)} (#${Number(res.global_rank || 0).toLocaleString()}, ${Math.round(Number(res.pp || 0)).toLocaleString()} pp)</span></span>`;
-          await refreshStatus();
-        } else {
-          obState.setupMsg = `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>${esc(res.error || "Игрок не найден")}</span></span>`;
-        }
-      } catch {
-        obState.setupMsg = `<span class="s-pill-warn btn-with-ic">${ic("alert", 13)}<span>Ошибка проверки профиля</span></span>`;
-      }
-      renderInteractiveSetup();
-    });
-
-    document.getElementById("obBtnTagLocal")?.addEventListener("click", async ev => {
-      const btn = ev.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Размечаю…";
-      try {
-        const r = await fetch("/api/maintenance/tag-skillsets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ overwrite: false }),
-        });
-        const d = await r.json();
-        obState.setupTagMsg = d.message || "Готово";
-        await refreshStatus();
-      } catch {
-        obState.setupTagMsg = "Не удалось разметить карты";
-      }
-      renderInteractiveSetup();
+    document.getElementById("obOpenSettingsPaths")?.addEventListener("click", () => {
+      window.LazerApp?.openSettingsModal?.("paths");
     });
   }
 
@@ -433,14 +391,17 @@
     ).join("");
 
     // Position spotlight after tab switch layout settles
-    requestAnimationFrame(() => updateSpotlight(step.selector));
-    setTimeout(() => updateSpotlight(step.selector), 120);
+    requestAnimationFrame(() => updateSpotlight(step.selector, Boolean(step.clickOpensSettings)));
+    setTimeout(() => updateSpotlight(step.selector, Boolean(step.clickOpensSettings)), 120);
   }
 
   function closeOverlay() {
     obState.active = false;
     const root = document.getElementById("onboardingRoot");
-    if (root) root.classList.add("hidden");
+    if (root) {
+      root.classList.add("hidden");
+      root.classList.remove("ob-paused");
+    }
     document.body.classList.remove("ob-open");
     if (obState.resizeHandler) {
       window.removeEventListener("resize", obState.resizeHandler);
@@ -449,6 +410,14 @@
     if (obState.keyHandler) {
       window.removeEventListener("keydown", obState.keyHandler, true);
       obState.keyHandler = null;
+    }
+    if (obState.settingsOpenHandler) {
+      window.removeEventListener("lazeriq:settings-opened", obState.settingsOpenHandler);
+      obState.settingsOpenHandler = null;
+    }
+    if (obState.settingsCloseHandler) {
+      window.removeEventListener("lazeriq:settings-closed", obState.settingsCloseHandler);
+      obState.settingsCloseHandler = null;
     }
   }
 
@@ -464,23 +433,49 @@
     ensureDom();
     obState.mandatory = !isReplay;
     obState.active = true;
-    obState.setupMsg = "";
-    obState.setupTagMsg = "";
     await Promise.all([refreshStatus(), refreshAssets()]);
 
     const root = document.getElementById("onboardingRoot");
-    root.classList.remove("hidden");
+    root.classList.remove("hidden", "ob-paused");
     document.body.classList.add("ob-open");
 
     if (!obState.resizeHandler) {
       obState.resizeHandler = () => {
-        if (obState.active) updateSpotlight(STEPS[obState.stepIdx]?.selector);
+        if (obState.active) {
+          const st = STEPS[obState.stepIdx];
+          updateSpotlight(st?.selector, Boolean(st?.clickOpensSettings));
+        }
       };
       window.addEventListener("resize", obState.resizeHandler);
+    }
+    if (!obState.settingsOpenHandler) {
+      obState.settingsOpenHandler = () => {
+        if (!obState.active) return;
+        document.getElementById("onboardingRoot")?.classList.add("ob-paused");
+      };
+      window.addEventListener("lazeriq:settings-opened", obState.settingsOpenHandler);
+    }
+    if (!obState.settingsCloseHandler) {
+      obState.settingsCloseHandler = async () => {
+        if (!obState.active) return;
+        document.getElementById("onboardingRoot")?.classList.remove("ob-paused");
+        await refreshStatus();
+        const st = STEPS[obState.stepIdx];
+        if (st && st.interactiveSetup) {
+          renderInteractiveSetup();
+        }
+        requestAnimationFrame(() => updateSpotlight(st?.selector, Boolean(st?.clickOpensSettings)));
+      };
+      window.addEventListener("lazeriq:settings-closed", obState.settingsCloseHandler);
     }
     if (!obState.keyHandler) {
       obState.keyHandler = ev => {
         if (!obState.active) return;
+        // Let Escape close the real Settings modal when it's open on top of onboarding
+        const settingsModal = document.getElementById("settingsModal");
+        if (settingsModal && !settingsModal.classList.contains("hidden")) {
+          return;
+        }
         if (ev.key === "Escape") {
           if (obState.mandatory) {
             ev.preventDefault();

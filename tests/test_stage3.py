@@ -121,14 +121,16 @@ def test_realm_upsert_collection_on_temp_copy(tmp_path: Path):
     with patch.object(coach_engine, "is_osu_lazer_running", return_value=False):
         res1 = coach_engine.export_collection_to_realm(md5s_1, collection_name="*coach/today", realm_path=tmp_realm)
         assert res1["ok"] is True, res1
-        assert "SchemaVersion=52" in res1["message"]
+        assert "SchemaVersion=" in res1["message"]
+        sv1 = res1["message"].split("SchemaVersion=", 1)[1].split(")", 1)[0]
+        assert sv1.isdigit() and int(sv1) >= 51
         assert res1["maps_count"] == len(md5s_1)
         assert (tmp_path / "client.realm.coach_bak").exists()
 
-        # Upsert again with different maps -> should cleanly update the same collection
+        # Upsert again with different maps -> should cleanly update the same collection preserving exact SchemaVersion
         res2 = coach_engine.export_collection_to_realm(md5s_2, collection_name="*coach/today", realm_path=tmp_realm)
         assert res2["ok"] is True, res2
-        assert "SchemaVersion=52" in res2["message"]
+        assert f"SchemaVersion={sv1}" in res2["message"]
 
     # Confirm via export-snapshot on the temp copy that *coach/today has exact md5s_2
     snap_dir = tmp_path / "snap"

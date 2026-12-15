@@ -29,6 +29,7 @@ const state = {
   coachGoals: [],
   coachDebriefSid: null,
   farmMods: "NM",
+  farmSkillset: "auto",
   farmData: null,
   previewMusicVol: 45,
 };
@@ -2177,8 +2178,9 @@ function renderCoachWorkout(w) {
             : "";
 
           let footRight = "";
+          const prModTag = (pr && pr.mods && pr.mods !== "NM" && pr.mods !== (m.mods || "NM")) ? ` +${esc(pr.mods)}` : "";
           if (st === "completed" && pr) {
-            footRight = `<span class="wo-done-pill btn-with-ic" title="Челлендж выполнен">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`;
+            footRight = `<span class="wo-done-pill btn-with-ic" title="Челлендж выполнен">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}${prModTag}</span></span>`;
           } else if (st === "attempted" && pr) {
             const gapShort = (() => {
               const parts = [];
@@ -2188,7 +2190,7 @@ function renderCoachWorkout(w) {
             })();
             footRight = `
               ${gapShort ? `<span class="wo-gap-txt" title="${esc(m.gap_text || "")}">${esc(gapShort)}</span>` : ""}
-              <span class="wo-tried-pill btn-with-ic" title="${esc(m.gap_text || "Карта сыграна, но цель ещё не закрыта")}">${uiIcon("refresh", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>
+              <span class="wo-tried-pill btn-with-ic" title="${esc(m.gap_text || "Карта сыграна, но цель ещё не закрыта")}">${uiIcon("refresh", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}${prModTag}</span></span>
             `;
           } else if (pbHint) {
             footRight = `<span class="wo-pb-txt" title="${esc(pbHint)}">${esc(pbHint)}</span>`;
@@ -2342,18 +2344,65 @@ async function exportWorkoutToRealm() {
 }
 
 // ---------------- PP FARM RECOMMENDATIONS ----------------
+function renderFarmSkillsetControls(data) {
+  const bar = document.getElementById("farmSkillsetBar");
+  if (!bar) return;
+  const families = (data && data.skillset_families) || [
+    { id: "auto", label: "Авто (под форму)" },
+    { id: "family:jumps", label: "Джампы" },
+    { id: "family:streams", label: "Стримы" },
+    { id: "family:alt", label: "Альт" },
+    { id: "family:tech", label: "Тек" },
+    { id: "family:marathon", label: "Марафоны" },
+  ];
+  const avail = (data && data.available_skillsets) || [];
+  const cur = state.farmSkillset || "auto";
+  const isFamily = families.some(f => f.id === cur);
+
+  bar.innerHTML = `
+    <span class="mod-picker-label">Скиллсет:</span>
+    <div class="farm-skillset-chips">
+      ${families.map(f => `<button type="button" class="goal-chip ${cur === f.id ? "active" : ""}" data-farm-skill="${esc(f.id)}">${esc(f.label)}</button>`).join("")}
+    </div>
+    ${avail.length ? `
+      <select id="farmSkillsetSelect" class="osu-select farm-skillset-select ${!isFamily ? "active" : ""}" title="Выбрать конкретный скиллсет">
+        <option value="">Точный скиллсет…</option>
+        ${avail.map(s => `<option value="${esc(s.id)}" ${cur === s.id ? "selected" : ""}>${esc(s.label)} (${s.ranked_count})</option>`).join("")}
+      </select>
+    ` : ""}
+  `;
+
+  bar.querySelectorAll("[data-farm-skill]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.farmSkill || "auto";
+      if (next === state.farmSkillset) return;
+      state.farmSkillset = next;
+      loadFarm(false);
+    });
+  });
+
+  document.getElementById("farmSkillsetSelect")?.addEventListener("change", ev => {
+    const val = ev.target.value;
+    state.farmSkillset = val || "auto";
+    loadFarm(false);
+  });
+}
+
 async function loadFarm(refresh = false) {
   const pickerEl = document.getElementById("farmModPicker");
   mountModPicker(pickerEl, state.farmMods, nextMods => {
     state.farmMods = nextMods;
     loadFarm(false);
   });
+  renderFarmSkillsetControls(state.farmData);
   const secEl = document.getElementById("farmSections");
-  if (secEl && (refresh || !state.farmData || state.farmData.mods !== state.farmMods)) {
-    secEl.innerHTML = `<div class="panel"><div class="empty-msg">Считаю комфортные Ranked карты и ожидаемый PP${state.farmMods !== "NM" ? ` для +${esc(state.farmMods)}` : ""}…</div></div>`;
+  const changed = !state.farmData || state.farmData.mods !== state.farmMods || (state.farmData.skillset || "auto") !== state.farmSkillset;
+  if (secEl && (refresh || changed)) {
+    const skTxt = state.farmSkillset !== "auto" ? ` (${esc(state.farmSkillset.replace(/^family:/, "").replace(/^\*/, ""))})` : "";
+    secEl.innerHTML = `<div class="panel"><div class="empty-msg">Считаю комфортные Ranked карты и ожидаемый PP${skTxt}${state.farmMods !== "NM" ? ` для +${esc(state.farmMods)}` : ""}…</div></div>`;
   }
   try {
-    const url = `/api/farm/recommendations?mods=${encodeURIComponent(state.farmMods)}&refresh=${refresh ? "true" : "false"}`;
+    const url = `/api/farm/recommendations?mods=${encodeURIComponent(state.farmMods)}&skillset=${encodeURIComponent(state.farmSkillset)}&refresh=${refresh ? "true" : "false"}`;
     const data = await apiGet(url);
     renderFarm(data);
   } catch {
@@ -2366,7 +2415,7 @@ async function submitFarmFeedback(md5, collection, vote) {
     const r = await fetch("/api/farm/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ md5, vote, collection, mods: state.farmMods }),
+      body: JSON.stringify({ md5, vote, collection, mods: state.farmMods, skillset: state.farmSkillset }),
     });
     const d = await r.json();
     if (!d.ok) {
@@ -2387,7 +2436,7 @@ async function expandFarmPool(sectionId = null) {
     const r = await fetch("/api/farm/expand", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mods: state.farmMods, section_id: sectionId, count: sectionId ? 2 : 1 }),
+      body: JSON.stringify({ mods: state.farmMods, skillset: state.farmSkillset, section_id: sectionId, count: sectionId ? 2 : 1 }),
     });
     const d = await r.json();
     if (!d.ok) {
@@ -2455,11 +2504,12 @@ function renderFarm(data) {
     state.farmMods = nextMods;
     loadFarm(false);
   });
+  renderFarmSkillsetControls(data);
 
   const phaseEl = document.getElementById("farmFormPhase");
   if (phaseEl) {
     phaseEl.innerHTML = metaRowHtml([
-      esc(form.phase_label || "Анализ формы готов"),
+      data.skillset && data.skillset !== "auto" ? `Фокус: ${esc(data.skillset_label || "")}` : esc(form.phase_label || "Анализ формы готов"),
       form.sweet_bpm ? `комфорт ${Math.round(form.sweet_bpm)} BPM` : "",
       form.sweet_ar ? `AR ${Number(form.sweet_ar).toFixed(1)}` : "",
       form.sweet_cs ? `CS ${Number(form.sweet_cs).toFixed(1)}` : "",
@@ -2467,7 +2517,7 @@ function renderFarm(data) {
   }
 
   const hotHtml = (form.hot_collections || []).length
-    ? form.hot_collections.map(c => `<span class="tag-chip farm-hot-tag" title="Средняя точность ${c.avg_acc}%, миссов ${c.avg_miss}/карту">${esc(c.label)}</span>`).join("")
+    ? form.hot_collections.map(c => `<button type="button" class="tag-chip farm-hot-tag ${state.farmSkillset === c.collection ? "active" : ""}" data-farm-hot-col="${esc(c.collection)}" title="Нажми, чтобы подобрать карты по ${esc(c.label)} (ср. ${c.avg_acc}%, миссов ${c.avg_miss}/карту)">${esc(c.label)}</button>`).join("")
     : `<span class="muted">недостаточно игр</span>`;
 
   const strip = document.getElementById("farmSummaryStrip");
@@ -2488,6 +2538,13 @@ function renderFarm(data) {
         <div class="farm-hot-chips">${hotHtml}</div>
       </div>
     `;
+    strip.querySelectorAll("[data-farm-hot-col]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const col = btn.dataset.farmHotCol;
+        state.farmSkillset = state.farmSkillset === col ? "auto" : col;
+        loadFarm(false);
+      });
+    });
   }
 
   const secEl = document.getElementById("farmSections");
@@ -2525,8 +2582,9 @@ function renderFarm(data) {
           const ppPill = `<span class="farm-pp-pill" data-pp-95="${curve["95"] ?? ""}" data-pp-98="${curve["98"] ?? ""}" data-pp-99="${curve["99"] ?? ""}" data-pp-100="${curve["100"] ?? ""}" data-pp-exp="${m.expected_pp}" data-pp-acc="${m.expected_acc}" data-pp-gain="${gain}" data-pp-comfort="${m.comfort_score ?? ""}">${uiIcon("star", 12)}<span>~${Math.round(Number(m.expected_pp || 0))} pp при ${Number(m.expected_acc || 98.5).toFixed(1)}%</span></span>`;
           const pr = m.play_result;
           const cardCls = pr ? "wo-done" : "";
+          const prModTag = (pr && pr.mods && pr.mods !== "NM" && pr.mods !== (m.mods || "NM")) ? ` +${esc(pr.mods)}` : "";
           const rightFoot = pr
-            ? `<span class="wo-done-pill btn-with-ic" title="Сыграно сегодня">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}</span></span>`
+            ? `<span class="wo-done-pill btn-with-ic" title="Сыграно сегодня">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}${prModTag}</span></span>`
             : `<span class="farm-reason-txt" title="${esc(m.reason || "")}">${esc(m.reason || "")}</span>`;
 
           return `
@@ -2809,11 +2867,11 @@ function renderSettingsBody() {
       </div>
 
       <div class="s-group">
-        <div class="s-group-title">Авто-разметка скиллсетов (для новой установки)</div>
-        <div class="s-hint">Если у игрока ещё нет <code>*</code>-коллекций, эта кнопка классифицирует неразмеченные карты локально внутри базы osu! Coach (не изменяя <code>client.realm</code>).</div>
+        <div class="s-group-title">Разметка карт по скиллсетам</div>
+        <div class="s-hint">LAZERIQ автоматически определяет тип каждой карты (джампы, стримы, тек, марафоны и т.д.) для вкладок «Коуч», «Фарм PP» и «Обзор». Нажми кнопку, если ты скачал много новых карт в osu!lazer и хочешь сразу добавить их в подборки — разметка хранится только внутри LAZERIQ и не меняет коллекции в игре.</div>
         <div class="s-row">
-          <button id="btnTagSkillsets" class="btn-subtle">Разметить новые карты локально</button>
-          <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : `Сейчас в базе ${settingsUI.collections.length} скиллсет-коллекций`}</span>
+          <button id="btnTagSkillsets" class="btn-subtle">Разметить новые карты</button>
+          <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : `Сейчас в базе ${settingsUI.collections.length} скиллсетов`}</span>
         </div>
       </div>
     `;
@@ -3252,8 +3310,11 @@ async function openSettingsModal(initialTab = "profile") {
   settingsUI.profileCheckMsg = "";
   settingsUI.tagMsg = "";
   settingsUI.skinImportMsg = "";
+  document.documentElement.classList.add("modal-open");
+  document.body.classList.add("modal-open");
   document.getElementById("settingsModal").classList.remove("hidden");
   document.getElementById("settingsBody").innerHTML = `<div class="empty-msg">Загружаю настройки…</div>`;
+  window.dispatchEvent(new CustomEvent("lazeriq:settings-opened"));
   try {
     const data = await apiGet("/api/settings");
     settingsUI.draft = JSON.parse(JSON.stringify(data.settings));
@@ -3272,7 +3333,14 @@ window.openSettingsModal = openSettingsModal;
 window.openScoreInGame = openScoreInGame;
 
 function closeSettingsModal() {
-  document.getElementById("settingsModal").classList.add("hidden");
+  const modal = document.getElementById("settingsModal");
+  const wasOpen = modal && !modal.classList.contains("hidden");
+  if (modal) modal.classList.add("hidden");
+  document.documentElement.classList.remove("modal-open");
+  document.body.classList.remove("modal-open");
+  if (wasOpen) {
+    window.dispatchEvent(new CustomEvent("lazeriq:settings-closed"));
+  }
 }
 
 async function saveSettingsModal() {

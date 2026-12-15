@@ -316,3 +316,139 @@ def test_coach_works_with_zero_collections_and_ignores_empty_cache(tmp_path: Pat
         assert w["total_maps"] > 0
     finally:
         conn.close()
+
+
+def test_modded_score_counts_toward_nm_workout_goal(tmp_path: Path):
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        # Mod matching rules for goal completion vs strict choke matching
+        assert pp_mods.score_matches_mods("HD", "NM", allow_harder_for_nm=True) is True
+        assert pp_mods.score_matches_mods("HR", "NM", allow_harder_for_nm=True) is True
+        assert pp_mods.score_matches_mods("HDDT", "NM", allow_harder_for_nm=True) is True
+        assert pp_mods.score_matches_mods("EZ", "NM", allow_harder_for_nm=True) is False
+        assert pp_mods.score_matches_mods("HT", "NM", allow_harder_for_nm=True) is False
+        assert pp_mods.score_matches_mods("AT", "NM", allow_harder_for_nm=True) is False
+        assert pp_mods.score_matches_mods("EZ", "EZ", allow_harder_for_nm=True) is True
+        assert pp_mods.score_matches_mods("HD", "NM", allow_harder_for_nm=False) is False
+
+        # Create an NM workout, then complete one of its maps with HDHR
+        w = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30, mods="NM")
+        first_map = next(m for ph in w["phases"] for m in ph["maps"])
+        after_dt = (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO scores
+                (score_id, source, md5, date_utc, acc, max_combo, total_score, pp, rank_int, grade, mods, nmiss)
+                VALUES ('sc_mod_clear', 'local', ?, ?, 99.6, 500, 950000, 340.0, 5, 'SH', 'HDHR', 0)
+                """,
+                (first_map["md5"], after_dt),
+            )
+
+        w2 = coach_engine.get_or_create_workout(conn, goal="auto", duration_min=30, mods="NM")
+        m_after = next(m for ph in w2["phases"] for m in ph["maps"] if m["md5"] == first_map["md5"])
+        assert m_after["challenge_passed"] is True
+        assert m_after["status"] == "completed"
+        assert m_after["play_result"]["mods"] == "HDHR"
+    finally:
+        conn.close()
+
+
+def test_honest_workout_adaptation_counts_quits_and_scans_past_empty_workouts(tmp_path: Path):
+    import json
+
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        base_dt = datetime(2026, 12, 13, 12, 0, 0, tzinfo=timezone.utc)
+        # Seed 1 real past workout with 4 maps: 2 passed, 1 attempted-not-passed score, 1 mid-map quit
+        past_wo = {
+            "goal": "auto",
+            "mods": "NM",
+            "phases": [{
+                "id": "core",
+                "maps": [
+                    {"md5": "m_rank_1", "challenge": {"target_acc": 97.5, "max_misses": 3}},
+                    {"md5": "m_rank_2", "challenge": {"target_acc": 97.5, "max_misses": 3}},
+                    {"md5": "m_rank_3", "challenge": {"target_acc": 97.5, "max_misses": 3}},
+                    {"md5": "m_rank_4", "challenge": {"target_acc": 97.5, "max_misses": 3}},
+                ],
+            }],
+        }
+        with conn:
+            conn.execute(
+                "INSERT INTO active_workouts (workout_key, created_at, workout_json) VALUES (?, ?, ?)",
+                ("2026-12-13:auto:30", base_dt.isoformat(), json.dumps(past_wo)),
+            )
+            # Plant 10 empty clicked-through workouts AFTER it (old LIMIT 8 missed the real workout!)
+            for i in range(10):
+                dt_i = (base_dt + timedelta(hours=20, minutes=i)).isoformat()
+                conn.execute(
+                    "INSERT INTO active_workouts (workout_key, created_at, workout_json) VALUES (?, ?, ?)",
+                    (f"2026-12-14:empty_{i}:30", dt_i, json.dumps({"goal": "auto", "mods": "NM", "phases": [{"id": "core", "maps": [{"md5": "m_rank_9"}]}]})),
+                )
+            # 2 completed passes + 1 missed-goal score + 1 quit (45% progress) in live_attempts
+            conn.execute(
+                "INSERT INTO scores (score_id, source, md5, date_utc, acc, max_combo, total_score, rank_int, grade, mods, nmiss) VALUES ('ad_1', 'local', 'm_rank_1', ?, 98.8, 500, 900000, 4, 'S', 'NM', 1)",
+                ((base_dt + timedelta(minutes=10)).isoformat(),),
+            )
+            conn.execute(
+                "INSERT INTO scores (score_id, source, md5, date_utc, acc, max_combo, total_score, rank_int, grade, mods, nmiss) VALUES ('ad_2', 'local', 'm_rank_2', ?, 99.0, 500, 900000, 4, 'S', 'HD', 0)",
+                ((base_dt + timedelta(minutes=15)).isoformat(),),
+            )
+            conn.execute(
+                "INSERT INTO scores (score_id, source, md5, date_utc, acc, max_combo, total_score, rank_int, grade, mods, nmiss) VALUES ('ad_3', 'local', 'm_rank_3', ?, 95.2, 300, 700000, 3, 'A', 'NM', 8)",
+                ((base_dt + timedelta(minutes=20)).isoformat(),),
+            )
+            conn.execute(
+                "INSERT INTO live_attempts (started_at, ended_at, md5, title, mods, outcome, progress_pct, live_acc, misses) VALUES (?, ?, 'm_rank_4', 'Map4', 'NM', 'quit', 45.0, 94.0, 9)",
+                ((base_dt + timedelta(minutes=25)).isoformat(), (base_dt + timedelta(minutes=26)).isoformat()),
+            )
+
+        adapt = coach_engine._compute_workout_adaptation(conn, (base_dt + timedelta(days=2)).isoformat())
+        assert adapt["prev_played"] == 4
+        assert adapt["prev_completed"] == 2
+        assert adapt["prev_rate"] == 50
+        assert "2/4" in adapt["label"]
+    finally:
+        conn.close()
+
+
+def test_farm_skillset_selector_and_session_gameplay_duration(tmp_path: Path):
+    from backend import sync as sync_mod
+
+    conn = _make_synthetic_db(tmp_path)
+    try:
+        # Add a distinct *tech/aim control tag ONLY on m_rank_8, m_rank_9, m_rank_10
+        with conn:
+            for md5 in ("m_rank_8", "m_rank_9", "m_rank_10"):
+                conn.execute("INSERT OR IGNORE INTO beatmap_collections (md5, collection_name) VALUES (?, '*tech/aim control')", (md5,))
+
+        farm_tech = farm_engine.get_or_create_farm(conn, mods="NM", skillset="*tech/aim control", refresh=True)
+        assert farm_tech["skillset"] == "*tech/aim control"
+        assert farm_tech["skillset_label"] == "tech/aim control"
+        assert any(s["id"] == "*tech/aim control" for s in farm_tech["available_skillsets"])
+        picked_md5s = {m["md5"] for sec in farm_tech["sections"] for m in sec["maps"]}
+        assert picked_md5s
+        assert picked_md5s.issubset({"m_rank_8", "m_rank_9", "m_rank_10"})
+
+        # Verify rebuild_sessions counts gameplay duration, NOT AFK gaps between maps
+        t0 = datetime(2026, 12, 10, 18, 0, 0, tzinfo=timezone.utc)
+        with conn:
+            conn.execute("DELETE FROM scores")
+            conn.execute("DELETE FROM live_attempts")
+            # Two 140s maps separated by a 20-minute AFK pause (still < 35m gap -> 1 session)
+            conn.execute(
+                "INSERT INTO scores (score_id, source, md5, date_utc, acc, max_combo, total_score, rank_int, grade, mods, nmiss) VALUES ('gp_1', 'local', 'm_rank_1', ?, 98.5, 500, 900000, 4, 'S', 'NM', 0)",
+                (t0.isoformat(),),
+            )
+            conn.execute(
+                "INSERT INTO scores (score_id, source, md5, date_utc, acc, max_combo, total_score, rank_int, grade, mods, nmiss) VALUES ('gp_2', 'local', 'm_rank_1', ?, 98.7, 500, 900000, 4, 'S', 'DT', 0)",
+                ((t0 + timedelta(minutes=20)).isoformat(),),
+            )
+        sync_mod.rebuild_sessions(conn, gap_minutes=35)
+        sess = conn.execute("SELECT duration_min, plays_count FROM sessions LIMIT 1").fetchone()
+        assert sess["plays_count"] == 2
+        # 140s (NM) + 140s/1.5 (DT) = 233.3s = ~3.9 min (NOT 20.0 min wall-clock!)
+        assert 3.5 <= float(sess["duration_min"]) <= 4.3
+    finally:
+        conn.close()

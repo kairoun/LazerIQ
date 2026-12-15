@@ -250,4 +250,6 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE live_attempts ADD COLUMN pp_fc REAL")
     if "bpm" not in la_cols:
         conn.execute("ALTER TABLE live_attempts ADD COLUMN bpm REAL DEFAULT 0.0")
+    if "play_sec" not in la_cols:
+        conn.execute("ALTER TABLE live_attempts ADD COLUMN play_sec REAL DEFAULT 0.0")
     conn.commit()

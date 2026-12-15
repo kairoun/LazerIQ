@@ -1019,10 +1019,15 @@ def _compute_workout_adaptation(
     before_created_at: str,
     challenge_mode: str = "auto",
 ) -> dict[str, Any]:
-    """Compute adaptive difficulty step (-2..+1) from completion rate of recent previous workouts."""
+    """Compute adaptive difficulty step (-2..+1) from honest completion rate of recent previous workouts.
+
+    Accounts for BOTH completed scores and unpassed live attempts (quits/fails/retries >= 20% progress),
+    scans past empty clicked-through workouts, prevents overlapping time windows, and deduplicates maps per day.
+    """
     mode = challenge_mode if challenge_mode in ("relaxed", "auto", "strict") else "auto"
     if mode == "relaxed":
         return {
+            "adapt_ver": 2,
             "mode": "relaxed",
             "step": -1,
             "prev_rate": None,
@@ -1032,6 +1037,7 @@ def _compute_workout_adaptation(
         }
     if mode == "strict":
         return {
+            "adapt_ver": 2,
             "mode": "strict",
             "step": 1,
             "prev_rate": None,
@@ -1040,14 +1046,14 @@ def _compute_workout_adaptation(
             "label": "Жёсткий режим (из настроек)",
         }
 
-    # Evaluate up to 4 recent workouts created BEFORE this workout (exclude farm:* playlists)
+    # Scan up to 40 recent past workouts so empty clicked-through presets don't push real workouts out
     prev_rows = conn.execute(
         """
         SELECT workout_key, created_at, workout_json
         FROM active_workouts
         WHERE created_at < ? AND workout_key NOT LIKE 'farm:%'
         ORDER BY created_at DESC
-        LIMIT 8
+        LIMIT 40
         """,
         (before_created_at,),
     ).fetchall()
@@ -1057,84 +1063,123 @@ def _compute_workout_adaptation(
     raw_comp = 0
     raw_played = 0
     used_workouts = 0
+    seen_day_md5: set[tuple[str, str]] = set()
+    recency_weights = (1.6, 1.25, 1.0, 0.8, 0.65)
 
     for pr in prev_rows:
         try:
             pw = json.loads(pr["workout_json"])
         except Exception:
             continue
-        p_created = pr["created_at"]
+        p_created = str(pr["created_at"] or "")
+        w_mods = str(pw.get("mods") or "NM")
+        day_key = str(pr["workout_key"] or p_created)[:10]
         maps = [m for ph in (pw.get("phases") or []) for m in (ph.get("maps") or [])]
-        md5s = [m["md5"] for m in maps if m.get("md5")]
+        md5s = list(dict.fromkeys(m["md5"] for m in maps if m.get("md5")))
         if not md5s:
             continue
 
-        # Fetch plays on these maps in the 24h window after that workout was created
+        # Bound evaluation window to [p_created, min(before_created_at, p_created + 18h)]
+        # so an older workout never steals scores from a newer day's workout
         try:
-            end_dt = (parse_iso_dt(p_created) + timedelta(hours=24)).isoformat()
+            end_dt_18 = (parse_iso_dt(p_created) + timedelta(hours=18)).isoformat()
+            end_dt = min(end_dt_18, before_created_at) if before_created_at else end_dt_18
         except Exception:
             end_dt = before_created_at
+
         ph = ",".join("?" for _ in md5s)
         sc_rows = conn.execute(
             f"""
-            SELECT md5, acc, nmiss FROM scores
+            SELECT md5, acc, nmiss, mods FROM scores
             WHERE source = 'local' AND md5 IN ({ph}) AND date_utc >= ? AND date_utc <= ?
             """,
             (*md5s, p_created, end_dt),
         ).fetchall()
-        by_md5: dict[str, list[tuple[float, int]]] = defaultdict(list)
+        passes_by_md5: dict[str, list[tuple[float, int]]] = defaultdict(list)
         for sr in sc_rows:
-            by_md5[sr["md5"]].append((float(sr["acc"] or 0.0), int(sr["nmiss"] or 0)))
+            if not pp_mods.score_matches_mods(sr["mods"], w_mods, allow_harder_for_nm=True):
+                continue
+            passes_by_md5[sr["md5"]].append((float(sr["acc"] or 0.0), int(sr["nmiss"] or 0)))
+
+        # Also check live_attempts so quits/fails/retries (>= 20% progress) count as attempted-not-completed
+        attempted_md5s: set[str] = set(passes_by_md5.keys())
+        try:
+            la_rows = conn.execute(
+                f"""
+                SELECT md5, outcome, progress_pct, live_acc, misses, mods FROM live_attempts
+                WHERE md5 IN ({ph}) AND started_at >= ? AND started_at <= ?
+                  AND (outcome = 'pass' OR progress_pct >= 20.0)
+                """,
+                (*md5s, p_created, end_dt),
+            ).fetchall()
+            for la in la_rows:
+                if not pp_mods.score_matches_mods(la["mods"], w_mods, allow_harder_for_nm=True):
+                    continue
+                attempted_md5s.add(la["md5"])
+                if la["outcome"] == "pass" and not passes_by_md5.get(la["md5"]):
+                    passes_by_md5[la["md5"]].append((float(la["live_acc"] or 0.0), int(la["misses"] or 0)))
+        except Exception:
+            pass
 
         w_played = 0
         w_comp = 0
         for m in maps:
-            atts = by_md5.get(m.get("md5") or "")
-            if not atts:
+            md5 = m.get("md5") or ""
+            if not md5 or md5 not in attempted_md5s:
                 continue
+            if (day_key, md5) in seen_day_md5:
+                continue
+            seen_day_md5.add((day_key, md5))
             w_played += 1
             ch = m.get("challenge") or {}
             t_acc = float(ch.get("target_acc") or 97.5)
             t_miss = int(ch.get("max_misses") if ch.get("max_misses") is not None else 4)
-            if any(a >= t_acc and nm <= t_miss for a, nm in atts):
+            if any(a >= t_acc and nm <= t_miss for a, nm in passes_by_md5.get(md5, ())):
                 w_comp += 1
 
-        if w_played >= 3:
-            recency_w = 1.6 if used_workouts == 0 else (1.0 if used_workouts == 1 else 0.7)
+        if w_played >= 1:
+            recency_w = recency_weights[min(used_workouts, len(recency_weights) - 1)]
             weighted_played += w_played * recency_w
             weighted_comp += w_comp * recency_w
             raw_played += w_played
             raw_comp += w_comp
             used_workouts += 1
-            if used_workouts >= 3:
+            if used_workouts >= 5 or raw_played >= 24:
                 break
 
-    if raw_played < 3 or weighted_played <= 0:
+    if raw_played < 4 or weighted_played <= 0:
+        lbl = (
+            f"Авто: стандартный баланс ({raw_comp}/{raw_played} в прошлых тренировках)"
+            if raw_played > 0
+            else "Авто: стандартный баланс (sightread)"
+        )
         return {
+            "adapt_ver": 2,
             "mode": "auto",
             "step": 0,
-            "prev_rate": None,
+            "prev_rate": round(100.0 * raw_comp / raw_played) if raw_played > 0 else None,
             "prev_played": raw_played,
             "prev_completed": raw_comp,
-            "label": "Авто: стандартный баланс (sightread)",
+            "label": lbl,
         }
 
     rate = weighted_comp / weighted_played
     rate_pct = round(rate * 100.0)
-    if rate < 0.28:
+    if rate < 0.30:
         step = -2
-        lbl = f"Авто, мягче (−2): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
-    elif rate < 0.48:
+        lbl = f"Авто, мягче (−2): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
+    elif rate < 0.50:
         step = -1
-        lbl = f"Авто, мягче (−1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
-    elif rate > 0.82 and raw_played >= 5:
+        lbl = f"Авто, мягче (−1): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
+    elif rate > 0.80 and raw_played >= 6:
         step = 1
-        lbl = f"Авто, выше (+1): в прошлых тренировках закрыто {rate_pct}% ({raw_comp}/{raw_played})"
+        lbl = f"Авто, выше (+1): закрыто {rate_pct}% ({raw_comp}/{raw_played}) в прошлых тренировках"
     else:
         step = 0
-        lbl = f"Авто, оптимальный баланс ({rate_pct}% закрыто в прошлых тренировках)"
+        lbl = f"Авто, оптимальный баланс ({rate_pct}%, {raw_comp}/{raw_played} в прошлых тренировках)"
 
     return {
+        "adapt_ver": 2,
         "mode": "auto",
         "step": step,
         "prev_rate": rate_pct,
@@ -1283,7 +1328,7 @@ def _annotate_workout_progress(
 
     challenges_changed = False
     adaptation = workout.get("adaptation")
-    if not isinstance(adaptation, dict) or adaptation.get("mode") != challenge_mode:
+    if not isinstance(adaptation, dict) or adaptation.get("mode") != challenge_mode or adaptation.get("adapt_ver") != 2:
         adaptation = _compute_workout_adaptation(conn, created_at, challenge_mode=challenge_mode)
         workout["adaptation"] = adaptation
         challenges_changed = True
@@ -1336,7 +1381,7 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in rows:
-            if not pp_mods.score_matches_mods(r["mods"], mods_key):
+            if not pp_mods.score_matches_mods(r["mods"], mods_key, allow_harder_for_nm=True):
                 continue
             attempts_by_md5[r["md5"]].append({
                 "score_id": r["score_id"],
@@ -1358,7 +1403,7 @@ def _annotate_workout_progress(
             (*md5s, created_at),
         ).fetchall()
         for r in la_rows:
-            if not pp_mods.score_matches_mods(r["mods"], mods_key):
+            if not pp_mods.score_matches_mods(r["mods"], mods_key, allow_harder_for_nm=True):
                 continue
             if not attempts_by_md5.get(r["md5"]):
                 attempts_by_md5[r["md5"]].append({
