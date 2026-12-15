@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
@@ -351,23 +352,20 @@ def import_osk_bytes(filename: str, raw_bytes: bytes) -> dict[str, Any]:
 
     extracted = 0
     try:
-        with tempfile.NamedTemporaryFile(suffix=".osk") as tf:
-            tf.write(raw_bytes)
-            tf.flush()
-            with zipfile.ZipFile(tf.name, "r") as zf:
-                for info in zf.infolist():
-                    if info.is_dir():
-                        continue
-                    rel = Path(info.filename.replace("\\", "/"))
-                    if rel.is_absolute() or ".." in rel.parts:
-                        continue
-                    dest = (target / rel).resolve()
-                    if not str(dest).startswith(str(target.resolve())):
-                        continue
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(info) as src, open(dest, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                    extracted += 1
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                rel = Path(info.filename.replace("\\", "/"))
+                if rel.is_absolute() or ".." in rel.parts:
+                    continue
+                dest = (target / rel).resolve()
+                if not str(dest).startswith(str(target.resolve())):
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(dest, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted += 1
     except zipfile.BadZipFile:
         shutil.rmtree(target, ignore_errors=True)
         return {"ok": False, "error": "Файл не является корректным .osk/.zip архивом"}
