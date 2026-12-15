@@ -540,11 +540,6 @@ def api_get_i18n(lang: str | None = Query(None)) -> Response:
     )
 
 
-@app.post("/api/i18n/open-locale-file")
-def api_open_locale_file(lang: str = Query("ru")) -> dict[str, Any]:
-    return i18n.open_locale_file(lang)
-
-
 # ---------- SETTINGS & PORTABILITY MAINTENANCE ----------
 class ProfileCheckRequest(BaseModel):
     query: str

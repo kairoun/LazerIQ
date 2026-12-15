@@ -55,15 +55,11 @@ def test_detect_system_language_linux_and_windows(monkeypatch):
         assert i18n.detect_system_language() == "en"
 
 
-def test_i18n_api_switching_and_user_ru_override(tmp_path: Path, monkeypatch):
+def test_i18n_api_switching_and_bundled_locales(tmp_path: Path, monkeypatch):
     cfg_file = tmp_path / "settings.json"
     monkeypatch.setattr(settings_mod, "SETTINGS_PATH", cfg_file)
     monkeypatch.setattr(settings_mod, "_CACHE", None)
-    monkeypatch.setattr(i18n, "USER_LOCALES_DIR", tmp_path / "locales")
     monkeypatch.setattr(i18n, "_BUNDLE_CACHE", {})
-
-    # Simulate packaged mode where editable ru.json lives under DATA_DIR/locales/ru.json
-    monkeypatch.setenv("APPIMAGE", "/tmp/LAZERIQ.AppImage")
 
     client = TestClient(app)
 
@@ -87,22 +83,5 @@ def test_i18n_api_switching_and_user_ru_override(tmp_path: Path, monkeypatch):
     r_ru = client.get("/api/i18n").json()
     assert r_ru["lang"] == "ru"
     assert r_ru["strings"]["nav.overview"] == "Обзор"
-
-    # Verify user override file creation and live reload
-    with mock.patch("subprocess.Popen") as popen_mock:
-        open_res = client.post("/api/i18n/open-locale-file?lang=ru").json()
-        assert open_res["ok"] is True
-        override_path = Path(open_res["path"])
-        assert override_path == tmp_path / "locales" / "ru.json"
-        assert override_path.exists()
-        assert popen_mock.called
-
-    custom = json.loads(override_path.read_text(encoding="utf-8"))
-    custom["nav.overview"] = "Мой Обзор"
-    override_path.write_text(json.dumps(custom, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    # Force mtime bump in case filesystem granularity is coarse
-    i18n._BUNDLE_CACHE.clear()
-    r_ru_custom = client.get("/api/i18n").json()
-    assert r_ru_custom["strings"]["nav.overview"] == "Мой Обзор"
-    assert r_ru_custom["strings"]["nav.coach"] == "Коуч"
+    assert r_ru["strings"]["nav.coach"] == "Коуч"
+    assert "editable_ru_path" not in r_ru["info"]

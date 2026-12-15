@@ -2842,7 +2842,6 @@ function renderSettingsBody() {
     const i18nInfo = settingsUI.i18n || (window.I18N ? window.I18N.info() : {}) || {};
     const detCode = i18nInfo.detected === "ru" ? "ru" : "en";
     const detName = detCode === "ru" ? tr("settings.lang_detected_ru") : tr("settings.lang_detected_en");
-    const ruPath = i18nInfo.editable_ru_path || "locales/ru.json";
     const loc = localeTag();
     body.innerHTML = `
       <div class="s-group">
@@ -2854,10 +2853,6 @@ function renderSettingsBody() {
             <option value="en" ${uiCfg.language === "en" ? "selected" : ""}>${esc(tr("settings.lang_en"))}</option>
             <option value="ru" ${uiCfg.language === "ru" ? "selected" : ""}>${esc(tr("settings.lang_ru"))}</option>
           </select>
-        </div>
-        <div class="s-row" style="margin-top:6px;gap:12px">
-          <div class="s-hint" style="margin:0;word-break:break-all">${esc(tr("settings.lang_file_hint"))} <code>${esc(ruPath)}</code></div>
-          <button type="button" id="btnOpenRuLocale" class="btn-subtle btn-with-ic" style="white-space:nowrap">${uiIcon("external", 13)}<span>${esc(tr("settings.lang_open_ru"))}</span></button>
         </div>
       </div>
 
@@ -2904,21 +2899,6 @@ function renderSettingsBody() {
     document.getElementById("sLanguage")?.addEventListener("change", ev => {
       d.ui = d.ui || {};
       d.ui.language = ev.target.value || "auto";
-    });
-    document.getElementById("btnOpenRuLocale")?.addEventListener("click", async () => {
-      try {
-        const r = await fetch("/api/i18n/open-locale-file?lang=ru", { method: "POST" });
-        const res = await r.json();
-        if (res.ok) {
-          showToast(res.opened
-            ? tr("settings.lang_open_ok", { path: res.path })
-            : tr("settings.lang_open_fallback", { path: res.path }));
-        } else {
-          showToast(res.error || tr("common.server_error"));
-        }
-      } catch {
-        showToast(tr("common.server_error"));
-      }
     });
     document.getElementById("btnReplayOnboarding")?.addEventListener("click", () => {
       closeSettingsModal();
