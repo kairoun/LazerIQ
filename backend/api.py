@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import urllib.parse
@@ -1121,10 +1122,43 @@ def api_open_beatmap_in_game(md5: str) -> dict[str, Any]:
     return {"ok": True, "mode": "beatmap_uri", "target": url}
 
 
+class _FreshStaticFiles(StaticFiles):
+    """Prevent browsers from heuristically serving stale JS/CSS across updates."""
+
+    async def get_response(self, path: str, scope: Any) -> Response:
+        resp = await super().get_response(path, scope)
+        low = path.lower()
+        if low.endswith((".js", ".css", ".html")):
+            resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return resp
+
+
+_STATIC_ASSET_RE = re.compile(r'(["\'])(/static/[^"\']+\.(?:js|css))\1')
+
+
+def _render_fresh_index_html() -> str:
+    html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+
+    def _stamp(m: re.Match[str]) -> str:
+        quote, url_path = m.group(1), m.group(2)
+        rel = url_path[len("/static/"):]
+        fp = FRONTEND_DIR / rel
+        try:
+            ver = int(fp.stat().st_mtime)
+        except OSError:
+            ver = 0
+        return f"{quote}{url_path}?v={ver}{quote}"
+
+    return _STATIC_ASSET_RE.sub(_stamp, html)
+
+
 if FRONTEND_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+    app.mount("/static", _FreshStaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
 @app.get("/")
-def serve_index() -> FileResponse:
-    return FileResponse(str(FRONTEND_DIR / "index.html"))
+def serve_index() -> HTMLResponse:
+    return HTMLResponse(
+        content=_render_fresh_index_html(),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
