@@ -150,7 +150,16 @@ jobs:
           }
           try { Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:18766/api/system/shutdown" -TimeoutSec 2 } catch {}
           Start-Sleep -Milliseconds 500
-          if (-not $ok) { throw "Windows LAZERIQ.exe smoke test failed!" }
+          if (-not $ok) {
+            foreach ($lf in @("launcher_error.txt", "lazeriq.log")) {
+              $lp = Join-Path $smokeData $lf
+              if (Test-Path $lp) {
+                Write-Host "=== $lf ==="
+                Get-Content $lp
+              }
+            }
+            throw "Windows LAZERIQ.exe smoke test failed!"
+          }
           Write-Host "Windows smoke test passed!"
 
       - name: Upload Windows artifacts

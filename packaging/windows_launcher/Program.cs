@@ -7,8 +7,14 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string dataDir = Environment.GetEnvironmentVariable("LAZERIQ_DATA_DIR") ?? "";
+        if (string.IsNullOrWhiteSpace(dataDir))
+            dataDir = Path.Combine(localApp, "LAZERIQ", "data");
+
         try
         {
+            Directory.CreateDirectory(dataDir);
             string exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string exePath = Environment.ProcessPath ?? Path.Combine(exeDir, "LAZERIQ.exe");
             string pyDir = Path.Combine(exeDir, "python");
@@ -21,7 +27,10 @@ internal static class Program
                 pyBin = Path.Combine(pyDir, "python.exe");
 
             if (!File.Exists(pyBin))
+            {
+                File.WriteAllText(Path.Combine(dataDir, "launcher_error.txt"), $"Python binary not found at: {pyBin}");
                 return 2;
+            }
 
             var psi = new ProcessStartInfo
             {
@@ -46,18 +55,28 @@ internal static class Program
             psi.Environment["PYTHONPATH"] = appDir;
             psi.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
             psi.Environment["PYTHONUTF8"] = "1";
+            psi.Environment["LAZERIQ_DATA_DIR"] = dataDir;
 
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAZERIQ_DATA_DIR")))
-                psi.Environment["LAZERIQ_DATA_DIR"] = Path.Combine(localApp, "LAZERIQ", "data");
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LAZERIQ_BIN_DIR")))
                 psi.Environment["LAZERIQ_BIN_DIR"] = Path.Combine(localApp, "LAZERIQ", "bin");
+
+            // Prepend bundled Python dirs to PATH so python312.dll and native extension DLLs resolve reliably
+            string curPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+            string pyDlls = Path.Combine(pyDir, "DLLs");
+            string pyScripts = Path.Combine(pyDir, "Scripts");
+            psi.Environment["PATH"] = $"{pyDir};{pyDlls};{pyScripts};{curPath}";
 
             Process.Start(psi);
             return 0;
         }
-        catch
+        catch (Exception ex)
         {
+            try
+            {
+                Directory.CreateDirectory(dataDir);
+                File.WriteAllText(Path.Combine(dataDir, "launcher_error.txt"), ex.ToString());
+            }
+            catch { }
             return 1;
         }
     }

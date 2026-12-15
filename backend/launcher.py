@@ -95,7 +95,31 @@ def _handle_existing_instance(host: str, port: int, url: str, headless: bool) ->
     return False
 
 
+def _ensure_stdio_for_windowless() -> None:
+    """Under Windows pythonw.exe / WinExe, sys.stdout and sys.stderr are None, which crashes uvicorn's formatter."""
+    needs_out = sys.stdout is None or not hasattr(sys.stdout, "isatty")
+    needs_err = sys.stderr is None or not hasattr(sys.stderr, "isatty")
+    if not needs_out and not needs_err:
+        # Also verify handles aren't invalid on WinExe
+        try:
+            sys.stderr.isatty()
+            return
+        except Exception:
+            needs_out = True
+            needs_err = True
+    try:
+        settings.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        log_f = open(settings.DATA_DIR / "lazeriq.log", "a", encoding="utf-8", buffering=1)
+    except Exception:
+        log_f = open(os.devnull, "w", encoding="utf-8")
+    if needs_out:
+        sys.stdout = log_f
+    if needs_err:
+        sys.stderr = log_f
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_stdio_for_windowless()
     parser = argparse.ArgumentParser(description="LAZERIQ — osu!lazer Coach Launcher")
     parser.add_argument("--headless", "--no-browser", action="store_true", dest="headless", help="Do not open browser on startup")
     parser.add_argument("--no-tray", action="store_true", dest="no_tray", help="Disable system tray icon")
@@ -111,7 +135,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stop_event = threading.Event()
-    config = uvicorn.Config("backend.api:app", host=host, port=port, log_level="info", access_log=False)
+    config = uvicorn.Config(
+        "backend.api:app",
+        host=host,
+        port=port,
+        log_level="info",
+        access_log=False,
+        use_colors=False,
+    )
     server = uvicorn.Server(config)
 
     # Disable uvicorn's own signal handlers when running in a background thread; handle signals on main thread
