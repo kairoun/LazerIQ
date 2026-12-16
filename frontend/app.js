@@ -2062,22 +2062,23 @@ async function loadCoachDebrief(sessionId = null) {
   const box = document.getElementById("debriefContent");
   box.innerHTML = `
     <div class="debrief-verdict">
-      <div class="dv-headline">${esc(data.verdict)}</div>
-      ${(data.takeaways || []).length ? `<ul class="dv-list">${data.takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
-    </div>
-
-    <div class="debrief-stats-row">
-      <div class="ds-cell">
-        <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
-        <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—" }))}</div>
+      <div class="dv-main">
+        <div class="dv-headline">${esc(data.verdict)}</div>
+        ${(data.takeaways || []).length ? `<ul class="dv-list">${data.takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
       </div>
-      <div class="ds-cell">
-        <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
-        <div class="l">${esc(tr("coach.debrief_misses_s", { s: s.s_ranks ?? 0 }))}</div>
-      </div>
-      <div class="ds-cell">
-        <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
-        <div class="l">${s.avg_ur ? esc(tr("coach.debrief_sr_ur", { ur: s.avg_ur })) : esc(tr("coach.debrief_sr_only"))}</div>
+      <div class="dv-stats">
+        <div class="dv-stat">
+          <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
+          <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—" }))}</div>
+        </div>
+        <div class="dv-stat">
+          <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
+          <div class="l">${esc(tr("coach.debrief_misses_s", { s: s.s_ranks ?? 0 }))}</div>
+        </div>
+        <div class="dv-stat">
+          <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
+          <div class="l">${s.avg_ur ? esc(tr("coach.debrief_sr_ur", { ur: s.avg_ur })) : esc(tr("coach.debrief_sr_only"))}</div>
+        </div>
       </div>
     </div>
 
