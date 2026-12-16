@@ -840,7 +840,7 @@ body {
   border-left: 4px solid var(--accent);
   border-radius: 9px;
   padding: 16px 20px;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 .dv-headline { font-size: 17px; font-weight: 800; color: #fff; }
 .dv-list { margin-top: 8px; padding-left: 18px; color: var(--text-muted); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
@@ -859,14 +859,15 @@ body {
   text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 10px;
 }
 .debrief-stats-row {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px;
 }
 .ds-cell {
   background: var(--bg-inset); border: 1px solid var(--border);
-  border-radius: 8px; padding: 11px 13px;
+  border-radius: 8px; padding: 12px 16px;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
-.ds-cell .v { font-size: 19px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
-.ds-cell .l { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
+.ds-cell .v { font-size: 20px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.ds-cell .l { font-size: 13.5px; color: var(--text-muted); }
 
 .goal-chips {
   display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;

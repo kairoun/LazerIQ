@@ -2049,7 +2049,7 @@ async function loadCoachDebrief(sessionId = null) {
           <button class="ts-btn btn-with-ic" data-play-score="${esc(m.score_id)}" data-ts="${esc(m.timestamp)}" title="${esc(tr("replays.error_watch_title"))}">${uiIcon("play", 11)}<span>${esc(m.timestamp)}</span></button>
           <div class="mc-text">
             <div class="mc-title">${esc(m.title)}</div>
-            <div class="mc-sub">${metaRowHtml([esc(m.reason || m.reason_ru || subtypeShort(m.subtype)), esc(m.pattern), `${m.acc}%`, `<span class="inline-sr">${m.star_rating}${uiIcon("star", 11)}</span>`])}</div>
+            <div class="mc-sub">${metaRowHtml([esc(m.pattern), `${m.acc}%`, `<span class="inline-sr">${m.star_rating}${uiIcon("star", 11)}</span>`])}</div>
           </div>
         </div>
         <div class="mc-right">
@@ -2066,24 +2066,25 @@ async function loadCoachDebrief(sessionId = null) {
       ${(data.takeaways || []).length ? `<ul class="dv-list">${data.takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
     </div>
 
+    <div class="debrief-stats-row">
+      <div class="ds-cell">
+        <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
+        <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—" }))}</div>
+      </div>
+      <div class="ds-cell">
+        <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
+        <div class="l">${esc(tr("coach.debrief_misses_s", { s: s.s_ranks ?? 0 }))}</div>
+      </div>
+      <div class="ds-cell">
+        <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
+        <div class="l">${s.avg_ur ? esc(tr("coach.debrief_sr_ur", { ur: s.avg_ur })) : esc(tr("coach.debrief_sr_only"))}</div>
+      </div>
+    </div>
+
     <div class="debrief-grid">
       <div>
         <div class="debrief-subhead">${esc(tr("coach.debrief_best"))}</div>
         ${bestHtml}
-        <div class="debrief-stats-row">
-          <div class="ds-cell">
-            <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
-            <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—" }))}</div>
-          </div>
-          <div class="ds-cell">
-            <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
-            <div class="l">${esc(tr("coach.debrief_misses_s", { s: s.s_ranks ?? 0 }))}</div>
-          </div>
-          <div class="ds-cell">
-            <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
-            <div class="l">${s.avg_ur ? esc(tr("coach.debrief_sr_ur", { ur: s.avg_ur })) : esc(tr("coach.debrief_sr_only"))}</div>
-          </div>
-        </div>
       </div>
 
       <div>
