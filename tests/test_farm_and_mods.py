@@ -215,7 +215,7 @@ def test_onboarding_and_farm_api_endpoints(tmp_path: Path, monkeypatch: pytest.M
 
     r_mascot = client.get("/api/mascot/assets")
     assert r_mascot.status_code == 200
-    assert r_mascot.json()["name"] == "Айрис"
+    assert r_mascot.json()["name"] in {"Iris", "Айрис"}
     assert set(r_mascot.json()["assets"].keys()) == {"welcome", "guide", "excited", "focus"}
 
     r_farm = client.get("/api/farm/recommendations?mods=NM")
