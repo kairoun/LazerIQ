@@ -573,7 +573,8 @@ body {
   line-height: 1.3;
 }
 .rh-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex-shrink: 0; }
-.rh-score { font-size: 24px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rh-score { font-size: 22px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; display: flex; align-items: baseline; gap: 10px; }
+.rh-sub-stats { font-size: 13.5px; font-weight: 600; color: #ded9ec; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
 .rh-btns { display: flex; gap: 8px; flex-wrap: nowrap; }
 .rh-btns button { white-space: nowrap; }
 
@@ -1357,16 +1358,21 @@ body.modal-open {
 }
 .att-chev { font-size: 11px; color: var(--text-muted); margin-left: 4px; }
 .live-att-card .mc-sub,
-.live-att-card .mc-stat-sub {
+.live-att-card .mc-stat-sub,
+.replay-list-card .mc-sub,
+.replay-list-card .mc-stat-sub {
   font-size: 14px;
   font-weight: 700;
   color: #f2eefc;
   margin-top: 4px;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
-.live-att-card .att-miss-bad { color: #ff9c9c; }
-.live-att-card .att-miss-fc { color: #9fe06b; }
-.live-att-card .att-ur-val { color: #88ceff; }
+.live-att-card .att-miss-bad,
+.replay-list-card .att-miss-bad { color: #ff9c9c; }
+.live-att-card .att-miss-fc,
+.replay-list-card .att-miss-fc { color: #9fe06b; }
+.live-att-card .att-ur-val,
+.replay-list-card .att-ur-val { color: #88ceff; }
 .live-att-detail {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--border);

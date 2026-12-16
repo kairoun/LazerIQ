@@ -378,6 +378,8 @@
   "replays.error_watch_title": "Посмотреть ошибку в плеере",
   "replays.ur_jumps_lbl": "Jumps UR",
   "replays.ur_streams_lbl": "Streams UR",
+  "replays.mapped_by": "маппер: {creator}",
+  "replays.kpi_ur_split": "UR Джампы / Стримы",
 
   "player.loading": "Загружаю сцену и аудио…",
   "player.unavailable": "Реплей недоступен для просмотра",

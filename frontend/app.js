@@ -1305,21 +1305,23 @@ async function loadScores() {
   }
 
   listEl.innerHTML = data.scores.map(s => `
-    <div class="map-card ${state.selectedScoreId === s.score_id ? "selected" : ""}" style="${bgStyle(s.md5)}" data-scid="${esc(s.score_id)}">
+    <div class="map-card replay-list-card ${state.selectedScoreId === s.score_id ? "selected" : ""}" style="${bgStyle(s.md5)}" data-scid="${esc(s.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
           ${renderAudioPreviewBtn(s.md5)}
           <span class="grade-box ${gradeClass(s.grade)}">${esc(s.grade)}</span>
           <div class="mc-text">
             <div class="mc-title">${esc(s.title || "?")}</div>
-            <div class="mc-sub">${metaRowHtml([`[${esc(s.diff_name || "")}]`, modBadgesHtml(s.mods, s.mods_raw, { compact: true }), fmtDateTime(s.date_utc)])}</div>
-            ${renderStatChips(s, { compact: true })}
+            <div class="mc-sub">${metaRowHtml([`[${esc(s.diff_name || "")}]`, modBadgesHtml(s.mods, s.mods_raw, { compact: true })])}</div>
           </div>
         </div>
         <div class="mc-right">
           <div class="mc-stat">
-            <div class="mc-stat-top" style="color:${s.pp ? "var(--accent)" : "#fff"}">${s.pp ? Math.round(s.pp) + " pp" : (s.acc || 0).toFixed(2) + "%"}</div>
-            <div class="mc-stat-sub">${metaRowHtml([s.pp ? `${s.acc.toFixed(1)}%` : "", fmtMisses(s.nmiss), s.ur ? `${Math.round(s.ur)} UR` : ""])}</div>
+            <div class="mc-stat-top">${(s.acc || 0).toFixed(2)}%</div>
+            <div class="mc-stat-sub">${metaRowHtml([
+              `<span class="${(s.nmiss || 0) > 0 ? "att-miss-bad" : "att-miss-fc"}">${esc(fmtMisses(s.nmiss))}</span>`,
+              s.ur ? `<span class="att-ur-val">${Math.round(s.ur)} UR</span>` : "",
+            ])}</div>
           </div>
         </div>
       </div>
@@ -1351,21 +1353,32 @@ async function selectReplay(scoreId) {
   const box = document.getElementById("replayInspector");
 
   const tags = (s.collections || []).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
+  const hitsParts = (s.n300 != null || s.n100 != null || s.n50 != null)
+    ? `${s.n300 ?? 0} / ${s.n100 ?? 0} / ${s.n50 ?? 0} / ${s.nmiss ?? 0}`
+    : "";
+  const comboTxt = s.max_combo ? `${s.max_combo}x` : "";
 
   let html = `
     <div class="replay-hero" style="${bgStyle(s.md5)}">
       <div class="replay-hero-inner">
         <div class="rh-main-wrap">
           <div class="rh-title-row">
-            ${renderAudioPreviewBtn(s.md5, "lg")}
             <div class="rh-title">${esc(s.title)}</div>
           </div>
-          <div class="rh-diff">${metaRowHtml([esc(s.artist), `[${esc(s.diff_name)}]`, modBadgesHtml(s.mods, s.mods_raw, { showNm: true })])}</div>
+          <div class="rh-diff">${metaRowHtml([
+            esc(s.artist),
+            s.creator ? esc(tr("replays.mapped_by", { creator: s.creator })) : "",
+            fmtDateTime(s.date_utc),
+          ])}</div>
           ${renderStatChips(s)}
           ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
         </div>
         <div class="rh-actions">
-          <div class="rh-score">${s.acc.toFixed(2)}% ${s.pp ? `<span class="rh-pp">${s.pp.toFixed(0)} pp</span>` : ""}</div>
+          <div class="rh-score">
+            ${s.pp ? `<span class="rh-pp">${Math.round(s.pp)} pp</span>` : ""}
+            ${comboTxt ? `<span>${esc(comboTxt)}</span>` : ""}
+          </div>
+          ${hitsParts ? `<div class="rh-sub-stats">${esc(hitsParts)}</div>` : ""}
           <div class="rh-btns">
             <button class="btn-accent btn-with-ic" id="openPlayerBtn">${uiIcon("play", 13)}<span>${esc(tr("replays.watch_player"))}</span></button>
             <button class="btn-subtle" id="openScoreBtn">${esc(tr("replays.open_in_game_btn"))}</button>
@@ -1384,10 +1397,11 @@ async function selectReplay(scoreId) {
     const msUnit = tr("common.ms_unit");
     const offStr = a.mean_offset_ms < 0 ? `${a.mean_offset_ms} ${msUnit}` : `+${a.mean_offset_ms} ${msUnit}`;
     const nerveStr = a.nerve_ur_ratio ? `${a.nerve_ur_ratio.toFixed(2)}×` : "—";
+    const urSplitVal = `${a.ur_jumps ?? "—"} / ${a.ur_streams ?? "—"}`;
 
     html += `
       <div class="insp-metrics">
-        <div class="insp-box"><div class="v" style="color:var(--accent)">${a.ur}</div><div class="l">UR (J:${a.ur_jumps ?? "—"} / S:${a.ur_streams ?? "—"})</div></div>
+        <div class="insp-box"><div class="v" style="color:var(--accent)">${esc(urSplitVal)}</div><div class="l">${esc(tr("replays.kpi_ur_split"))}</div></div>
         <div class="insp-box"><div class="v">${esc(offStr)}</div><div class="l">${esc(tr("replays.kpi_timing"))}</div></div>
         <div class="insp-box"><div class="v">${a.aim_misses} / ${a.tap_misses}</div><div class="l">${esc(tr("replays.kpi_aim_tap"))}</div></div>
         <div class="insp-box"><div class="v">${nerveStr}</div><div class="l">${esc(tr("replays.kpi_nerve_idx"))}</div></div>

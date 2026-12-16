@@ -378,6 +378,8 @@
   "replays.error_watch_title": "Watch this miss in Replay Player",
   "replays.ur_jumps_lbl": "Jumps UR",
   "replays.ur_streams_lbl": "Streams UR",
+  "replays.mapped_by": "mapped by {creator}",
+  "replays.kpi_ur_split": "UR Jumps / Streams",
 
   "player.loading": "Loading replay scene & audio...",
   "player.unavailable": "Replay is unavailable for playback",
