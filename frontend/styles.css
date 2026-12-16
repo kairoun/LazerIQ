@@ -1356,12 +1356,17 @@ body.modal-open {
   border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-color: transparent;
 }
 .att-chev { font-size: 11px; color: var(--text-muted); margin-left: 4px; }
-.live-att-card .mc-sub {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #ded9ec;
-  margin-top: 3px;
+.live-att-card .mc-sub,
+.live-att-card .mc-stat-sub {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f2eefc;
+  margin-top: 4px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
 }
+.live-att-card .att-miss-bad { color: #ff9c9c; }
+.live-att-card .att-miss-fc { color: #9fe06b; }
+.live-att-card .att-ur-val { color: #88ceff; }
 .live-att-detail {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--border);

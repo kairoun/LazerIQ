@@ -1791,7 +1791,10 @@ function renderLiveSnapshot(snap) {
                 <div class="mc-right">
                   <div class="mc-stat">
                     <div class="mc-stat-top">${(a.live_acc || 0).toFixed(2)}%</div>
-                    <div class="mc-stat-sub">${metaRowHtml([fmtMisses(a.misses || 0), a.live_ur ? `${a.live_ur} UR` : ""])}</div>
+                    <div class="mc-stat-sub">${metaRowHtml([
+                      `<span class="${(a.misses || 0) > 0 ? "att-miss-bad" : "att-miss-fc"}">${esc(fmtMisses(a.misses || 0))}</span>`,
+                      a.live_ur ? `<span class="att-ur-val">${a.live_ur} UR</span>` : "",
+                    ])}</div>
                   </div>
                   <span class="att-chev">${isOpen ? uiIcon("chevronUp", 14) : uiIcon("chevronDown", 14)}</span>
                 </div>
