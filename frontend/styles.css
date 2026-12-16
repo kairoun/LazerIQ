@@ -1360,19 +1360,24 @@ body.modal-open {
 .live-att-card .mc-sub,
 .live-att-card .mc-stat-sub,
 .replay-list-card .mc-sub,
-.replay-list-card .mc-stat-sub {
+.replay-list-card .mc-stat-sub,
+.debrief-grid .map-card .mc-sub,
+.debrief-grid .map-card .mc-stat-sub {
   font-size: 14px;
   font-weight: 700;
   color: #f2eefc;
   margin-top: 4px;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
 }
 .live-att-card .att-miss-bad,
-.replay-list-card .att-miss-bad { color: #ff9c9c; }
+.replay-list-card .att-miss-bad,
+.debrief-grid .att-miss-bad { color: #ff9c9c; }
 .live-att-card .att-miss-fc,
-.replay-list-card .att-miss-fc { color: #9fe06b; }
+.replay-list-card .att-miss-fc,
+.debrief-grid .att-miss-fc { color: #9fe06b; }
 .live-att-card .att-ur-val,
-.replay-list-card .att-ur-val { color: #88ceff; }
+.replay-list-card .att-ur-val,
+.debrief-grid .att-ur-val { color: #88ceff; }
 .live-att-detail {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--border);
@@ -1518,6 +1523,10 @@ body.modal-open {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f3effc;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
 }
 
 /* Clean spacing-based metadata rows (zero middle-dot separators) */

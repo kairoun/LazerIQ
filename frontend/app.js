@@ -1943,11 +1943,7 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">${esc(tr("coach.weekly_7d"))}</span></div>
       <div class="metric-val">${m.plays ?? 0}</div>
-      <div class="metric-foot">${metaRowHtml([
-        esc(tr("coach.weekly_sessions_sub", { sessions: m.sessions ?? 0 })),
-        esc(tr("coach.weekly_hours_sub", { hours: m.hours ?? 0 })),
-        esc(tr("coach.weekly_sranks_sub", { count: m.s_ranks ?? 0 })),
-      ])}</div>
+      <div class="metric-foot">${esc(tr("coach.weekly_sessions_sub", { sessions: m.sessions ?? 0 }))}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">${esc(tr("coach.metric_acc"))}</span></div>
@@ -1957,12 +1953,12 @@ async function loadCoachWeekly() {
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">${esc(tr("coach.metric_misses"))}</span></div>
       <div class="metric-val">${m.avg_misses != null ? m.avg_misses.toFixed(1) : "—"}</div>
-      <div class="metric-foot">${metaRowHtml([fmtDeltaBadge(m.misses_delta, "", true), m.s_rate != null ? `S ${m.s_rate}%` : ""])}</div>
+      <div class="metric-foot">${fmtDeltaBadge(m.misses_delta, "", true)}</div>
     </div>
     <div class="metric-tile">
       <div class="metric-top"><span class="metric-lbl">${esc(tr("coach.metric_sr"))}</span></div>
       <div class="metric-val">${m.avg_sr != null ? `<span class="inline-sr">${m.avg_sr.toFixed(2)}${uiIcon("star", 16)}</span>` : "—"}</div>
-      <div class="metric-foot">${metaRowHtml([fmtDeltaBadge(m.sr_delta, " SR", false), m.avg_ur ? `${m.avg_ur} UR` : ""])}</div>
+      <div class="metric-foot">${fmtDeltaBadge(m.sr_delta, " SR", false)}</div>
     </div>
   `;
 
@@ -2007,12 +2003,6 @@ async function loadCoachDebrief(sessionId = null) {
 
   const s = data.session;
   state.coachDebriefSid = s.session_id;
-  document.getElementById("debriefSub").innerHTML = metaRowHtml([
-    fmtDateTime(s.started_at),
-    esc(tr("overview.cards_count", { count: s.plays_count })),
-    `${Math.round(s.duration_min)} ${esc(tr("common.min_word"))}`,
-    esc(cleanColName(s.dominant_collection || tr("common.mixed"))),
-  ]);
 
   const sel = document.getElementById("debriefSessionSelect");
   if (sel && data.recent_sessions) {
@@ -2039,7 +2029,10 @@ async function loadCoachDebrief(sessionId = null) {
         <div class="mc-right">
           <div class="mc-stat">
             <div class="mc-stat-top">${(bp.acc || 0).toFixed(2)}%</div>
-            <div class="mc-stat-sub">${metaRowHtml([bp.ur ? `${bp.ur} UR` : "", fmtMisses(bp.nmiss)])}</div>
+            <div class="mc-stat-sub">${metaRowHtml([
+              bp.ur ? `<span class="att-ur-val">${bp.ur} UR</span>` : "",
+              `<span class="${(bp.nmiss || 0) > 0 ? "att-miss-bad" : "att-miss-fc"}">${esc(fmtMisses(bp.nmiss))}</span>`,
+            ])}</div>
           </div>
           <button class="play-game-btn btn-with-ic" data-open-score="${esc(bp.score_id)}" title="${esc(tr("common.play_score_title"))}">${uiIcon("play", 11)}<span>${esc(tr("common.in_game"))}</span></button>
         </div>
