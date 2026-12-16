@@ -13,6 +13,8 @@ const state = {
   pinnedScoreId: null,
   userChoseGroup: false,
   lastFormItems: [],
+  formSortBy: "result",
+  formSortDir: "desc",
   lastFatigueCurve: [],
   lastPeakWindow: null,
   fatigueMode: "misses",
@@ -770,8 +772,39 @@ function renderHistogram(hist, meanOffset) {
 }
 
 // ---------------- RENDER FORM CARDS (ALL SHOWN IMMEDIATELY, ACC + SR + MISSES FOCUS) ----------------
+function formPerfScore(f) {
+  const acc = f.recent?.acc ?? f.baseline?.acc;
+  if (acc == null) return null;
+  const misses = f.recent?.misses ?? f.baseline?.misses ?? 15;
+  const sRate = f.recent?.s_rate ?? f.baseline?.s_rate ?? 0;
+  return Number(acc) - Number(misses) * 0.45 + Number(sRate) * 0.02;
+}
+
+function updateFormSortButtons() {
+  const resBtn = document.getElementById("formSortResultBtn");
+  const alphaBtn = document.getElementById("formSortAlphaBtn");
+  if (!resBtn || !alphaBtn) return;
+
+  const isRes = state.formSortBy === "result";
+  const isAlpha = state.formSortBy === "alpha";
+  const arrow = state.formSortDir === "asc" ? uiIcon("arrowUp", 12) : uiIcon("arrowDown", 12);
+
+  resBtn.classList.toggle("active", isRes);
+  resBtn.innerHTML = `<span>${esc(tr("overview.sort_result"))}</span>${isRes ? arrow : ""}`;
+  resBtn.title = isRes
+    ? tr(state.formSortDir === "desc" ? "overview.sort_result_desc" : "overview.sort_result_asc")
+    : tr("overview.sort_result_desc");
+
+  alphaBtn.classList.toggle("active", isAlpha);
+  alphaBtn.innerHTML = `<span>${esc(tr("overview.sort_alpha"))}</span>${isAlpha ? arrow : ""}`;
+  alphaBtn.title = isAlpha
+    ? tr(state.formSortDir === "asc" ? "overview.sort_alpha_asc" : "overview.sort_alpha_desc")
+    : tr("overview.sort_alpha_asc");
+}
+
 function renderFormCards() {
-  const items = state.lastFormItems || [];
+  updateFormSortButtons();
+  const rawItems = state.lastFormItems || [];
   const statusMap = {
     hot: `<span class="st-tag st-hot"><i class="st-dot"></i>${esc(tr("overview.status_hot"))}</span>`,
     stable: `<span class="st-tag st-stable"><i class="st-dot"></i>${esc(tr("overview.status_stable"))}</span>`,
@@ -781,9 +814,25 @@ function renderFormCards() {
   };
 
   const grid = document.getElementById("formGrid");
-  if (!items.length) {
+  if (!rawItems.length) {
     grid.innerHTML = `<div class="empty-msg">${esc(tr("overview.no_skillset_data"))}</div>`;
     return;
+  }
+
+  const items = [...rawItems];
+  const dirMult = state.formSortDir === "asc" ? 1 : -1;
+  if (state.formSortBy === "alpha") {
+    items.sort((a, b) => dirMult * cleanColName(a.collection).localeCompare(cleanColName(b.collection), undefined, { sensitivity: "base" }));
+  } else {
+    items.sort((a, b) => {
+      const sa = formPerfScore(a);
+      const sb = formPerfScore(b);
+      if (sa == null && sb == null) return 0;
+      if (sa == null) return 1;
+      if (sb == null) return -1;
+      if (sa !== sb) return dirMult * (sa - sb);
+      return cleanColName(a.collection).localeCompare(cleanColName(b.collection), undefined, { sensitivity: "base" });
+    });
   }
 
   grid.innerHTML = items.map(f => {
@@ -3648,6 +3697,31 @@ document.addEventListener("DOMContentLoaded", async () => {
         state.fatigueMode,
         state.lastPeakWindow
       );
+    });
+  });
+
+  // Restore saved Skillset Form sort preference and wire toggle buttons
+  try {
+    const savedSort = JSON.parse(localStorage.getItem("lazeriq.formSort") || "null");
+    if (savedSort && ["result", "alpha"].includes(savedSort.by) && ["asc", "desc"].includes(savedSort.dir)) {
+      state.formSortBy = savedSort.by;
+      state.formSortDir = savedSort.dir;
+    }
+  } catch {}
+  updateFormSortButtons();
+  document.querySelectorAll("#formSortGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.fsort || "result";
+      if (state.formSortBy === target) {
+        state.formSortDir = state.formSortDir === "asc" ? "desc" : "asc";
+      } else {
+        state.formSortBy = target;
+        state.formSortDir = target === "alpha" ? "asc" : "desc";
+      }
+      try {
+        localStorage.setItem("lazeriq.formSort", JSON.stringify({ by: state.formSortBy, dir: state.formSortDir }));
+      } catch {}
+      renderFormCards();
     });
   });
 
