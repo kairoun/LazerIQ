@@ -1755,12 +1755,15 @@
     const ic = window.UI_ICONS;
     if (ic) {
       const setBtn = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
-      setBtn("plReplayMoment", `${ic.replay(13)}<span>${_t("player.replay_btn")}</span>`);
-      setBtn("plPrevErr", `${ic.prev(13)}<span>${_t("player.prev_miss")}</span>`);
-      setBtn("plNextErr", `<span>${_t("player.next_miss")}</span>${ic.next(13)}`);
-      setBtn("plOpenSkinSettings", `${ic.settings(14)}<span>${_t("player.skin_btn")}</span>`);
-      setBtn("plOpenInGame", `${ic.play(12)}<span>${_t("common.in_game")}</span>`);
+      setBtn("plReplayMoment", `${ic.replay(13)}<span data-i18n="player.replay_btn">Replay</span>`);
+      setBtn("plPrevErr", `${ic.prev(13)}<span data-i18n="player.prev_miss">Prev Miss</span>`);
+      setBtn("plNextErr", `<span data-i18n="player.next_miss">Next Miss</span>${ic.next(13)}`);
+      setBtn("plOpenSkinSettings", `${ic.settings(14)}<span data-i18n="player.skin_btn">Skin</span>`);
+      setBtn("plOpenInGame", `${ic.play(12)}<span data-i18n="common.in_game">In Game</span>`);
       setBtn("plCloseBtn", ic.x(16));
+      if (window.I18N && typeof window.I18N.applyDom === "function") {
+        window.I18N.applyDom(document.getElementById("playerModal") || document);
+      }
     }
     document.getElementById("plToggleMute")?.addEventListener("click", () => {
       player.muted = !player.muted;
