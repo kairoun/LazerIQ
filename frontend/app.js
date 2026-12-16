@@ -13,7 +13,7 @@ const state = {
   pinnedScoreId: null,
   userChoseGroup: false,
   lastFormItems: [],
-  formSortBy: "result",
+  formSortBy: "form",
   formSortDir: "desc",
   lastFatigueCurve: [],
   lastPeakWindow: null,
@@ -771,35 +771,86 @@ function renderHistogram(hist, meanOffset) {
   return svg;
 }
 
-// ---------------- RENDER FORM CARDS (ALL SHOWN IMMEDIATELY, ACC + SR + MISSES FOCUS) ----------------
-function formPerfScore(f) {
-  const acc = f.recent?.acc ?? f.baseline?.acc;
-  if (acc == null) return null;
-  const misses = f.recent?.misses ?? f.baseline?.misses ?? 15;
-  const sRate = f.recent?.s_rate ?? f.baseline?.s_rate ?? 0;
-  return Number(acc) - Number(misses) * 0.45 + Number(sRate) * 0.02;
-}
+// ---------------- RENDER FORM CARDS (CLEAN CARD + DETAILED HOVER TOOLTIP) ----------------
+const FORM_STATUS_RANK = { hot: 5, stable: 4, cold: 3, low_data: 2, rusty: 1 };
 
 function updateFormSortButtons() {
-  const resBtn = document.getElementById("formSortResultBtn");
-  const alphaBtn = document.getElementById("formSortAlphaBtn");
-  if (!resBtn || !alphaBtn) return;
-
-  const isRes = state.formSortBy === "result";
-  const isAlpha = state.formSortBy === "alpha";
+  const specs = [
+    {
+      id: "formSortFormBtn",
+      key: "form",
+      label: tr("overview.sort_form"),
+      descTitle: tr("overview.sort_form_desc"),
+      ascTitle: tr("overview.sort_form_asc"),
+      defaultDir: "desc",
+    },
+    {
+      id: "formSortAccBtn",
+      key: "acc",
+      label: tr("overview.sort_acc"),
+      descTitle: tr("overview.sort_acc_desc"),
+      ascTitle: tr("overview.sort_acc_asc"),
+      defaultDir: "desc",
+    },
+    {
+      id: "formSortMissesBtn",
+      key: "misses",
+      label: tr("overview.sort_misses"),
+      descTitle: tr("overview.sort_misses_desc"),
+      ascTitle: tr("overview.sort_misses_asc"),
+      defaultDir: "asc",
+    },
+    {
+      id: "formSortAlphaBtn",
+      key: "alpha",
+      label: tr("overview.sort_alpha"),
+      descTitle: tr("overview.sort_alpha_desc"),
+      ascTitle: tr("overview.sort_alpha_asc"),
+      defaultDir: "asc",
+    },
+  ];
   const arrow = state.formSortDir === "asc" ? uiIcon("arrowUp", 12) : uiIcon("arrowDown", 12);
+  for (const s of specs) {
+    const btn = document.getElementById(s.id);
+    if (!btn) continue;
+    const isActive = state.formSortBy === s.key;
+    btn.classList.toggle("active", isActive);
+    btn.innerHTML = `<span>${esc(s.label)}</span>${isActive ? arrow : ""}`;
+    const effDir = isActive ? state.formSortDir : s.defaultDir;
+    btn.title = effDir === "asc" ? s.ascTitle : s.descTitle;
+  }
+}
 
-  resBtn.classList.toggle("active", isRes);
-  resBtn.innerHTML = `<span>${esc(tr("overview.sort_result"))}</span>${isRes ? arrow : ""}`;
-  resBtn.title = isRes
-    ? tr(state.formSortDir === "desc" ? "overview.sort_result_desc" : "overview.sort_result_asc")
-    : tr("overview.sort_result_desc");
+function buildFormTooltipHtml(f, statusTagHtml) {
+  const acc = f.recent.acc ?? f.baseline.acc;
+  const sr = f.recent.sr ?? f.baseline.sr;
+  const misses = f.recent.misses ?? f.baseline.misses;
+  const sRate = f.recent.s_rate ?? f.baseline.s_rate;
+  const ur = f.recent.ur ?? f.baseline.ur;
 
-  alphaBtn.classList.toggle("active", isAlpha);
-  alphaBtn.innerHTML = `<span>${esc(tr("overview.sort_alpha"))}</span>${isAlpha ? arrow : ""}`;
-  alphaBtn.title = isAlpha
-    ? tr(state.formSortDir === "asc" ? "overview.sort_alpha_asc" : "overview.sort_alpha_desc")
-    : tr("overview.sort_alpha_asc");
+  const dAcc = f.acc_delta != null
+    ? `<span class="ct-delta ${f.acc_delta > 0.2 ? "d-pos" : (f.acc_delta < -0.2 ? "d-neg" : "d-neu")}">${f.acc_delta > 0 ? "+" : ""}${f.acc_delta}%</span>`
+    : "";
+  const dMiss = f.misses_delta != null
+    ? `<span class="ct-delta ${f.misses_delta < -0.3 ? "d-pos" : (f.misses_delta > 0.3 ? "d-neg" : "d-neu")}">${f.misses_delta > 0 ? "+" : ""}${f.misses_delta}</span>`
+    : "";
+  const dSr = f.sr_delta != null
+    ? `<span class="ct-delta ${f.sr_delta > 0.1 ? "d-pos" : (f.sr_delta < -0.1 ? "d-neg" : "d-neu")}">${f.sr_delta > 0 ? "+" : ""}${f.sr_delta}</span>`
+    : "";
+  const idleTxt = f.days_idle === 0 ? tr("common.today") : tr("common.days_ago", { days: f.days_idle });
+
+  return `
+    <div class="ct-title"><span>${esc(cleanColName(f.collection))}</span>${statusTagHtml}</div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong><span>${acc != null ? acc.toFixed(2) + "%" : "—"}</span>${dAcc}</strong></div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong><span>${misses != null ? misses : "—"}</span>${dMiss}</strong></div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_sr"))}</span><strong><span class="inline-sr">${sr != null ? sr.toFixed(2) + uiIcon("star", 12) : "—"}</span>${dSr}</strong></div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong>${sRate != null ? Math.round(sRate) + "%" : "—"}</strong></div>
+    ${ur != null ? `<div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:#5ea9e6">${ur} UR</strong></div>` : ""}
+    <div class="ct-row"><span>${esc(tr("overview.tt_period_plays"))}</span><strong>${f.recent.plays}</strong></div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_total_plays"))}</span><strong>${f.total_plays ?? f.recent.plays}</strong></div>
+    <div class="ct-row"><span>${esc(tr("overview.tt_last_played"))}</span><strong>${esc(idleTxt)}</strong></div>
+    <div class="ct-hint">${esc(tr("overview.tt_click_trends"))}</div>
+  `;
 }
 
 function renderFormCards() {
@@ -821,59 +872,74 @@ function renderFormCards() {
 
   const items = [...rawItems];
   const dirMult = state.formSortDir === "asc" ? 1 : -1;
+  const cmpName = (a, b) => cleanColName(a.collection).localeCompare(cleanColName(b.collection), undefined, { sensitivity: "base" });
+
   if (state.formSortBy === "alpha") {
-    items.sort((a, b) => dirMult * cleanColName(a.collection).localeCompare(cleanColName(b.collection), undefined, { sensitivity: "base" }));
-  } else {
+    items.sort((a, b) => dirMult * cmpName(a, b));
+  } else if (state.formSortBy === "acc") {
     items.sort((a, b) => {
-      const sa = formPerfScore(a);
-      const sb = formPerfScore(b);
-      if (sa == null && sb == null) return 0;
-      if (sa == null) return 1;
-      if (sb == null) return -1;
-      if (sa !== sb) return dirMult * (sa - sb);
-      return cleanColName(a.collection).localeCompare(cleanColName(b.collection), undefined, { sensitivity: "base" });
+      const va = a.recent?.acc ?? a.baseline?.acc;
+      const vb = b.recent?.acc ?? b.baseline?.acc;
+      if (va == null && vb == null) return cmpName(a, b);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va !== vb) return dirMult * (va - vb);
+      return cmpName(a, b);
+    });
+  } else if (state.formSortBy === "misses") {
+    items.sort((a, b) => {
+      const va = a.recent?.misses ?? a.baseline?.misses;
+      const vb = b.recent?.misses ?? b.baseline?.misses;
+      if (va == null && vb == null) return cmpName(a, b);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va !== vb) return dirMult * (va - vb);
+      return cmpName(a, b);
+    });
+  } else {
+    // Sort by Form status (Hot -> Steady -> Slump -> Low data -> Rusty), tie-break by acc_delta
+    items.sort((a, b) => {
+      const ra = FORM_STATUS_RANK[a.status] || 0;
+      const rb = FORM_STATUS_RANK[b.status] || 0;
+      if (ra !== rb) return dirMult * (ra - rb);
+      const da = a.acc_delta ?? 0;
+      const db = b.acc_delta ?? 0;
+      if (da !== db) return dirMult * (da - db);
+      return cmpName(a, b);
     });
   }
 
-  grid.innerHTML = items.map(f => {
+  grid.innerHTML = items.map((f, idx) => {
     const acc = f.recent.acc ?? f.baseline.acc;
-    const sr = f.recent.sr ?? f.baseline.sr;
     const misses = f.recent.misses ?? f.baseline.misses;
-    const sRate = f.recent.s_rate ?? f.baseline.s_rate;
-    const dAcc = f.acc_delta != null
-      ? `<span class="fc-delta ${f.acc_delta > 0.2 ? "d-pos" : (f.acc_delta < -0.2 ? "d-neg" : "d-neu")}">${f.acc_delta > 0 ? "+" : ""}${f.acc_delta}%</span>`
-      : "";
-    const dMiss = f.misses_delta != null
-      ? `<span class="${f.misses_delta < -0.3 ? "d-pos" : (f.misses_delta > 0.3 ? "d-neg" : "d-neu")}">${f.misses_delta > 0 ? "+" : ""}${f.misses_delta}</span>`
-      : "";
     const barColor = f.status === "hot" ? "#82c44c" : (f.status === "cold" ? "#de6e6e" : (f.status === "rusty" ? "#deb24c" : "#5ea9e6"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
 
     return `
-      <div class="form-card" data-col="${esc(f.collection)}">
+      <div class="form-card" data-col="${esc(f.collection)}" data-fidx="${idx}">
         <div class="fc-top">
           <div class="fc-name">${esc(cleanColName(f.collection))}</div>
           ${statusMap[f.status] || ""}
         </div>
         <div class="fc-nums">
-          <div><span class="fc-big">${acc != null ? acc.toFixed(1) + "%" : "—"}</span>${dAcc}</div>
-          <div class="fc-sec">${misses != null ? esc(tr("overview.card_misses", { val: misses })) : "—"} ${dMiss}</div>
+          <span class="fc-big">${acc != null ? acc.toFixed(1) + "%" : "—"}</span>
+          <div class="fc-sec">${misses != null ? esc(tr("overview.card_misses", { val: misses })) : "—"}</div>
         </div>
         <div class="fc-bar"><div class="fc-bar-fill" style="width:${barW.toFixed(0)}%;background:${barColor}"></div></div>
-        <div class="fc-foot">
-          ${metaRowHtml([
-            esc(tr("period.plays_chip", { count: f.recent.plays })),
-            sr != null ? `<span class="inline-sr">${sr.toFixed(2)}${uiIcon("star", 11)}</span>` : "—",
-            sRate != null ? `S ${Math.round(sRate)}%` : "",
-          ])}
-          <span>${f.days_idle === 0 ? esc(tr("common.today")) : esc(tr("common.days_ago", { days: f.days_idle }))}</span>
-        </div>
       </div>
     `;
   }).join("");
 
   grid.querySelectorAll(".form-card").forEach(card => {
+    const f = items[Number(card.dataset.fidx)];
+    card.addEventListener("mouseenter", ev => {
+      if (!f) return;
+      showChartTooltip(buildFormTooltipHtml(f, statusMap[f.status] || ""), ev);
+    });
+    card.addEventListener("mousemove", positionChartTooltip);
+    card.addEventListener("mouseleave", hideChartTooltip);
     card.addEventListener("click", () => {
+      hideChartTooltip();
       document.getElementById("trendCollection").value = card.dataset.col;
       switchTab("trends");
     });
@@ -3703,7 +3769,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Restore saved Skillset Form sort preference and wire toggle buttons
   try {
     const savedSort = JSON.parse(localStorage.getItem("lazeriq.formSort") || "null");
-    if (savedSort && ["result", "alpha"].includes(savedSort.by) && ["asc", "desc"].includes(savedSort.dir)) {
+    if (savedSort && ["form", "acc", "misses", "alpha"].includes(savedSort.by) && ["asc", "desc"].includes(savedSort.dir)) {
       state.formSortBy = savedSort.by;
       state.formSortDir = savedSort.dir;
     }
@@ -3711,12 +3777,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   updateFormSortButtons();
   document.querySelectorAll("#formSortGroup .seg-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      const target = btn.dataset.fsort || "result";
+      const target = btn.dataset.fsort || "form";
       if (state.formSortBy === target) {
         state.formSortDir = state.formSortDir === "asc" ? "desc" : "asc";
       } else {
         state.formSortBy = target;
-        state.formSortDir = target === "alpha" ? "asc" : "desc";
+        state.formSortDir = (target === "alpha" || target === "misses") ? "asc" : "desc";
       }
       try {
         localStorage.setItem("lazeriq.formSort", JSON.stringify({ by: state.formSortBy, dir: state.formSortDir }));
