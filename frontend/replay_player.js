@@ -1361,7 +1361,12 @@
       const s = this.scene.score;
       const m = this.scene.meta;
       const ic = window.UI_ICONS;
-      document.getElementById("plTitle").textContent = `${s.title} [${s.diff_name}]`;
+      const titleEl = document.getElementById("plTitle");
+      if (titleEl) {
+        const fullTitle = `${s.title} [${s.diff_name}]`;
+        titleEl.textContent = fullTitle;
+        titleEl.title = fullTitle;
+      }
       const modHtml = typeof window.renderModBadges === "function"
         ? window.renderModBadges(s.mods_list || s.mods, s.mods_raw, { compact: true, showNm: true })
         : "";
