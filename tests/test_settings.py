@@ -208,25 +208,44 @@ def test_health_reports_version_and_autostart_syncs_new_appimage(tmp_path: Path,
     old_app.write_text("#!/bin/sh\n", encoding="utf-8")
     new_app.write_text("#!/bin/sh\n", encoding="utf-8")
 
+    fake_autostart = tmp_path / "xdg_autostart"
     fake_systemd = tmp_path / "systemd_user"
     fake_systemd.mkdir()
-    svc = fake_systemd / tm_mod.SYSTEMD_SERVICE_NAME
-    svc.write_text(f'[Service]\nExecStart="{old_app}" --headless\n', encoding="utf-8")
+    legacy_svc = fake_systemd / tm_mod.SYSTEMD_SERVICE_NAME
+    legacy_svc.write_text(f'[Service]\nExecStart="{old_app}" --headless\n', encoding="utf-8")
 
-    # Force Linux systemd branch so this test runs cleanly on both Linux and Windows CI runners
+    # Force Linux XDG autostart branch so this test runs cleanly on both Linux and Windows CI runners
     monkeypatch.setattr(tm_mod, "IS_WINDOWS", False)
-    monkeypatch.setattr(tm_mod.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
+    monkeypatch.setattr(tm_mod, "XDG_AUTOSTART_DIR", fake_autostart)
     monkeypatch.setattr(tm_mod, "SYSTEMD_USER_DIR", fake_systemd)
-    monkeypatch.setenv("APPIMAGE", str(new_app))
+    monkeypatch.setattr(tm_mod, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(tm_mod.shutil, "which", lambda name: "/usr/bin/systemctl" if name == "systemctl" else None)
+    monkeypatch.setattr(tm_mod.subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    monkeypatch.setenv("APPIMAGE", str(old_app))
 
     mgr = tm_mod.TosuManager()
-    monkeypatch.setattr(mgr, "get_autostart_status", lambda: {"enabled": True, "installed": True, "active": False})
-    monkeypatch.setattr(tm_mod.subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
 
+    # 1. Legacy systemd unit is automatically migrated to ~/.config/autostart/lazeriq.desktop
     assert mgr.sync_autostart_path() is True
-    assert f'ExecStart="{new_app.resolve()}" --headless' in svc.read_text(encoding="utf-8")
-    # Second call is a no-op because unit already points to new_app
+    desktop_file = fake_autostart / tm_mod.XDG_AUTOSTART_NAME
+    assert desktop_file.is_file()
+    assert not legacy_svc.exists()
+    assert f'Exec="{old_app.resolve()}" --headless' in desktop_file.read_text(encoding="utf-8")
+    assert mgr.get_autostart_status()["enabled"] is True
+    assert mgr.get_autostart_status()["backend"] == "xdg"
+
+    # 2. Running a newer AppImage automatically updates lazeriq.desktop Exec path
+    monkeypatch.setenv("APPIMAGE", str(new_app))
+    assert mgr.sync_autostart_path() is True
+    assert f'Exec="{new_app.resolve()}" --headless' in desktop_file.read_text(encoding="utf-8")
+    # Second call is a no-op because desktop entry already points to new_app
     assert mgr.sync_autostart_path() is False
+
+    # 3. Disabling autostart removes the .desktop file cleanly
+    res = mgr.set_autostart(False)
+    assert res["ok"] is True
+    assert not desktop_file.exists()
+    assert mgr.get_autostart_status()["enabled"] is False
 
     client = TestClient(app)
     r = client.get("/api/health")

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import i18n
-from .config import DATA_DIR, PROJECT_ROOT
+from .config import DATA_DIR, FRONTEND_DIR, PROJECT_ROOT
 from .platform_utils import IS_WINDOWS, clean_subprocess_env, popen_detached_kwargs
 from .settings import get_tosu_port, get_web_port
 
@@ -44,6 +44,8 @@ GITHUB_LATEST_API = "https://api.github.com/repos/tosuapp/tosu/releases/latest"
 
 SYSTEMD_SERVICE_NAME = "osu-coach.service"
 SYSTEMD_USER_DIR = Path.home() / ".config" / "systemd" / "user"
+XDG_AUTOSTART_NAME = "lazeriq.desktop"
+XDG_AUTOSTART_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "autostart"
 
 
 class TosuManager:
@@ -481,78 +483,147 @@ class TosuManager:
         except Exception as exc:
             return {"ok": False, "error": i18n.t("be.tosu.win_auto_err", err=exc)}
 
+    def _linux_autostart_command(self) -> tuple[str, str]:
+        """Return (Exec line, WorkingDirectory) for Linux XDG Autostart."""
+        port = get_web_port()
+        appimage_path = os.environ.get("APPIMAGE")
+        if appimage_path:
+            real_app = str(Path(appimage_path).resolve())
+            work_dir = str(Path(real_app).parent)
+            return f'"{real_app}" --headless', work_dir
+        venv_py = PROJECT_ROOT / ".venv" / "bin" / "python"
+        py_bin = str(venv_py) if venv_py.is_file() else sys.executable
+        return f'"{py_bin}" -m backend.launcher --headless --port {port}', str(PROJECT_ROOT)
+
+    def _ensure_autostart_icon(self) -> str:
+        """Persist a local icon copy in DATA_DIR so DE autostart managers show the LAZERIQ emblem."""
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            dst = DATA_DIR / "lazeriq.png"
+            for src in (FRONTEND_DIR / "logo.png", PROJECT_ROOT / "packaging" / "lazeriq.png"):
+                if src.is_file():
+                    if not dst.is_file() or dst.stat().st_size != src.stat().st_size:
+                        shutil.copy2(src, dst)
+                    return str(dst)
+        except Exception:
+            pass
+        return "lazeriq"
+
+    @staticmethod
+    def _is_xdg_desktop_enabled(path: Path) -> bool:
+        if not path.is_file():
+            return False
+        try:
+            has_exec = False
+            for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                kl = k.strip().lower()
+                vl = v.strip().lower()
+                if kl == "hidden" and vl == "true":
+                    return False
+                if kl == "x-gnome-autostart-enabled" and vl == "false":
+                    return False
+                if kl == "exec" and v.strip():
+                    has_exec = True
+            return has_exec
+        except OSError:
+            return False
+
+    def _is_legacy_systemd_autostart_enabled(self) -> tuple[bool, bool]:
+        """Check legacy systemd --user osu-coach.service status for seamless migration."""
+        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
+        systemctl = shutil.which("systemctl")
+        if not systemctl or not service_path.exists():
+            return False, False
+        enabled = False
+        active = False
+        try:
+            env = clean_subprocess_env()
+            r1 = subprocess.run([systemctl, "--user", "is-enabled", SYSTEMD_SERVICE_NAME], env=env, capture_output=True, text=True, timeout=3)
+            enabled = r1.returncode == 0
+            r2 = subprocess.run([systemctl, "--user", "is-active", SYSTEMD_SERVICE_NAME], env=env, capture_output=True, text=True, timeout=3)
+            active = r2.returncode == 0
+        except Exception:
+            pass
+        return enabled, active
+
+    def _disable_legacy_systemd_autostart(self) -> None:
+        """Disable and remove legacy systemd --user unit so it never competes with XDG Autostart."""
+        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
+        wants_link = SYSTEMD_USER_DIR / "default.target.wants" / SYSTEMD_SERVICE_NAME
+        systemctl = shutil.which("systemctl")
+        had_unit = service_path.exists() or wants_link.exists() or wants_link.is_symlink()
+        if not had_unit:
+            return
+        env = clean_subprocess_env()
+        if systemctl:
+            try:
+                subprocess.run([systemctl, "--user", "disable", SYSTEMD_SERVICE_NAME], env=env, capture_output=True, timeout=5)
+            except Exception:
+                pass
+        for p in (wants_link, service_path):
+            try:
+                if p.exists() or p.is_symlink():
+                    p.unlink()
+            except OSError:
+                pass
+        if systemctl:
+            try:
+                subprocess.run([systemctl, "--user", "daemon-reload"], env=env, capture_output=True, timeout=5)
+            except Exception:
+                pass
+
     def get_autostart_status(self) -> dict[str, Any]:
         if IS_WINDOWS:
             return self._get_windows_autostart_status()
-        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
-        systemctl = shutil.which("systemctl")
-        enabled = False
-        active = False
-        if systemctl and service_path.exists():
-            try:
-                r1 = subprocess.run([systemctl, "--user", "is-enabled", SYSTEMD_SERVICE_NAME], capture_output=True, text=True, timeout=3)
-                enabled = r1.returncode == 0
-                r2 = subprocess.run([systemctl, "--user", "is-active", SYSTEMD_SERVICE_NAME], capture_output=True, text=True, timeout=3)
-                active = r2.returncode == 0
-            except Exception:
-                pass
+        desktop_path = XDG_AUTOSTART_DIR / XDG_AUTOSTART_NAME
+        xdg_enabled = self._is_xdg_desktop_enabled(desktop_path)
+        legacy_enabled, legacy_active = self._is_legacy_systemd_autostart_enabled()
         return {
-            "available": systemctl is not None,
-            "backend": "systemd",
-            "installed": service_path.exists(),
-            "enabled": enabled,
-            "active": active,
-            "service_path": str(service_path),
+            "available": True,
+            "backend": "xdg",
+            "installed": desktop_path.exists() or legacy_enabled,
+            "enabled": xdg_enabled or legacy_enabled,
+            "active": legacy_active,
+            "service_path": str(desktop_path),
         }
 
     def set_autostart(self, enable: bool) -> dict[str, Any]:
         if IS_WINDOWS:
             return self._set_windows_autostart(enable)
-        systemctl = shutil.which("systemctl")
-        if not systemctl:
-            return {"ok": False, "error": i18n.t("be.tosu.no_systemctl")}
 
-        SYSTEMD_USER_DIR.mkdir(parents=True, exist_ok=True)
-        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
+        self._disable_legacy_systemd_autostart()
+        desktop_path = XDG_AUTOSTART_DIR / XDG_AUTOSTART_NAME
 
-        if enable:
-            port = get_web_port()
-            appimage_path = os.environ.get("APPIMAGE")
-            if appimage_path:
-                real_app = str(Path(appimage_path).resolve())
-                work_dir = str(Path(real_app).parent)
-                exec_start = f'"{real_app}" --headless'
+        try:
+            if enable:
+                XDG_AUTOSTART_DIR.mkdir(parents=True, exist_ok=True)
+                exec_line, work_dir = self._linux_autostart_command()
+                icon_val = self._ensure_autostart_icon()
+                entry = (
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Version=1.0\n"
+                    "Name=LAZERIQ\n"
+                    "Comment=osu!lazer Coach & Real-Time Analytics\n"
+                    f"Exec={exec_line}\n"
+                    f"Path={work_dir}\n"
+                    f"Icon={icon_val}\n"
+                    "Terminal=false\n"
+                    "StartupNotify=false\n"
+                    "Hidden=false\n"
+                    "X-GNOME-Autostart-enabled=true\n"
+                )
+                desktop_path.write_text(entry, encoding="utf-8")
             else:
-                work_dir = str(PROJECT_ROOT)
-                exec_start = f"{PROJECT_ROOT / '.venv' / 'bin' / 'uvicorn'} backend.api:app --host 127.0.0.1 --port {port}"
-            unit = (
-                "[Unit]\n"
-                "Description=LAZERIQ — osu!lazer Coach & Real-Time Analytics\n"
-                "After=network-online.target graphical-session.target\n\n"
-                "[Service]\n"
-                "Type=simple\n"
-                f"WorkingDirectory={work_dir}\n"
-                f"ExecStart={exec_start}\n"
-                "Restart=on-failure\n"
-                "RestartSec=4\n\n"
-                "[Install]\n"
-                "WantedBy=default.target\n"
-            )
-            service_path.write_text(unit, encoding="utf-8")
-            subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, timeout=5)
-            r = subprocess.run([systemctl, "--user", "enable", SYSTEMD_SERVICE_NAME], capture_output=True, text=True, timeout=5)
-            if r.returncode != 0:
-                return {"ok": False, "error": (r.stderr or r.stdout).strip()}
+                if desktop_path.exists() or desktop_path.is_symlink():
+                    desktop_path.unlink()
             return {"ok": True, "autostart": self.get_autostart_status()}
-        else:
-            subprocess.run([systemctl, "--user", "disable", SYSTEMD_SERVICE_NAME], capture_output=True, timeout=5)
-            if service_path.exists():
-                try:
-                    service_path.unlink()
-                except OSError:
-                    pass
-            subprocess.run([systemctl, "--user", "daemon-reload"], capture_output=True, timeout=5)
-            return {"ok": True, "autostart": self.get_autostart_status()}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def sync_autostart_path(self) -> bool:
         """If autostart is enabled and we are running from a newer/moved AppImage or Windows EXE, update it automatically."""
@@ -566,22 +637,26 @@ class TosuManager:
             res = self._set_windows_autostart(True)
             return bool(res.get("ok"))
 
-        appimage_path = os.environ.get("APPIMAGE")
-        if not appimage_path:
+        desktop_path = XDG_AUTOSTART_DIR / XDG_AUTOSTART_NAME
+        xdg_enabled = self._is_xdg_desktop_enabled(desktop_path)
+        legacy_enabled, _ = self._is_legacy_systemd_autostart_enabled()
+
+        # Automatically migrate legacy systemd --user autostart to XDG Autostart (~/.config/autostart/lazeriq.desktop)
+        if legacy_enabled and not xdg_enabled:
+            res = self.set_autostart(True)
+            return bool(res.get("ok"))
+
+        if not xdg_enabled:
             return False
-        service_path = SYSTEMD_USER_DIR / SYSTEMD_SERVICE_NAME
-        if not service_path.exists():
-            return False
+
         try:
-            real_app = str(Path(appimage_path).resolve())
-            expected_line = f'ExecStart="{real_app}" --headless'
-            content = service_path.read_text(encoding="utf-8", errors="ignore")
-            if expected_line in content:
+            expected_exec, _ = self._linux_autostart_command()
+            expected_line = f"Exec={expected_exec}"
+            lines = [ln.strip() for ln in desktop_path.read_text(encoding="utf-8", errors="ignore").splitlines()]
+            if expected_line in lines and not legacy_enabled:
                 return False
-            st = self.get_autostart_status()
-            if st.get("enabled"):
-                res = self.set_autostart(True)
-                return bool(res.get("ok"))
+            res = self.set_autostart(True)
+            return bool(res.get("ok"))
         except Exception:
             pass
         return False

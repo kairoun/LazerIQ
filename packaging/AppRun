@@ -104,37 +104,15 @@ PYEOF
     OLD_PID="${PROBE#UPGRADE:}"
     echo "Updating running LAZERIQ instance to ${THIS_VERSION} ..."
 
-    # 1. If systemd user service is installed/active, seamlessly stop, repoint to new AppImage, and restart it
+    # 1. Stop any legacy systemd user service and keep XDG autostart pointing at this AppImage
     if command -v systemctl >/dev/null 2>&1; then
-      SVC_ACTIVE=0
-      SVC_ENABLED=0
-      env -u PYTHONHOME -u PYTHONPATH systemctl --user is-active --quiet osu-coach.service && SVC_ACTIVE=1 || true
-      env -u PYTHONHOME -u PYTHONPATH systemctl --user is-enabled --quiet osu-coach.service && SVC_ENABLED=1 || true
-
-      if [[ "${SVC_ACTIVE}" -eq 1 ]]; then
+      if env -u PYTHONHOME -u PYTHONPATH systemctl --user is-active --quiet osu-coach.service 2>/dev/null; then
         env -u PYTHONHOME -u PYTHONPATH systemctl --user stop osu-coach.service 2>/dev/null || true
       fi
-
-      if [[ "${SVC_ENABLED}" -eq 1 && "${HEADLESS}" -eq 0 ]]; then
-        # Update osu-coach.service ExecStart to this new AppImage and launch via systemd
-        "${PY_BIN}" -c "from backend.tosu_manager import TosuManager; TosuManager().set_autostart(True)" >/dev/null 2>&1 || true
-        # Ensure any stray manual process on the port is also stopped before systemd starts
-        if [[ -n "${OLD_PID}" && "${OLD_PID}" -gt 0 ]] && kill -0 "${OLD_PID}" 2>/dev/null; then
-          kill -TERM "${OLD_PID}" 2>/dev/null || true
-          for _ in $(seq 1 20); do
-            port_is_open || break
-            sleep 0.2
-          done
-        fi
-        env -u PYTHONHOME -u PYTHONPATH systemctl --user start osu-coach.service 2>/dev/null || true
-        if wait_for_health_and_open; then
-          echo "LAZERIQ updated to ${THIS_VERSION} (running via osu-coach.service at ${URL})"
-          exit 0
-        fi
-      fi
     fi
+    "${PY_BIN}" -c "from backend.tosu_manager import TosuManager; TosuManager().sync_autostart_path()" >/dev/null 2>&1 || true
 
-    # 2. Otherwise (manual run without systemd), cleanly stop old process and wait for PORT to free up
+    # 2. Cleanly stop old process and wait for PORT to free up before launching the new AppImage in this desktop session
     if [[ -n "${OLD_PID}" && "${OLD_PID}" -gt 0 ]] && kill -0 "${OLD_PID}" 2>/dev/null; then
       kill -TERM "${OLD_PID}" 2>/dev/null || true
       for _ in $(seq 1 20); do

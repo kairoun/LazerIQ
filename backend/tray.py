@@ -57,7 +57,15 @@ def can_run_tray() -> bool:
         return False
     if IS_WINDOWS:
         return True
-    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return True
+    if hasattr(os, "getuid"):
+        try:
+            if Path(f"/run/user/{os.getuid()}/bus").exists():
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _run_linux_sni_tray(
@@ -87,15 +95,21 @@ def _run_linux_sni_tray(
     ]
 
     async def _run() -> bool:
-        bus = await MessageBus(bus_type=BusType.SESSION).connect()
-        try:
-            # Verify org.kde.StatusNotifierWatcher is running on this session bus
-            watcher_intro = await bus.introspect("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
-            watcher_obj = bus.get_proxy_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", watcher_intro)
-            watcher_iface = watcher_obj.get_interface("org.kde.StatusNotifierWatcher")
-        except Exception as exc:
-            logger.info("StatusNotifierWatcher not active on session bus (%s)", exc)
-            bus.disconnect()
+        def _stopped() -> bool:
+            return bool(stop_event is not None and stop_event.is_set())
+
+        # Wait briefly if the desktop session D-Bus is still coming up at login
+        bus = None
+        for _ in range(15):
+            if _stopped():
+                return False
+            try:
+                bus = await MessageBus(bus_type=BusType.SESSION).connect()
+                break
+            except Exception:
+                await asyncio.sleep(1.0)
+        if bus is None:
+            logger.info("Linux session D-Bus unavailable for SNI tray")
             return False
 
         done = asyncio.Event()
@@ -345,11 +359,56 @@ def _run_linux_sni_tray(
 
         bus.export("/StatusNotifierItem", _LazerSNI())
         bus.export("/MenuBar", _LazerDBusMenu())
-        await watcher_iface.call_register_status_notifier_item(bus_name)
+
+        async def _register_with_watcher() -> bool:
+            try:
+                watcher_intro = await bus.introspect("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher")
+                watcher_obj = bus.get_proxy_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", watcher_intro)
+                watcher_iface = watcher_obj.get_interface("org.kde.StatusNotifierWatcher")
+                await watcher_iface.call_register_status_notifier_item(bus_name)
+                return True
+            except Exception:
+                return False
+
+        # Wait up to 45s for the desktop panel's StatusNotifierWatcher at login before falling back
+        registered = False
+        for _ in range(45):
+            if _stopped():
+                break
+            if await _register_with_watcher():
+                registered = True
+                break
+            for _tick in range(4):
+                if _stopped():
+                    break
+                await asyncio.sleep(0.25)
+
+        if not registered:
+            logger.info("StatusNotifierWatcher did not appear on session bus")
+            try:
+                bus.disconnect()
+            except Exception:
+                pass
+            return False
+
+        # Re-register automatically if the desktop panel (xfce4-panel / Plasma / Waybar) restarts later
+        loop = asyncio.get_running_loop()
+        try:
+            dbus_intro = await bus.introspect("org.freedesktop.DBus", "/org/freedesktop/DBus")
+            dbus_obj = bus.get_proxy_object("org.freedesktop.DBus", "/org/freedesktop/DBus", dbus_intro)
+            dbus_iface = dbus_obj.get_interface("org.freedesktop.DBus")
+
+            def _on_name_owner_changed(name: str, _old_owner: str, new_owner: str) -> None:
+                if name == "org.kde.StatusNotifierWatcher" and new_owner and not done.is_set():
+                    loop.create_task(_register_with_watcher())
+
+            dbus_iface.on_name_owner_changed(_on_name_owner_changed)
+        except Exception:
+            pass
 
         async def _watch_stop_event() -> None:
             while not done.is_set():
-                if stop_event is not None and stop_event.is_set():
+                if _stopped():
                     done.set()
                     return
                 await asyncio.sleep(0.25)
@@ -359,7 +418,15 @@ def _run_linux_sni_tray(
             await done.wait()
         finally:
             watcher_task.cancel()
-            bus.disconnect()
+            try:
+                await asyncio.gather(watcher_task, return_exceptions=True)
+            except Exception:
+                pass
+            try:
+                bus.disconnect()
+                await asyncio.sleep(0)
+            except Exception:
+                pass
         return True
 
     try:
