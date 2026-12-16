@@ -172,7 +172,7 @@
   "live.metric_acc": "Accuracy",
   "live.metric_combo": "Combo (max {max})",
   "live.metric_misses": "Misses",
-  "live.metric_ur": "Live UR",
+  "live.metric_ur": "UR",
   "live.metric_pp": "PP (FC: {fc})",
   "live.hit_errors_empty": "Hit errors will appear once you start tapping...",
   "live.hit_errors_early": "← Early",

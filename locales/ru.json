@@ -172,7 +172,7 @@
   "live.metric_acc": "Точность",
   "live.metric_combo": "Комбо (макс {max})",
   "live.metric_misses": "Миссы",
-  "live.metric_ur": "Живой UR",
+  "live.metric_ur": "UR",
   "live.metric_pp": "PP (FC: {fc})",
   "live.hit_errors_empty": "Ошибки нажатий появятся во время игры…",
   "live.hit_errors_early": "← Рано",
