@@ -107,15 +107,22 @@ def test_live_monitor_attempt_state_machine_and_alerts(tmp_path: Path):
     assert fin_fail is not None
     assert fin_fail["outcome"] == "fail"
 
-    # Verify DB persistence (4 retries + 1 pass + 1 quit + 1 fail = 7)
+    # Multiplayer pass: osu!lazer transitions playing -> multiplayer (11/12) at 98-100% without state 7
+    mon.process_tosu_frame(_frame(2, 1000, hits300=0, score=0), now=t0 + timedelta(minutes=8, seconds=50))
+    mon.process_tosu_frame(_frame(2, 99500, acc=98.6, ur=95.0, misses=4, hits300=380), now=t0 + timedelta(minutes=9, seconds=30))
+    fin_mp_pass = mon.process_tosu_frame(_frame(11, 0, hits300=0, score=0), now=t0 + timedelta(minutes=9, seconds=32))
+    assert fin_mp_pass is not None
+    assert fin_mp_pass["outcome"] == "pass"
+
+    # Verify DB persistence (4 retries + 1 pass + 1 quit + 1 fail + 1 multiplayer pass = 8)
     conn = db.get_conn(test_db)
     cnt = conn.execute("SELECT COUNT(*) FROM live_attempts").fetchone()[0]
     conn.close()
-    assert cnt == 7
+    assert cnt == 8
 
     # Sitting idle in menus for 15 minutes must NOT inflate gameplay session duration
-    dur_after_play = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=9))
-    dur_after_idle = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=24))
+    dur_after_play = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=10))
+    dur_after_idle = mon.get_session_elapsed_min(now=t0 + timedelta(minutes=25))
     assert dur_after_play > 0.0
     assert dur_after_idle == dur_after_play
     assert dur_after_play < 6.0  # pure gameplay seconds, not 24 minutes of wall-clock open time

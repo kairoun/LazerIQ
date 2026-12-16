@@ -443,6 +443,8 @@ class LiveMonitor:
         new_state = TOSU_STATE_MAP.get(state_num, "menu")
         if any(w in state_name for w in ("replay", "watch", "spec")):
             new_state = "replay"
+        elif any(w in state_name for w in ("result", "ranking")):
+            new_state = "results"
 
         bm = data.get("beatmap") or {}
         bm_time = bm.get("time") or {}
@@ -672,15 +674,17 @@ class LiveMonitor:
         else:
             # Left playing / replay state
             if prev_state == "playing" and self._active_attempt is not None and not self._watching_replay:
-                if new_state == "results":
+                prog = float(self._active_attempt.get("progress_pct") or 0.0)
+                last_hp = float(self._active_attempt.get("_last_hp", 200.0))
+                was_failed = bool(self._active_attempt.get("_failed", False))
+                if was_failed or (last_hp <= 1.0 and prog < 98.0):
+                    finalized = self._finalize_attempt("fail", now)
+                elif new_state == "results" or prog >= 98.0:
+                    # In osu!lazer multiplayer, finishing a map transitions straight to multiplayer/menu
+                    # instead of singleplayer results (7), with progress_pct reaching ~98-100%.
                     finalized = self._finalize_attempt("pass", now)
                 else:
-                    last_hp = float(self._active_attempt.get("_last_hp", 200.0))
-                    was_failed = bool(self._active_attempt.get("_failed", False))
-                    if was_failed or (last_hp <= 1.0 and self._active_attempt.get("progress_pct", 0.0) < 98.0):
-                        finalized = self._finalize_attempt("fail", now)
-                    else:
-                        finalized = self._finalize_attempt("quit", now)
+                    finalized = self._finalize_attempt("quit", now)
 
             self._active_attempt = None
             self._watching_replay = False
