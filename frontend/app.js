@@ -658,15 +658,11 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
     rect.addEventListener("mouseenter", ev => {
       accPtsEls?.[idx]?.setAttribute("r", "8.4");
       secPtsEls?.[idx]?.setAttribute("r", "8.4");
-      const srDeltaHtml = b.acc_vs_sr != null
-        ? `<div class="ct-row"><span>${esc(tr("overview.tt_acc_vs_sr"))}</span><strong style="color:${b.acc_vs_sr >= 0 ? "#82c44c" : "#de6e6e"}">${b.acc_vs_sr >= 0 ? "+" : ""}${b.acc_vs_sr.toFixed(2)}%</strong></div>`
-        : "";
       const sessInline = b.sessions ? tr("overview.tt_sessions_inline", { count: b.sessions }) : "";
       const html = `
         <div class="ct-title">${esc(b.bucket)}</div>
         <div class="ct-row"><span>${esc(tr("overview.tt_plays"))}</span><strong>${b.plays}${esc(sessInline)}</strong></div>
         <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:#82c44c">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
-        ${srDeltaHtml}
         <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong style="color:#de6e6e">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
         <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong>${b.s_rate != null ? b.s_rate + "%" : "—"}</strong></div>
         <div class="ct-row"><span>${esc(tr("overview.tt_sr"))}</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
@@ -1726,10 +1722,6 @@ function renderLiveSnapshot(snap) {
     segPeak.textContent = tr("live.seg_peak", { start: wEnd, end: pEnd });
     segFat.textContent = tr("live.seg_fatigue", { start: pEnd });
   }
-  const srcEl = document.getElementById("livePeakSource");
-  if (srcEl) {
-    srcEl.textContent = pw.reason || tr("live.peak_bounds_fallback", { warm: wEnd, peak: pEnd });
-  }
 
   const phaseLabels = {
     idle: tr("live.phase_idle"),
@@ -1789,11 +1781,11 @@ function renderLiveSnapshot(snap) {
             <div class="map-card live-att-card" style="${bgStyle(a.md5)}" data-toggle-att="${esc(key)}">
               <div class="map-card-inner">
                 <div class="mc-left">
+                  <span class="oc-dot oc-${esc(a.outcome)}" title="${esc(ocText[a.outcome] || a.outcome)}" aria-label="${esc(ocText[a.outcome] || a.outcome)}"></span>
                   ${renderAudioPreviewBtn(a.md5)}
-                  <span class="oc-pill oc-${esc(a.outcome)}">${esc(ocText[a.outcome] || a.outcome)}</span>
                   <div class="mc-text">
                     <div class="mc-title">${esc(a.title || fallbackTitle)}</div>
-                    <div class="mc-sub">${metaRowHtml([`[${esc(a.diff_name || "")}]`, modBadgesHtml(a.mods || "NM", null, { compact: true }), esc(tr("live.att_progress", { pct: a.progress_pct })), fmtDateTime(a.started_at)])}</div>
+                    <div class="mc-sub">${metaRowHtml([`[${esc(a.diff_name || "")}]`, modBadgesHtml(a.mods || "NM", null, { compact: true })])}</div>
                   </div>
                 </div>
                 <div class="mc-right">
@@ -1809,7 +1801,11 @@ function renderLiveSnapshot(snap) {
               <div class="live-att-detail">
                 <div class="lad-top">
                   <div>
-                    <div class="lad-artist">${metaRowHtml([`${esc(a.artist || "")}${a.artist ? " — " : ""}${esc(a.title || fallbackTitle)} [${esc(a.diff_name || "")}]`, modBadgesHtml(a.mods || "NM", null, { compact: true })])}</div>
+                    <div class="lad-meta">
+                      <span class="oc-pill oc-${esc(a.outcome)}">${esc(ocText[a.outcome] || a.outcome)}</span>
+                      ${a.artist ? `<span class="lad-artist">${esc(a.artist)}</span>` : ""}
+                      <span class="lad-time">${esc(fmtDateTime(a.started_at))}</span>
+                    </div>
                     ${renderStatChips(a, { compact: true })}
                     ${colTags ? `<div class="rh-tags" style="margin-top:6px">${colTags}</div>` : ""}
                   </div>
@@ -1821,11 +1817,9 @@ function renderLiveSnapshot(snap) {
                 </div>
                 <div class="lad-grid">
                   <div class="lad-cell"><div class="v">${a.progress_pct}%</div><div class="l">${esc(tr("live.att_progress_dur", { dur: durTxt }))}</div></div>
-                  <div class="lad-cell"><div class="v">${(a.live_acc || 0).toFixed(2)}%</div><div class="l">${esc(tr("live.metric_acc"))}</div></div>
                   <div class="lad-cell"><div class="v">${a.max_combo || 0}x</div><div class="l">${esc(tr("live.att_max_combo"))}</div></div>
                   <div class="lad-cell"><div class="v">${esc(hitsTxt)}</div><div class="l">${esc(tr("live.att_hits"))}</div></div>
                   <div class="lad-cell"><div class="v">${ppTxt}</div><div class="l">${esc(tr("live.att_live_pp"))}</div></div>
-                  <div class="lad-cell"><div class="v">${a.live_ur ?? "—"}</div><div class="l">${esc(tr("live.metric_ur"))}</div></div>
                 </div>
               </div>
             ` : ""}
@@ -1858,85 +1852,6 @@ function renderLiveSnapshot(snap) {
       });
     }
   }
-
-  // 6. System & Autostart Bar
-  const sysBar = document.getElementById("liveSystemBar");
-  const auto = tosu.autostart || {};
-  const backendLbl = auto.backend === "windows_registry" ? tr("settings.svc_backend_win") : tr("settings.svc_backend_linux");
-  sysBar.innerHTML = `
-    <div class="sys-item">
-      <span><strong>tosu:</strong> ${esc(tosu.installed ? (tosu.running ? tr("live.sys_running") : tr("live.sys_installed")) : tr("live.sys_not_installed"))} ${tosu.version ? `(${esc(tosu.version)})` : ""}</span>
-      ${tosu.installed ? (tosu.running
-        ? `<button class="btn-ghost" id="sysStopTosu">${esc(tr("live.sys_stop"))}</button>`
-        : `<button class="btn-subtle btn-with-ic" id="sysStartTosu">${uiIcon("play", 12)}<span>${esc(tr("live.sys_start"))}</span></button>`) : ""}
-      ${tosu.needs_memory_permission ? `<button class="btn-ghost btn-with-ic" id="sysGrantMem">${uiIcon("unlock", 14)}<span>${esc(tr("live.sys_mem"))}</span></button>` : ""}
-    </div>
-    <div class="sys-item">
-      <span>${esc(tr("live.sys_autostart"))}</span>
-      <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="autostartToggle" title="${esc(backendLbl)}"></button>
-      <button class="btn-subtle btn-with-ic" id="btnRestartService" title="${esc(tr("live.sys_restart_title"))}">${uiIcon("refresh", 13)}<span>${esc(tr("settings.svc_restart"))}</span></button>
-    </div>
-  `;
-
-  document.getElementById("sysStartTosu")?.addEventListener("click", async () => {
-    await fetch("/api/tosu/start", { method: "POST" });
-    showToast(tr("live.sys_starting_tosu"));
-    pollLiveOnce();
-  });
-  document.getElementById("sysStopTosu")?.addEventListener("click", async () => {
-    await fetch("/api/tosu/stop", { method: "POST" });
-    showToast(tr("live.toast_stopped"));
-    pollLiveOnce();
-  });
-  document.getElementById("sysGrantMem")?.addEventListener("click", async () => {
-    const r = await fetch("/api/tosu/grant-memory", { method: "POST" });
-    const d = await r.json();
-    showToast(d.ok ? tr("live.toast_grant_ok") : (d.error || tr("live.toast_grant_fail")));
-    pollLiveOnce();
-  });
-  document.getElementById("autostartToggle")?.addEventListener("click", async () => {
-    const next = !auto.enabled;
-    const r = await fetch("/api/system/autostart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: next }),
-    });
-    const d = await r.json();
-    if (d.ok) showToast(next ? tr("settings.autostart_on") : tr("settings.autostart_off"));
-    else showToast(d.error || tr("settings.autostart_err"));
-    pollLiveOnce();
-  });
-  document.getElementById("btnRestartService")?.addEventListener("click", async () => {
-    const btn = document.getElementById("btnRestartService");
-    if (btn) btn.disabled = true;
-    showToast(tr("settings.svc_restarting"));
-    try {
-      const r = await fetch("/api/system/restart", { method: "POST" });
-      const d = await r.json();
-      if (!d.ok) {
-        showToast(d.error || tr("live.sys_restart_err"));
-        if (btn) btn.disabled = false;
-        return;
-      }
-    } catch {}
-    // Wait until service comes back online and reload smoothly
-    let tries = 0;
-    const waitBack = setInterval(async () => {
-      tries++;
-      try {
-        const hr = await fetch("/api/health", { cache: "no-store" });
-        if (hr.ok && tries >= 2) {
-          clearInterval(waitBack);
-          showToast(tr("live.sys_restarted"));
-          window.location.reload();
-        }
-      } catch {}
-      if (tries > 20) {
-        clearInterval(waitBack);
-        if (btn) btn.disabled = false;
-      }
-    }, 900);
-  });
 }
 
 async function pollLiveOnce() {
@@ -2303,11 +2218,7 @@ function renderCoachWorkout(w) {
     warn_cs_below: hl.warn_cs_below ?? 3.0,
   };
 
-  const adapt = w.adaptation || {};
-  document.getElementById("workoutReason").innerHTML = metaRowHtml([
-    esc(w.reason),
-    adapt.label ? `<span class="adapt-chip">${esc(adapt.label)}</span>` : "",
-  ]);
+  document.getElementById("workoutReason").innerHTML = esc(w.reason || "");
 
   const progEl = document.getElementById("workoutProgressBar");
   if (progEl && totCnt > 0) {
@@ -2346,7 +2257,7 @@ function renderCoachWorkout(w) {
           const cardCls = st === "completed" ? "wo-done" : (st === "attempted" ? "wo-tried" : "");
           const pbHint = ch.prev_best ? tr("coach.prev_best", { acc: ch.prev_best.acc.toFixed(1), misses: fmtMisses(ch.prev_best.nmiss) }) : "";
           const goalPill = ch.label
-            ? `<span class="wo-goal-pill ${st}" data-goal-basis="${esc(ch.basis || "")}" data-goal-adapt="${esc(ch.adapt_label || "")}" data-goal-objs="${ch.total_objects || ""}" data-goal-med-acc="${ch.sample_med_acc ?? ""}" data-goal-med-rate="${ch.sample_miss_per_1k ?? ""}" data-goal-n="${ch.sample_size || 0}">${uiIcon("target", 13)}<span>${esc(tr("coach.goal_prefix", { label: ch.label }))}</span></span>`
+            ? `<span class="wo-goal-pill ${st}">${uiIcon("target", 13)}<span>${esc(tr("coach.goal_prefix", { label: ch.label }))}</span></span>`
             : "";
 
           let footRight = "";
@@ -2435,29 +2346,6 @@ function renderCoachWorkout(w) {
     const btn = ev.currentTarget;
     btn.disabled = true;
     expandWorkoutPool(null).finally(() => { btn.disabled = false; });
-  });
-  phasesEl.querySelectorAll(".wo-goal-pill[data-goal-basis]").forEach(pill => {
-    pill.addEventListener("mouseenter", ev => {
-      const basis = pill.dataset.goalBasis;
-      if (!basis) return;
-      const adaptLbl = pill.dataset.goalAdapt || "";
-      const n = Number(pill.dataset.goalN || 0);
-      const medAcc = pill.dataset.goalMedAcc;
-      const medRate = pill.dataset.goalMedRate;
-      const objs = pill.dataset.goalObjs;
-      const html = `
-        <div class="ct-title">${esc(tr("coach.tt_goal_title"))}</div>
-        <div class="ct-sub">${esc(basis)}</div>
-        ${n > 0 ? `<div class="ct-row"><span>${esc(tr("coach.tt_sample"))}</span><strong>${n}</strong></div>` : ""}
-        ${medAcc ? `<div class="ct-row"><span>${esc(tr("coach.tt_med_acc"))}</span><strong style="color:#82c44c">${medAcc}%</strong></div>` : ""}
-        ${medRate ? `<div class="ct-row"><span>${esc(tr("coach.tt_med_rate"))}</span><strong style="color:#de6e6e">${medRate}</strong></div>` : ""}
-        ${objs ? `<div class="ct-row"><span>${esc(tr("coach.tt_objs"))}</span><strong>${objs}</strong></div>` : ""}
-        ${adaptLbl ? `<div class="ct-hint">${esc(adaptLbl)}</div>` : ""}
-      `;
-      showChartTooltip(html, ev);
-    });
-    pill.addEventListener("mousemove", positionChartTooltip);
-    pill.addEventListener("mouseleave", hideChartTooltip);
   });
   phasesEl.querySelectorAll("[data-wo-card]").forEach(card => {
     card.addEventListener("click", ev => {
@@ -2832,15 +2720,13 @@ function renderFarm(data) {
       const p99 = pill.dataset.pp99;
       const p100 = pill.dataset.pp100;
       const gain = Number(pill.dataset.ppGain || 0);
-      const comf = pill.dataset.ppComfort;
       const html = `
-        <div class="ct-title">${esc(tr("farm.tt_pp_rosu"))}</div>
+        <div class="ct-title">${esc(tr("farm.tt_pp_title"))}</div>
         ${p95 ? `<div class="ct-row"><span>95% FC</span><strong>${p95} pp</strong></div>` : ""}
         ${p98 ? `<div class="ct-row"><span>98% FC</span><strong>${p98} pp</strong></div>` : ""}
         ${p99 ? `<div class="ct-row"><span>99% FC</span><strong style="color:#82c44c">${p99} pp</strong></div>` : ""}
         ${p100 ? `<div class="ct-row"><span>100% SS</span><strong style="color:#ff84b7">${p100} pp</strong></div>` : ""}
         ${gain >= 0.1 ? `<div class="ct-row"><span>${esc(tr("farm.tt_gain"))}</span><strong style="color:#82c44c">+${gain.toFixed(1)} pp</strong></div>` : ""}
-        ${comf ? `<div class="ct-hint">${esc(tr("farm.tt_comfort_val", { val: comf }))}</div>` : ""}
       `;
       showChartTooltip(html, ev);
     });
@@ -2858,6 +2744,7 @@ const settingsUI = {
   collections: [],
   skins: [],
   autostart: {},
+  tosu: {},
   stats: {},
   profileCheckMsg: "",
   tagMsg: "",
@@ -3187,19 +3074,13 @@ function renderSettingsBody() {
             <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
           </div>
         </div>
-        <div class="s-grid-2" style="margin-top:4px">
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_chal_mode"))}</label>
-            <select id="sChallengeMode" class="s-input">
-              <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
-              <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
-              <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
-            </select>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_auto_how"))}</label>
-            <div class="s-hint" style="margin-top:4px">${esc(tr("settings.wo_auto_how_hint"))}</div>
-          </div>
+        <div class="s-field" style="margin-top:4px">
+          <label>${esc(tr("settings.wo_chal_mode"))}</label>
+          <select id="sChallengeMode" class="s-input">
+            <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
+            <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
+            <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
+          </select>
         </div>
       </div>
 
@@ -3390,8 +3271,12 @@ function renderSettingsBody() {
     const lv = d.live;
     const sv = d.service;
     const auto = settingsUI.autostart || {};
+    const tosu = settingsUI.tosu || {};
     const loc = localeTag();
     const backendLbl = auto.backend === "windows_registry" ? tr("settings.svc_backend_win") : tr("settings.svc_backend_linux");
+    const tosuStateTxt = tosu.installed
+      ? (tosu.running ? tr("live.sys_running") : tr("live.sys_installed"))
+      : tr("live.sys_not_installed");
     body.innerHTML = `
       <div class="s-group">
         <div class="s-group-title">${esc(tr("settings.live_group"))}</div>
@@ -3431,6 +3316,15 @@ function renderSettingsBody() {
 
       <div class="s-group">
         <div class="s-group-title">${esc(tr("settings.svc_group"))}</div>
+        <div class="s-row">
+          <span><strong>tosu:</strong> ${esc(tosuStateTxt)} ${tosu.version ? `(${esc(tosu.version)})` : ""}</span>
+          <div class="head-actions">
+            ${tosu.installed ? (tosu.running
+              ? `<button class="btn-ghost" id="sStopTosu">${esc(tr("live.sys_stop"))}</button>`
+              : `<button class="btn-subtle btn-with-ic" id="sStartTosu">${uiIcon("play", 12)}<span>${esc(tr("live.sys_start"))}</span></button>`) : ""}
+            ${tosu.needs_memory_permission ? `<button class="btn-ghost btn-with-ic" id="sGrantMem">${uiIcon("unlock", 14)}<span>${esc(tr("live.sys_mem"))}</span></button>` : ""}
+          </div>
+        </div>
         <div class="s-grid-2">
           <div class="s-field">
             <label>${esc(tr("settings.svc_web_port"))}</label>
@@ -3455,6 +3349,35 @@ function renderSettingsBody() {
         </div>
       </div>
     `;
+    const refreshTosuInSettings = async () => {
+      try {
+        const snap = await apiGet("/api/live/status");
+        if (snap && snap.tosu) settingsUI.tosu = snap.tosu;
+        renderLiveSnapshot(snap);
+      } catch {}
+      renderSettingsBody();
+    };
+    document.getElementById("sStartTosu")?.addEventListener("click", async () => {
+      captureCurrentSettingsTabInputs();
+      const r = await fetch("/api/tosu/start", { method: "POST" });
+      const res = await r.json().catch(() => ({}));
+      showToast(res.ok ? tr("live.toast_started") : (res.error || tr("live.toast_start_fail")));
+      await refreshTosuInSettings();
+    });
+    document.getElementById("sStopTosu")?.addEventListener("click", async () => {
+      captureCurrentSettingsTabInputs();
+      await fetch("/api/tosu/stop", { method: "POST" });
+      showToast(tr("live.toast_stopped"));
+      await refreshTosuInSettings();
+    });
+    document.getElementById("sGrantMem")?.addEventListener("click", async () => {
+      captureCurrentSettingsTabInputs();
+      showToast(tr("live.toast_grant_prompt"));
+      const r = await fetch("/api/tosu/grant-memory", { method: "POST" });
+      const res = await r.json().catch(() => ({}));
+      showToast(res.ok ? tr("live.toast_grant_ok") : (res.error || tr("live.toast_grant_fail")));
+      await refreshTosuInSettings();
+    });
     document.getElementById("tAlertMb")?.addEventListener("click", () => {
       captureCurrentSettingsTabInputs();
       d.live.alert_mindblock = !d.live.alert_mindblock;
@@ -3532,6 +3455,7 @@ async function openSettingsModal(initialTab = "profile") {
     settingsUI.collections = data.collections || [];
     settingsUI.skins = data.skins || [];
     settingsUI.autostart = data.autostart || {};
+    settingsUI.tosu = data.tosu || {};
     settingsUI.stats = data.stats || {};
     renderSettingsBody();
   } catch {

@@ -575,6 +575,7 @@ def api_get_settings() -> dict[str, Any]:
         "collections": cols,
         "skins": skin_manager.list_all_skins(),
         "autostart": tosu_manager.get_autostart_status(),
+        "tosu": tosu_manager.get_status(),
         "stats": {"beatmaps": bm_cnt, "scores": sc_cnt, "analyzed_replays": ra_cnt},
     }
 

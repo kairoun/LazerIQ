@@ -761,7 +761,7 @@ body {
 .alert-title { font-size: 15px; font-weight: 700; color: #fff; }
 .alert-text { font-size: 13.5px; color: var(--text-muted); margin-top: 3px; }
 
-/* Outcome pills */
+/* Outcome pills & compact markers */
 .oc-pill {
   font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 5px; white-space: nowrap;
 }
@@ -769,6 +769,13 @@ body {
 .oc-retry { background: rgba(222, 178, 76, 0.22); color: #f5d882; }
 .oc-quit { background: rgba(166, 161, 181, 0.2); color: #d6d2e2; }
 .oc-fail { background: rgba(222, 110, 110, 0.24); color: #f29b9b; }
+.oc-dot {
+  width: 5px; height: 34px; border-radius: 99px; flex-shrink: 0;
+}
+.oc-dot.oc-pass { background: #82c44c; box-shadow: 0 0 8px rgba(130, 196, 76, 0.45); }
+.oc-dot.oc-retry { background: #deb24c; box-shadow: 0 0 8px rgba(222, 178, 76, 0.45); }
+.oc-dot.oc-quit { background: #9b95b0; }
+.oc-dot.oc-fail { background: #de6e6e; box-shadow: 0 0 8px rgba(222, 110, 110, 0.45); }
 
 /* System Controls Bar */
 .sys-bar {
@@ -1349,15 +1356,23 @@ body.modal-open {
   border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-color: transparent;
 }
 .att-chev { font-size: 11px; color: var(--text-muted); margin-left: 4px; }
+.live-att-card .mc-sub {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #ded9ec;
+  margin-top: 3px;
+}
 .live-att-detail {
   padding: 14px 16px 16px;
   border-top: 1px solid var(--border);
   display: flex; flex-direction: column; gap: 12px;
 }
 .lad-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.lad-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 6px; font-size: 13.5px; color: #d6d2e4; }
 .lad-artist { font-size: 14px; font-weight: 700; color: #fff; }
+.lad-time { font-size: 13px; color: var(--text-muted); }
 .lad-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.lad-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.lad-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .lad-cell {
   background: var(--bg-panel); border: 1px solid var(--border);
   border-radius: 7px; padding: 9px 12px;
