@@ -646,7 +646,6 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
     legEl.innerHTML = `
       <span><i class="swatch" style="background:#82c44c"></i>${esc(tr("overview.legend_acc"))}</span>
       <span><i class="swatch" style="background:${secColor}"></i>${esc(useUr ? tr("overview.legend_ur") : tr("overview.legend_misses"))}</span>
-      <span class="fl-note">${esc(tr("overview.legend_playtime"))}</span>
     `;
   }
 
@@ -983,16 +982,6 @@ async function loadOverview() {
   );
 
   const pw = data.peak_window || {};
-  const peakEl = document.getElementById("fatiguePeakBadge");
-  if (pw.peak_bucket && pw.peak_acc != null) {
-    peakEl.textContent = tr("overview.peak_badge_full", {
-      bucket: pw.peak_bucket,
-      acc: pw.peak_acc.toFixed(1),
-      misses: pw.peak_misses ?? "—",
-    });
-  } else {
-    peakEl.textContent = tr("overview.few_long_sessions");
-  }
   const fatSub = document.getElementById("fatigueSub");
   if (fatSub) {
     fatSub.textContent = pw.sessions_analyzed
