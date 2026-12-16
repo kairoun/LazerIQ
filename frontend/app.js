@@ -324,7 +324,7 @@ function showToast(msg) {
 }
 
 async function apiGet(url) {
-  const r = await fetch(url);
+  const r = await fetch(url, { cache: "no-store" });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
@@ -1454,8 +1454,11 @@ async function selectReplay(scoreId) {
 
 // ---------------- STAGE 2: LIVE MONITOR & 1-CLICK SETUP ----------------
 let liveWs = null;
+let liveWsReconnectTimer = null;
 let liveSnapshot = null;
 let seenAutoSyncSeq = null;
+let seenSyncedScoreId = null;
+let seenLatestPassId = null;
 let lastSetupCardSig = "";
 
 function renderSetupSvg(mode, percent) {
@@ -1492,21 +1495,50 @@ function renderLiveSnapshot(snap) {
   const tosu = snap.tosu || {};
   const inst = tosu.install || {};
 
-  // Auto-refresh active tab when a new score finishes syncing & replay analysis in background!
+  // Auto-refresh active tab when a new score finishes syncing or a new live pass lands!
   const seq = Number(snap.auto_sync_seq || 0);
+  const sc = snap.last_synced_score || null;
+  const latestScoreId = sc && sc.score_id ? String(sc.score_id) : null;
+  const latestPassId = (snap.recent_attempts || []).reduce(
+    (maxId, a) => (a && a.outcome === "pass" && Number(a.id) > maxId ? Number(a.id) : maxId),
+    0
+  );
+
+  let didFullAutoSync = false;
   if (seenAutoSyncSeq === null) {
     seenAutoSyncSeq = seq;
-  } else if (seq > seenAutoSyncSeq) {
-    seenAutoSyncSeq = seq;
-    const sc = snap.last_synced_score;
-    if (sc && sc.title) {
-      const urTxt = sc.ur ? `, ${sc.ur} UR` : "";
-      showToast(tr("live.autosync_toast", { title: sc.title, acc: Number(sc.acc || 0).toFixed(2), ur: urTxt }));
-    } else {
-      showToast(tr("live.autosync_generic"));
+    seenSyncedScoreId = latestScoreId;
+    seenLatestPassId = latestPassId;
+  } else {
+    const seqReset = seq < seenAutoSyncSeq;
+    const scoreChanged = Boolean(latestScoreId && latestScoreId !== seenSyncedScoreId);
+    if (seq > seenAutoSyncSeq || scoreChanged) {
+      seenAutoSyncSeq = seq;
+      if (latestScoreId) seenSyncedScoreId = latestScoreId;
+      didFullAutoSync = true;
+      if (sc && sc.title) {
+        const urTxt = sc.ur ? `, ${sc.ur} UR` : "";
+        showToast(tr("live.autosync_toast", { title: sc.title, acc: Number(sc.acc || 0).toFixed(2), ur: urTxt }));
+      } else {
+        showToast(tr("live.autosync_generic"));
+      }
+      if (state.tab !== "live") {
+        reloadCurrentTab();
+      }
+    } else if (seqReset) {
+      // Backend restarted while this browser tab stayed open — re-baseline seq without losing score tracking
+      seenAutoSyncSeq = seq;
     }
-    if (state.tab !== "live") {
-      reloadCurrentTab();
+
+    if (latestPassId < seenLatestPassId) {
+      seenLatestPassId = latestPassId;
+    } else if (latestPassId > seenLatestPassId) {
+      seenLatestPassId = latestPassId;
+      // Reflect newly passed workout/farm map immediately from live_attempts before client.realm sync completes
+      if (!didFullAutoSync) {
+        if (state.tab === "coach") loadCoachWorkout(false).catch(() => {});
+        else if (state.tab === "farm") loadFarm(false).catch(() => {});
+      }
     }
   }
 
@@ -1880,15 +1912,35 @@ async function pollLiveOnce() {
 
 function connectLiveWebSocket() {
   if (liveWs && (liveWs.readyState === WebSocket.OPEN || liveWs.readyState === WebSocket.CONNECTING)) return;
+  if (liveWsReconnectTimer) {
+    clearTimeout(liveWsReconnectTimer);
+    liveWsReconnectTimer = null;
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  liveWs = new WebSocket(`${proto}//${location.host}/ws/live`);
-  liveWs.onmessage = ev => {
+  const ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+  liveWs = ws;
+  ws.onopen = () => {
+    if (liveWsReconnectTimer) {
+      clearTimeout(liveWsReconnectTimer);
+      liveWsReconnectTimer = null;
+    }
+  };
+  ws.onmessage = ev => {
     try {
       renderLiveSnapshot(JSON.parse(ev.data));
     } catch {}
   };
-  liveWs.onclose = () => {
-    setTimeout(connectLiveWebSocket, 2500);
+  ws.onerror = () => {
+    try { ws.close(); } catch {}
+  };
+  ws.onclose = () => {
+    if (liveWs === ws) liveWs = null;
+    if (!liveWsReconnectTimer) {
+      liveWsReconnectTimer = setTimeout(() => {
+        liveWsReconnectTimer = null;
+        connectLiveWebSocket();
+      }, 2500);
+    }
   };
 }
 
@@ -3844,6 +3896,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.OsuReplayPlayer?.open(qs.get("play_score"), pms);
   }
   connectLiveWebSocket();
+  let lastFocusPollAt = 0;
+  const onReturnToTab = () => {
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now - lastFocusPollAt < 2000) return;
+    lastFocusPollAt = now;
+    connectLiveWebSocket();
+    pollLiveOnce();
+  };
+  document.addEventListener("visibilitychange", onReturnToTab);
+  window.addEventListener("focus", onReturnToTab);
   loadTrends().catch(() => {});
   if (window.LazerOnboarding && typeof window.LazerOnboarding.autoCheck === "function") {
     window.LazerOnboarding.autoCheck();
