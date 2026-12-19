@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod api;
 pub mod assets;
 pub mod autostart;
@@ -8,6 +9,8 @@ pub mod osu_geometry;
 pub mod platform_utils;
 pub mod pp_mods;
 pub mod replay_analyzer;
+pub mod replay_scene;
 pub mod settings;
 pub mod skillset_tagger;
+pub mod skin_manager;
 pub mod sync;

@@ -8,9 +8,11 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path as AxumPath, Query, Request as AxumRequest, State};
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, Path as AxumPath, Query, Request as AxumRequest, State,
+};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -21,6 +23,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::analytics;
 use crate::assets;
 use crate::autostart::AutostartManager;
 use crate::config;
@@ -31,8 +34,10 @@ use crate::platform_utils::{
     IS_WINDOWS,
 };
 use crate::replay_analyzer;
+use crate::replay_scene;
 use crate::settings::{self, Settings};
 use crate::skillset_tagger;
+use crate::skin_manager;
 use crate::sync;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +155,27 @@ impl AppState {
         i18n::get_active_language_for(&cfg)
     }
 
+    pub fn skin_context(&self) -> skin_manager::SkinContext {
+        let cfg = self.load_settings();
+        self.skin_context_for(&cfg)
+    }
+
+    pub fn skin_context_for(&self, cfg: &Settings) -> skin_manager::SkinContext {
+        let data_dir = self
+            .settings_path
+            .parent()
+            .unwrap_or_else(|| Path::new("data"));
+        skin_manager::SkinContext {
+            custom_skins_dir: data_dir.join("skins"),
+            skins_cache_path: data_dir.join("skins_cache.json"),
+            realm_path: settings::get_client_realm_path_from(cfg),
+            osu_files_dir: settings::get_osu_files_dir_from(cfg),
+            realm_bridge_bin: self.realm_bridge_bin.clone(),
+            locales_dir: self.locales_dir.clone(),
+            lang: i18n::get_active_language_for(cfg),
+        }
+    }
+
     pub fn t(&self, key: &str, args: &[(&str, &str)]) -> String {
         let lang = self.active_lang();
         let bundle = i18n::get_bundle_in(&self.locales_dir, Some(&lang));
@@ -245,13 +271,21 @@ pub fn build_router(state: AppState) -> Router {
         // Sync status
         .route("/api/sync/status", get(api_sync_status))
         .route("/api/sync", post(api_trigger_sync))
-        // Frontend boot & tab compatibility endpoints (expanded in Stages 2-5)
+        // Scores, replays, scenes & skins (Stage 3B)
+        .route("/api/scores", get(api_scores))
+        .route("/api/scores/{score_id}/replay", get(api_score_replay))
+        .route("/api/scores/{score_id}/scene", get(api_score_scene))
+        .route("/api/skins", get(api_list_skins))
+        .route(
+            "/api/skins/import",
+            post(api_import_skin).layer(DefaultBodyLimit::max(260 * 1024 * 1024)),
+        )
+        .route("/api/skins/{skin_id}/config", get(api_skin_config))
+        .route("/api/skins/{skin_id}/asset/{*asset_key}", get(api_skin_asset))
+        // Frontend boot & tab compatibility endpoints (expanded in Stages 4-5)
         .route("/api/overview", get(api_overview_stage1))
         .route("/api/trends", get(api_trends_stage1))
         .route("/api/sessions", get(api_sessions_stage1))
-        .route("/api/scores", get(api_scores_stage1))
-        .route("/api/skins", get(api_list_skins_stage1))
-        .route("/api/skins/{skin_id}/config", get(api_skin_config_stage1))
         .route("/api/coach/status", get(api_coach_status_stage1))
         .route("/api/coach/goals", get(api_coach_goals_stage1))
         .route("/api/coach/weekly", get(api_coach_weekly_stage1))
@@ -635,93 +669,6 @@ fn build_tosu_status_stub(cfg: &Settings, autostart: &AutostartManager) -> Value
     })
 }
 
-fn build_builtin_skins_list(state: &AppState, cfg: &Settings) -> Vec<Value> {
-    let mut items = vec![json!({
-        "id": "builtin",
-        "name": state.t("be.skin.builtin_name", &[]),
-        "creator": "LAZERIQ",
-        "source": "builtin",
-        "files_count": 0,
-    })];
-
-    let data_dir = state
-        .settings_path
-        .parent()
-        .unwrap_or_else(|| Path::new("data"));
-
-    // Custom skins from data/skins/ if present
-    let custom_dir = data_dir.join("skins");
-    if let Ok(entries) = fs::read_dir(&custom_dir) {
-        let mut dirs: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            if let Some(slug) = d.file_name().and_then(|n| n.to_str()) {
-                items.push(json!({
-                    "id": format!("custom:{slug}"),
-                    "name": slug,
-                    "creator": state.t("be.skin.imported_creator", &[]),
-                    "source": "custom",
-                    "files_count": 0,
-                }));
-            }
-        }
-    }
-
-    // Cached osu!lazer skins from data/skins_cache.json if matching realm_path
-    let realm_path = settings::get_client_realm_path_from(cfg);
-    let cache_path = data_dir.join("skins_cache.json");
-    if cache_path.is_file() {
-        if let Ok(txt) = fs::read_to_string(&cache_path) {
-            if let Ok(cached) = serde_json::from_str::<Value>(&txt) {
-                let cached_realm = cached
-                    .get("realm_path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if cached_realm == realm_path.to_string_lossy() {
-                    if let Some(skins) = cached.get("skins").and_then(Value::as_array) {
-                        for ls in skins {
-                            let Some(lid) = ls.get("id").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let name = ls
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or(lid);
-                            let creator = ls
-                                .get("creator")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
-                            let files_count = ls
-                                .get("filesCount")
-                                .and_then(Value::as_i64)
-                                .or_else(|| {
-                                    ls.get("files")
-                                        .and_then(Value::as_object)
-                                        .map(|m| m.len() as i64)
-                                })
-                                .unwrap_or(0);
-                            items.push(json!({
-                                "id": format!("lazer:{lid}"),
-                                "name": name,
-                                "creator": creator,
-                                "source": "lazer",
-                                "files_count": files_count,
-                            }));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    items
-}
-
 async fn api_get_settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let cfg = state.load_settings();
     let env_info = settings::validate_environment(&cfg);
@@ -767,7 +714,7 @@ async fn api_get_settings(State(state): State<AppState>) -> Result<Json<Value>, 
         "env": env_info,
         "i18n": i18n::get_locale_info_for(&cfg),
         "collections": cols,
-        "skins": build_builtin_skins_list(&state, &cfg),
+        "skins": skin_manager::list_all_skins(&state.skin_context_for(&cfg), false),
         "autostart": state.autostart.get_autostart_status(),
         "tosu": build_tosu_status_stub(&cfg, &state.autostart),
         "stats": {
@@ -877,7 +824,7 @@ fn lazer_hashed_file_path(files_dir: &Path, hash: &str) -> Option<PathBuf> {
     Some(files_dir.join(c1).join(c2).join(hash))
 }
 
-fn read_osu_preview_time_ms(osu_path: &Path) -> Option<i64> {
+pub fn read_osu_preview_time_ms(osu_path: &Path) -> Option<i64> {
     let file = fs::File::open(osu_path).ok()?;
     let reader = BufReader::new(file);
     let mut in_general = false;
@@ -1515,6 +1462,214 @@ async fn api_trigger_sync(
     Json(json!({ "started": true, "state": snap }))
 }
 
+// ---------------- SCORES, REPLAYS, SCENE & SKINS (STAGE 3B) ----------------
+
+#[derive(Debug, Deserialize)]
+struct ScoresQuery {
+    #[serde(default)]
+    collection: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default = "default_scores_sort")]
+    sort: String,
+    #[serde(default = "default_scores_limit")]
+    limit: i64,
+    #[serde(default)]
+    only_analyzed: bool,
+    #[serde(default)]
+    range_days: i64,
+    #[serde(default)]
+    date_from: Option<String>,
+    #[serde(default)]
+    date_to: Option<String>,
+}
+
+fn default_scores_sort() -> String {
+    "date".to_string()
+}
+
+fn default_scores_limit() -> i64 {
+    80
+}
+
+async fn api_scores(
+    State(state): State<AppState>,
+    Query(q): Query<ScoresQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(1..=300).contains(&q.limit) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be between 1 and 300",
+        ));
+    }
+    if !(0..=3650).contains(&q.range_days) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "range_days must be between 0 and 3650",
+        ));
+    }
+
+    let conn = state.open_db()?;
+    let query = analytics::ScoresListQuery {
+        collection: q.collection.filter(|s| !s.is_empty()),
+        search: q.search.filter(|s| !s.is_empty()),
+        sort: q.sort,
+        limit: q.limit,
+        only_analyzed: q.only_analyzed,
+        range_days: q.range_days,
+        date_from: q.date_from.filter(|s| !s.is_empty()),
+        date_to: q.date_to.filter(|s| !s.is_empty()),
+    };
+    let scores = analytics::get_scores_list(&conn, &query).map_err(ApiError::internal)?;
+    Ok(Json(json!({ "scores": scores })))
+}
+
+async fn api_score_replay(
+    State(state): State<AppState>,
+    AxumPath(score_id): AxumPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let res = analytics::get_score_replay_detail(&conn, &score_id).map_err(ApiError::internal)?;
+    match res {
+        Some(v) => Ok(Json(v)),
+        None => Err(ApiError::not_found("Score not found")),
+    }
+}
+
+async fn api_score_scene(
+    State(state): State<AppState>,
+    AxumPath(score_id): AxumPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = state.load_settings();
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let db_path = state.db_path.clone();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<Option<Value>, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        replay_scene::build_score_scene(&conn, &files_dir, &score_id)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Scene builder task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+
+    match res {
+        Some(v) => Ok(Json(v)),
+        None => Err(ApiError::not_found(
+            "Replay or beatmap file not found for this score",
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SkinsListQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+async fn api_list_skins(
+    State(state): State<AppState>,
+    Query(q): Query<SkinsListQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = state.skin_context();
+    let refresh = q.refresh;
+    let skins = tokio::task::spawn_blocking(move || skin_manager::list_all_skins(&ctx, refresh))
+        .await
+        .map_err(|e| ApiError::internal(format!("Skins list task failed: {e}")))?;
+    Ok(Json(json!({ "skins": skins })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ImportSkinQuery {
+    #[serde(default = "default_import_skin_filename")]
+    filename: String,
+}
+
+fn default_import_skin_filename() -> String {
+    "custom_skin.osk".to_string()
+}
+
+async fn api_import_skin(
+    State(state): State<AppState>,
+    Query(q): Query<ImportSkinQuery>,
+    headers: HeaderMap,
+    raw: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let fname = headers
+        .get("x-skin-filename")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            urlencoding::decode(s)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| s.to_string())
+        })
+        .unwrap_or(q.filename);
+
+    let ctx = state.skin_context();
+    let res = tokio::task::spawn_blocking(move || {
+        skin_manager::import_osk_bytes(&ctx, &fname, &raw)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Skin import task failed: {e}")))?;
+    Ok(Json(res))
+}
+
+async fn api_skin_config(
+    State(state): State<AppState>,
+    AxumPath(skin_id): AxumPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = state.skin_context();
+    let cfg = tokio::task::spawn_blocking(move || skin_manager::get_skin_config(&ctx, &skin_id))
+        .await
+        .map_err(|e| ApiError::internal(format!("Skin config task failed: {e}")))?;
+    Ok(Json(
+        serde_json::to_value(cfg).map_err(|e| ApiError::internal(e.to_string()))?,
+    ))
+}
+
+async fn api_skin_asset(
+    State(state): State<AppState>,
+    AxumPath((skin_id, asset_key)): AxumPath<(String, String)>,
+) -> Result<Response, ApiError> {
+    let ctx = state.skin_context();
+    let key_clone = asset_key.clone();
+    let path_opt = tokio::task::spawn_blocking(move || {
+        skin_manager::resolve_skin_asset_path(&ctx, &skin_id, &key_clone)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Skin asset lookup failed: {e}")))?;
+
+    let Some(p) = path_opt.filter(|p| p.exists()) else {
+        return Err(ApiError::not_found("Skin asset not found"));
+    };
+
+    let low = asset_key.to_ascii_lowercase();
+    let media = if low.ends_with(".png") {
+        "image/png"
+    } else if low.ends_with(".jpg") || low.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if low.ends_with(".wav") {
+        "audio/wav"
+    } else if low.ends_with(".ogg") {
+        "audio/ogg"
+    } else if low.ends_with(".mp3") {
+        "audio/mpeg"
+    } else {
+        "application/octet-stream"
+    };
+
+    let bytes = fs::read(&p).map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, media),
+            (header::CACHE_CONTROL, "public, max-age=604800"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 // ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
 // These lightweight endpoints let the existing frontend/ boot cleanly on top of an existing
 // SQLite database right after Stage 1 (profile header, settings modal, skin canvas preview,
@@ -1629,9 +1784,31 @@ async fn api_overview_stage1(State(state): State<AppState>) -> Result<Json<Value
     })))
 }
 
-async fn api_trends_stage1() -> Json<Value> {
+async fn api_trends_stage1(State(state): State<AppState>) -> Json<Value> {
+    let mut collections = Vec::new();
+    if let Ok(conn) = state.open_db() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT bc.collection_name AS name, COUNT(DISTINCT s.score_id) AS plays
+             FROM beatmap_collections bc
+             JOIN scores s ON s.md5 = bc.md5 AND s.source = 'local'
+             WHERE bc.collection_name LIKE '*%'
+             GROUP BY bc.collection_name
+             ORDER BY plays DESC",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok(json!({
+                    "name": r.get::<_, String>(0)?,
+                    "plays": r.get::<_, i64>(1)?,
+                }))
+            }) {
+                for r in rows.flatten() {
+                    collections.push(r);
+                }
+            }
+        }
+    }
     Json(json!({
-        "collections": [],
+        "collections": collections,
         "summary_deltas": { "plays": 0 },
         "timeline": [],
         "skillset_drift": [],
@@ -1640,44 +1817,6 @@ async fn api_trends_stage1() -> Json<Value> {
 
 async fn api_sessions_stage1() -> Json<Value> {
     Json(json!({ "sessions": [] }))
-}
-
-async fn api_scores_stage1() -> Json<Value> {
-    Json(json!({ "scores": [] }))
-}
-
-async fn api_list_skins_stage1(State(state): State<AppState>) -> Json<Value> {
-    let cfg = state.load_settings();
-    Json(json!({ "skins": build_builtin_skins_list(&state, &cfg) }))
-}
-
-async fn api_skin_config_stage1(AxumPath(skin_id): AxumPath<String>) -> Json<Value> {
-    let _ = skin_id;
-    Json(json!({
-        "id": "builtin",
-        "source": "builtin",
-        "ini": {
-            "name": "",
-            "author": "",
-            "cursor_expand": true,
-            "cursor_centre": true,
-            "hitcircle_overlay_above_number": true,
-            "hitcircle_prefix": "default",
-            "hitcircle_overlap": -2,
-            "combo_colors": [
-                [232, 102, 160],
-                [94, 169, 230],
-                [130, 196, 76],
-                [222, 178, 76]
-            ],
-            "slider_border": [255, 255, 255],
-            "slider_track_override": Value::Null,
-            "allow_slider_ball_tint": false,
-        },
-        "assets": {},
-        "digits": {},
-        "hitsounds": {},
-    }))
 }
 
 async fn api_coach_status_stage1() -> Json<Value> {
