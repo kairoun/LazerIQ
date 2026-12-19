@@ -282,10 +282,12 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/skins/{skin_id}/config", get(api_skin_config))
         .route("/api/skins/{skin_id}/asset/{*asset_key}", get(api_skin_asset))
-        // Frontend boot & tab compatibility endpoints (expanded in Stages 4-5)
-        .route("/api/overview", get(api_overview_stage1))
-        .route("/api/trends", get(api_trends_stage1))
-        .route("/api/sessions", get(api_sessions_stage1))
+        // Analytics: overview, trends & sessions (Stage 4A)
+        .route("/api/overview", get(api_overview))
+        .route("/api/trends", get(api_trends))
+        .route("/api/sessions", get(api_sessions))
+        .route("/api/sessions/{session_id}", get(api_session_detail))
+        // Frontend boot & tab compatibility endpoints (expanded in Stages 4B-5)
         .route("/api/coach/status", get(api_coach_status_stage1))
         .route("/api/coach/goals", get(api_coach_goals_stage1))
         .route("/api/coach/weekly", get(api_coach_weekly_stage1))
@@ -1670,154 +1672,158 @@ async fn api_skin_asset(
         .into_response())
 }
 
-// ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
-// These lightweight endpoints let the existing frontend/ boot cleanly on top of an existing
-// SQLite database right after Stage 1 (profile header, settings modal, skin canvas preview,
-// language switching), and will be replaced by full engines in Stages 2-5.
+// ---------------- ANALYTICS: OVERVIEW, TRENDS & SESSIONS (STAGE 4A) ----------------
 
-async fn api_overview_stage1(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let conn = state.open_db()?;
-
-    let profile: Option<Value> = conn
-        .query_row(
-            "SELECT id, fetched_at, username, user_id, country_code, pp, global_rank, country_rank,
-                    peak_rank, hit_accuracy, play_count, play_hours, max_combo, raw_json
-             FROM profile_snapshots ORDER BY id DESC LIMIT 1",
-            [],
-            |r| {
-                let raw_str: String = r.get::<_, Option<String>>(13)?.unwrap_or_default();
-                let extra: Value = serde_json::from_str(&raw_str).unwrap_or_else(|_| json!({}));
-                Ok(json!({
-                    "id": r.get::<_, i64>(0)?,
-                    "fetched_at": r.get::<_, String>(1)?,
-                    "username": r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    "user_id": r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                    "country_code": r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                    "pp": r.get::<_, Option<f64>>(5)?.unwrap_or(0.0),
-                    "global_rank": r.get::<_, Option<i64>>(6)?.unwrap_or(0),
-                    "country_rank": r.get::<_, Option<i64>>(7)?.unwrap_or(0),
-                    "peak_rank": r.get::<_, Option<i64>>(8)?.unwrap_or(0),
-                    "hit_accuracy": r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
-                    "play_count": r.get::<_, Option<i64>>(10)?.unwrap_or(0),
-                    "play_hours": r.get::<_, Option<f64>>(11)?.unwrap_or(0.0),
-                    "max_combo": r.get::<_, Option<i64>>(12)?.unwrap_or(0),
-                    "raw_json": raw_str,
-                    "extra": extra,
-                }))
-            },
-        )
-        .optional()
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-
-    let beatmaps: i64 = conn
-        .query_row("SELECT COUNT(*) FROM beatmaps", [], |r| r.get(0))
-        .unwrap_or(0);
-    let coach_collections: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM collections WHERE is_coach_tag = 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    let local_scores: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM scores WHERE source = 'local'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    let analyzed_replays: i64 = conn
-        .query_row("SELECT COUNT(*) FROM replay_analysis", [], |r| r.get(0))
-        .unwrap_or(0);
-    let sessions: i64 = conn
-        .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
-        .unwrap_or(0);
-    let max_date: Option<String> = conn
-        .query_row(
-            "SELECT MAX(date_utc) FROM scores WHERE source = 'local'",
-            [],
-            |r| r.get(0),
-        )
-        .ok()
-        .flatten();
-
-    let ref_iso = max_date.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-    let end_day = ref_iso.get(..10).unwrap_or("1970-01-01");
-
-    Ok(Json(json!({
-        "profile": profile,
-        "totals": {
-            "beatmaps": beatmaps,
-            "coach_collections": coach_collections,
-            "local_scores": local_scores,
-            "analyzed_replays": analyzed_replays,
-            "sessions": sessions,
-        },
-        "reference_date": ref_iso,
-        "range_scores": local_scores,
-        "window": {
-            "start": "1970-01-01",
-            "end": end_day,
-            "form_label": state.t("be.analytics.form_21d", &[]),
-        },
-        "form": [],
-        "neglected": [],
-        "error_anatomy": {
-            "analyzed_count": analyzed_replays,
-            "aim_misses": 0,
-            "tap_misses": 0,
-            "slider_breaks": 0,
-            "subtypes": {},
-        },
-        "fatigue_curve": [],
-        "peak_window": {
-            "warmup_end": 15,
-            "peak_end": 55,
-            "scale_max": 90,
-            "source": "fallback",
-            "sessions_analyzed": 0,
-            "peak_bucket": Value::Null,
-            "peak_acc": Value::Null,
-            "peak_misses": Value::Null,
-            "reason": state.t("be.analytics.fatigue_fallback", &[]),
-        },
-    })))
+#[derive(Debug, Deserialize)]
+struct OverviewQuery {
+    #[serde(default = "default_overview_range_days")]
+    range_days: i64,
+    #[serde(default)]
+    date_from: Option<String>,
+    #[serde(default)]
+    date_to: Option<String>,
 }
 
-async fn api_trends_stage1(State(state): State<AppState>) -> Json<Value> {
-    let mut collections = Vec::new();
-    if let Ok(conn) = state.open_db() {
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT bc.collection_name AS name, COUNT(DISTINCT s.score_id) AS plays
-             FROM beatmap_collections bc
-             JOIN scores s ON s.md5 = bc.md5 AND s.source = 'local'
-             WHERE bc.collection_name LIKE '*%'
-             GROUP BY bc.collection_name
-             ORDER BY plays DESC",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |r| {
-                Ok(json!({
-                    "name": r.get::<_, String>(0)?,
-                    "plays": r.get::<_, i64>(1)?,
-                }))
-            }) {
-                for r in rows.flatten() {
-                    collections.push(r);
-                }
-            }
-        }
+fn default_overview_range_days() -> i64 {
+    90
+}
+
+async fn api_overview(
+    State(state): State<AppState>,
+    Query(q): Query<OverviewQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(0..=3650).contains(&q.range_days) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "range_days must be between 0 and 3650",
+        ));
     }
-    Json(json!({
-        "collections": collections,
-        "summary_deltas": { "plays": 0 },
-        "timeline": [],
-        "skillset_drift": [],
-    }))
+    let conn = state.open_db()?;
+    let lang = state.active_lang();
+    let tr = analytics::AnalyticsI18n {
+        locales_dir: &state.locales_dir,
+        lang: &lang,
+    };
+    let res = analytics::get_overview(
+        &conn,
+        q.range_days,
+        q.date_from.as_deref().filter(|s| !s.is_empty()),
+        q.date_to.as_deref().filter(|s| !s.is_empty()),
+        &tr,
+    )
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
 }
 
-async fn api_sessions_stage1() -> Json<Value> {
-    Json(json!({ "sessions": [] }))
+#[derive(Debug, Deserialize)]
+struct TrendsQuery {
+    #[serde(default = "default_trends_range_days")]
+    range_days: i64,
+    #[serde(default = "default_trends_group_by")]
+    group_by: String,
+    #[serde(default)]
+    collection: Option<String>,
+    #[serde(default)]
+    date_from: Option<String>,
+    #[serde(default)]
+    date_to: Option<String>,
 }
+
+fn default_trends_range_days() -> i64 {
+    180
+}
+
+fn default_trends_group_by() -> String {
+    "week".to_string()
+}
+
+async fn api_trends(
+    State(state): State<AppState>,
+    Query(q): Query<TrendsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(0..=3650).contains(&q.range_days) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "range_days must be between 0 and 3650",
+        ));
+    }
+    if !matches!(q.group_by.as_str(), "day" | "week" | "month") {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "group_by must be one of: day, week, month",
+        ));
+    }
+    let conn = state.open_db()?;
+    let res = analytics::get_trends(
+        &conn,
+        q.range_days,
+        &q.group_by,
+        q.collection.as_deref().filter(|s| !s.is_empty()),
+        q.date_from.as_deref().filter(|s| !s.is_empty()),
+        q.date_to.as_deref().filter(|s| !s.is_empty()),
+    )
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct SessionsQuery {
+    #[serde(default = "default_sessions_limit")]
+    limit: i64,
+    #[serde(default)]
+    range_days: i64,
+    #[serde(default)]
+    date_from: Option<String>,
+    #[serde(default)]
+    date_to: Option<String>,
+}
+
+fn default_sessions_limit() -> i64 {
+    80
+}
+
+async fn api_sessions(
+    State(state): State<AppState>,
+    Query(q): Query<SessionsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(1..=500).contains(&q.limit) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "limit must be between 1 and 500",
+        ));
+    }
+    if !(0..=3650).contains(&q.range_days) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "range_days must be between 0 and 3650",
+        ));
+    }
+    let conn = state.open_db()?;
+    let sessions = analytics::get_sessions_list(
+        &conn,
+        q.limit,
+        q.range_days,
+        q.date_from.as_deref().filter(|s| !s.is_empty()),
+        q.date_to.as_deref().filter(|s| !s.is_empty()),
+    )
+    .map_err(ApiError::internal)?;
+    Ok(Json(json!({ "sessions": sessions })))
+}
+
+async fn api_session_detail(
+    State(state): State<AppState>,
+    AxumPath(session_id): AxumPath<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let res = analytics::get_session_detail(&conn, session_id).map_err(ApiError::internal)?;
+    match res {
+        Some(v) => Ok(Json(v)),
+        None => Err(ApiError::not_found("Session not found")),
+    }
+}
+
+// ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
+// Remaining lightweight stubs for Coach (4B), Farm (4C), and Live/tosu (5).
 
 async fn api_coach_status_stage1() -> Json<Value> {
     Json(json!({
