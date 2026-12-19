@@ -1,0 +1,333 @@
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub const IS_WINDOWS: bool = cfg!(target_os = "windows");
+
+pub const NON_LAZER_LINUX_TOKENS: &[&str] = &[
+    "osu-coach",
+    "lazeriq",
+    "realmbridge",
+    "wine",
+    "winello",
+    "stable",
+    "osu!.exe",
+    "start.exe",
+    "osu-handler",
+    "proton",
+    "lutris",
+    "bottles",
+];
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+pub fn home_dir() -> PathBuf {
+    if let Some(h) = env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(h);
+    }
+    if let Some(up) = env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return PathBuf::from(up);
+    }
+    if let (Some(drive), Some(path)) = (env::var_os("HOMEDRIVE"), env::var_os("HOMEPATH")) {
+        let mut p = PathBuf::from(drive);
+        p.push(path);
+        return p;
+    }
+    PathBuf::from(".")
+}
+
+pub fn expand_tilde(raw: &str) -> PathBuf {
+    if raw == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home_dir().join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+pub fn expand_tilde_str(raw: &str) -> String {
+    if raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") {
+        return expand_tilde(raw).to_string_lossy().into_owned();
+    }
+    raw.to_string()
+}
+
+pub fn configure_hidden_command(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn configure_detached_command(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS | CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+}
+
+/// Pure helper for stripping AppImage / bundled runtime variables from an environment map.
+pub fn clean_env_map(
+    mut env_map: HashMap<String, String>,
+    is_windows: bool,
+    extra_env: Option<&HashMap<String, String>>,
+) -> HashMap<String, String> {
+    let appdir = env_map.get("APPDIR").cloned().unwrap_or_default();
+    for key in [
+        "APPIMAGE",
+        "APPDIR",
+        "ARGV0",
+        "OWD",
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONDONTWRITEBYTECODE",
+    ] {
+        env_map.remove(key);
+    }
+    if !is_windows && !appdir.is_empty() {
+        if let Some(ld) = env_map.get("LD_LIBRARY_PATH").cloned() {
+            let kept: Vec<&str> = ld
+                .split(':')
+                .filter(|p| !p.is_empty() && !p.starts_with(&appdir))
+                .collect();
+            if kept.is_empty() {
+                env_map.remove("LD_LIBRARY_PATH");
+            } else {
+                env_map.insert("LD_LIBRARY_PATH".to_string(), kept.join(":"));
+            }
+        }
+    }
+    if let Some(extra) = extra_env {
+        for (k, v) in extra {
+            env_map.insert(k.clone(), v.clone());
+        }
+    }
+    env_map
+}
+
+/// Strip bundled AppImage/runtime variables before launching external binaries.
+pub fn clean_subprocess_env(extra_env: Option<&HashMap<String, String>>) -> HashMap<String, String> {
+    let current: HashMap<String, String> = env::vars().collect();
+    clean_env_map(current, IS_WINDOWS, extra_env)
+}
+
+/// Copy a file even if another process (e.g. osu!lazer on Windows) holds it open with shared read/write/delete access.
+pub fn copy_file_share_read(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(not(windows))]
+    {
+        fs::copy(src, dst)?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_ALL: u32 = 0x0000_0001 | 0x0000_0002 | 0x0000_0004;
+        match fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_ALL)
+            .open(src)
+        {
+            Ok(mut reader) => {
+                let mut writer = fs::File::create(dst)?;
+                io::copy(&mut reader, &mut writer)?;
+                Ok(())
+            }
+            Err(_) => {
+                fs::copy(src, dst)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Safely detect whether osu!lazer is currently running (Linux `/proc` or Windows PowerShell / `tasklist`).
+pub fn is_osu_lazer_running() -> bool {
+    if IS_WINDOWS {
+        if let Some(ps) = which::which("powershell")
+            .ok()
+            .or_else(|| which::which("pwsh").ok())
+        {
+            let mut cmd = Command::new(ps);
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-Process -Name 'osu!' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Path) -join \"`n\"",
+            ]);
+            configure_hidden_command(&mut cmd);
+            if let Ok(out) = cmd.output() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let paths: Vec<String> = stdout
+                    .lines()
+                    .map(|ln| ln.trim().to_lowercase())
+                    .filter(|ln| !ln.is_empty())
+                    .collect();
+                if !paths.is_empty() {
+                    return paths.iter().any(|p| p.contains("lazer"));
+                }
+            }
+        }
+
+        let mut cmd = Command::new("tasklist");
+        cmd.args(["/FI", "IMAGENAME eq osu!.exe", "/FO", "CSV", "/NH"]);
+        configure_hidden_command(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            return stdout.contains("osu!.exe");
+        }
+        return false;
+    }
+
+    let proc_root = Path::new("/proc");
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let Some(name_str) = fname.to_str() else {
+            continue;
+        };
+        if !name_str.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(raw) = fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        let cmd_text: String = raw
+            .into_iter()
+            .map(|b| if b == 0 { b' ' } else { b })
+            .collect::<Vec<u8>>()
+            .as_slice()
+            .iter()
+            .map(|&b| b as char)
+            .collect::<String>()
+            .to_lowercase();
+
+        if NON_LAZER_LINUX_TOKENS.iter().any(|bad| cmd_text.contains(bad)) {
+            continue;
+        }
+        if cmd_text.contains("osu.appimage")
+            || cmd_text.contains("osu-lazer")
+            || cmd_text.contains("/osu!")
+            || cmd_text.trim_start().starts_with("osu!")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Open URL or local URI/file in the user's default browser / OS Shell handler cleanly.
+pub fn open_url_in_browser(url: &str) {
+    if IS_WINDOWS {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_hidden_command(&mut cmd);
+        let _ = cmd.spawn();
+        return;
+    }
+
+    if let Ok(xdg) = which::which("xdg-open") {
+        let mut cmd = Command::new(xdg);
+        cmd.arg(url)
+            .env_clear()
+            .envs(clean_subprocess_env(None))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_detached_command(&mut cmd);
+        let _ = cmd.spawn();
+    }
+}
+
+/// Open a URI or file with the native Windows Shell (`ShellExecuteW`) or cross-platform fallback.
+pub fn shell_open_target(target: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let op: Vec<u16> = std::ffi::OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = std::ffi::OsStr::new(target)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `op` and `file` are valid NUL-terminated UTF-16 buffers outliving the call.
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if rc as isize <= 32 {
+            return Err(io::Error::other(format!("ShellExecuteW failed with code {}", rc as isize)));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        open_url_in_browser(target);
+        Ok(())
+    }
+}
+
+/// Terminate a local process cleanly across Linux and Windows.
+pub fn terminate_pid(pid: u32, force: bool) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T"]);
+        if force {
+            cmd.arg("/F");
+        }
+        configure_hidden_command(&mut cmd);
+        cmd.output().map(|o| o.status.success()).unwrap_or(false)
+    }
+    #[cfg(unix)]
+    {
+        let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: Sending SIGTERM/SIGKILL to a non-zero PID via POSIX kill(2).
+        let rc = unsafe { libc::kill(pid as i32, sig) };
+        if rc == 0 {
+            return true;
+        }
+        io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+}
