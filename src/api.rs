@@ -31,6 +31,8 @@ use crate::platform_utils::{
     IS_WINDOWS,
 };
 use crate::settings::{self, Settings};
+use crate::skillset_tagger;
+use crate::sync;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncState {
@@ -60,6 +62,7 @@ pub struct AppState {
     pub locales_dir: PathBuf,
     pub settings_path: PathBuf,
     pub db_path: PathBuf,
+    pub realm_bridge_bin: PathBuf,
     pub app_version: String,
     pub autostart: AutostartManager,
     pub sync_state: Arc<Mutex<SyncState>>,
@@ -74,6 +77,7 @@ impl AppState {
         let locales_dir = project_root.join("locales");
         let settings_path = settings::default_settings_path();
         let db_path = settings::default_db_path();
+        let realm_bridge_bin = config::resolve_realm_bridge(&project_root);
         let app_version = config::read_app_version(&project_root);
         let autostart = AutostartManager::default();
         Self {
@@ -82,6 +86,7 @@ impl AppState {
             locales_dir,
             settings_path,
             db_path,
+            realm_bridge_bin,
             app_version,
             autostart,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
@@ -96,6 +101,7 @@ impl AppState {
         let locales_dir = project_root.join("locales");
         let settings_path = data_dir.join("settings.json");
         let db_path = data_dir.join("osu_coach.db");
+        let realm_bridge_bin = config::resolve_realm_bridge(&project_root);
         let app_version = config::read_app_version(&project_root);
         let mut autostart = AutostartManager::default();
         autostart.xdg_autostart_dir = data_dir.join("xdg_autostart");
@@ -109,6 +115,7 @@ impl AppState {
             locales_dir,
             settings_path,
             db_path,
+            realm_bridge_bin,
             app_version,
             autostart,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
@@ -205,6 +212,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/settings/reset", post(api_reset_settings))
         .route("/api/settings/autodetect", post(api_autodetect_paths))
         .route("/api/settings/check-profile", post(api_check_profile))
+        .route("/api/maintenance/tag-skillsets", post(api_tag_skillsets))
         // Onboarding & mascot
         .route("/api/onboarding/status", get(api_onboarding_status))
         .route("/api/onboarding/complete", post(api_onboarding_complete))
@@ -777,6 +785,15 @@ async fn api_put_settings(
         i18n::invalidate_cache();
     }
 
+    let mut rebuilt_sessions: Value = Value::Null;
+    if before.live.session_gap_minutes != updated.live.session_gap_minutes {
+        if let Ok(conn) = state.open_db() {
+            if let Ok(cnt) = sync::rebuild_sessions(&conn, updated.live.session_gap_minutes) {
+                rebuilt_sessions = json!(cnt);
+            }
+        }
+    }
+
     let workout_filters_changed = before.workout.ar_min != updated.workout.ar_min
         || before.workout.ar_max != updated.workout.ar_max
         || before.workout.cs_min != updated.workout.cs_min
@@ -804,7 +821,7 @@ async fn api_put_settings(
         "env": settings::validate_environment(&updated),
         "i18n": i18n::get_locale_info_for(&updated),
         "language_changed": language_changed,
-        "rebuilt_sessions": Value::Null,
+        "rebuilt_sessions": rebuilt_sessions,
         "workout_filters_changed": workout_filters_changed,
         "restart_recommended": port_changed || tosu_port_changed,
     }))
@@ -1267,16 +1284,164 @@ async fn api_open_beatmap_in_game(
     })))
 }
 
-// ---------------- SYNC STATUS ----------------
+// ---------------- SYNC & MAINTENANCE ----------------
+
+#[derive(Debug, Deserialize)]
+struct TagSkillsetsRequest {
+    #[serde(default)]
+    overwrite: bool,
+}
+
+async fn api_tag_skillsets(
+    State(state): State<AppState>,
+    Json(req): Json<TagSkillsetsRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = state.load_settings();
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let lang = state.active_lang();
+    let db_path = state.db_path.clone();
+    let overwrite = req.overwrite;
+
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        skillset_tagger::tag_beatmaps_locally(&conn, &files_dir, Some(&lang), overwrite)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Tagger task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncQuery {
+    #[serde(default = "default_true")]
+    fetch_online: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn run_sync_job(state: AppState, fetch_online: bool) {
+    {
+        let mut st = state.sync_state.lock();
+        st.stage = "syncing_realm".to_string();
+    }
+
+    let cfg = state.load_settings();
+    let realm_path = settings::get_client_realm_path_from(&cfg);
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let lang = state.active_lang();
+
+    let res = sync::sync_from_realm(
+        &state.db_path,
+        &state.realm_bridge_bin,
+        &realm_path,
+        &files_dir,
+        cfg.profile.user_id,
+        cfg.profile.online_sync,
+        Some(fetch_online),
+        cfg.live.session_gap_minutes,
+        Some(&lang),
+    )
+    .await;
+
+    let mut st = state.sync_state.lock();
+    match res {
+        Ok(sync_res) => {
+            // Replay analysis will be plugged in at Stage 3
+            let rep_res = json!({ "analyzed": 0, "skipped": 0 });
+            st.last_result = Some(json!({
+                "sync": sync_res,
+                "replays": rep_res,
+            }));
+            st.error = None;
+        }
+        Err(err) => {
+            st.error = Some(err);
+        }
+    }
+    st.running = false;
+    st.stage = "idle".to_string();
+    st.last_run = Some(chrono::Utc::now().to_rfc3339());
+}
+
+pub fn maybe_start_upgrade_autosync(state: &AppState) {
+    if !state.allow_process_exit || env::var_os("PYTEST_CURRENT_TEST").is_some() {
+        return;
+    }
+    let cfg = state.load_settings();
+    let realm_path = settings::get_client_realm_path_from(&cfg);
+    if !realm_path.exists() {
+        return;
+    }
+    let Ok(conn) = state.open_db() else {
+        return;
+    };
+    let bm_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM beatmaps", [], |r| r.get(0))
+        .unwrap_or(0);
+    let ranked_cnt: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM beatmaps WHERE status IN (1, 2)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let tag_cnt: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM collections WHERE is_coach_tag = 1 AND LOWER(name) NOT LIKE '*coach/%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let needs_sync =
+        bm_cnt == 0 || (bm_cnt > 0 && ranked_cnt == 0) || (bm_cnt > 0 && tag_cnt == 0);
+    if needs_sync {
+        let mut st = state.sync_state.lock();
+        if !st.running {
+            st.running = true;
+            st.stage = "starting".to_string();
+            st.error = None;
+            drop(st);
+            let bg_state = state.clone();
+            tokio::spawn(async move {
+                run_sync_job(bg_state, false).await;
+            });
+        }
+    }
+}
 
 async fn api_sync_status(State(state): State<AppState>) -> Json<Value> {
     let st = state.sync_state.lock().clone();
     Json(serde_json::to_value(st).unwrap_or_else(|_| json!({})))
 }
 
-async fn api_trigger_sync(State(state): State<AppState>) -> Json<Value> {
-    let st = state.sync_state.lock().clone();
-    Json(json!({ "started": false, "state": st }))
+async fn api_trigger_sync(
+    State(state): State<AppState>,
+    Query(q): Query<SyncQuery>,
+) -> Json<Value> {
+    let mut st = state.sync_state.lock();
+    if st.running {
+        return Json(json!({ "started": false, "state": st.clone() }));
+    }
+    st.running = true;
+    st.stage = "starting".to_string();
+    st.error = None;
+    let snap = st.clone();
+    drop(st);
+
+    let bg_state = state.clone();
+    let fetch_online = q.fetch_online;
+    tokio::spawn(async move {
+        run_sync_job(bg_state, fetch_online).await;
+    });
+
+    Json(json!({ "started": true, "state": snap }))
 }
 
 // ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------

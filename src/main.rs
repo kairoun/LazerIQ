@@ -72,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cfg = state.load_settings();
     let _ = state.autostart.sync_autostart_path_with(None, cfg.service.web_port);
+    lazeriq::api::maybe_start_upgrade_autosync(&state);
 
     let host = cli.host.unwrap_or_else(config::default_host);
     let port = cli.port.unwrap_or(cfg.service.web_port);

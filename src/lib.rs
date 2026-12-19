@@ -5,4 +5,7 @@ pub mod config;
 pub mod db;
 pub mod i18n;
 pub mod platform_utils;
+pub mod pp_mods;
 pub mod settings;
+pub mod skillset_tagger;
+pub mod sync;
