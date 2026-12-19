@@ -30,6 +30,7 @@ use crate::platform_utils::{
     clean_subprocess_env, configure_detached_command, is_osu_lazer_running, shell_open_target,
     IS_WINDOWS,
 };
+use crate::replay_analyzer;
 use crate::settings::{self, Settings};
 use crate::skillset_tagger;
 use crate::sync;
@@ -213,6 +214,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/settings/autodetect", post(api_autodetect_paths))
         .route("/api/settings/check-profile", post(api_check_profile))
         .route("/api/maintenance/tag-skillsets", post(api_tag_skillsets))
+        .route(
+            "/api/maintenance/reanalyze-replays",
+            post(api_reanalyze_replays),
+        )
         // Onboarding & mascot
         .route("/api/onboarding/status", get(api_onboarding_status))
         .route("/api/onboarding/complete", post(api_onboarding_complete))
@@ -1315,6 +1320,33 @@ async fn api_tag_skillsets(
     Ok(Json(res))
 }
 
+async fn api_reanalyze_replays(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let cfg = state.load_settings();
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let gap_min = cfg.live.session_gap_minutes;
+    let db_path = state.db_path.clone();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM replay_analysis", [])
+            .map_err(|e| e.to_string())?;
+        let rep_res = replay_analyzer::analyze_pending_replays(&conn, &files_dir, None)
+            .map_err(|e| e.to_string())?;
+        let sess_cnt = sync::rebuild_sessions(&conn, gap_min).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "ok": true,
+            "replays": rep_res,
+            "sessions_rebuilt": sess_cnt,
+        }))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Reanalyze task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+
+    Ok(Json(res))
+}
+
 #[derive(Debug, Deserialize)]
 struct SyncQuery {
     #[serde(default = "default_true")]
@@ -1336,7 +1368,7 @@ async fn run_sync_job(state: AppState, fetch_online: bool) {
     let files_dir = settings::get_osu_files_dir_from(&cfg);
     let lang = state.active_lang();
 
-    let res = sync::sync_from_realm(
+    let sync_result = sync::sync_from_realm(
         &state.db_path,
         &state.realm_bridge_bin,
         &realm_path,
@@ -1349,24 +1381,63 @@ async fn run_sync_job(state: AppState, fetch_online: bool) {
     )
     .await;
 
-    let mut st = state.sync_state.lock();
-    match res {
-        Ok(sync_res) => {
-            // Replay analysis will be plugged in at Stage 3
-            let rep_res = json!({ "analyzed": 0, "skipped": 0 });
-            st.last_result = Some(json!({
-                "sync": sync_res,
-                "replays": rep_res,
-            }));
-            st.error = None;
+    match sync_result {
+        Ok(mut sync_res) => {
+            {
+                let mut st = state.sync_state.lock();
+                st.stage = "analyzing_replays".to_string();
+            }
+            let db_path = state.db_path.clone();
+            let files_dir_rep = files_dir.clone();
+            let gap_min = cfg.live.session_gap_minutes;
+            let state_for_stage = state.clone();
+
+            let post_res = tokio::task::spawn_blocking(move || -> Result<(Value, usize), String> {
+                let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+                let rep_res =
+                    replay_analyzer::analyze_pending_replays(&conn, &files_dir_rep, None)
+                        .map_err(|e| e.to_string())?;
+                {
+                    let mut st = state_for_stage.sync_state.lock();
+                    st.stage = "rebuilding_sessions".to_string();
+                }
+                let sess_cnt =
+                    sync::rebuild_sessions(&conn, gap_min).map_err(|e| e.to_string())?;
+                Ok((rep_res, sess_cnt))
+            })
+            .await;
+
+            let mut st = state.sync_state.lock();
+            match post_res {
+                Ok(Ok((rep_res, sess_cnt))) => {
+                    if let Some(obj) = sync_res.as_object_mut() {
+                        obj.insert("sessions_rebuilt".to_string(), json!(sess_cnt));
+                    }
+                    st.last_result = Some(json!({
+                        "sync": sync_res,
+                        "replays": rep_res,
+                    }));
+                    st.error = None;
+                }
+                Ok(Err(err)) => {
+                    st.error = Some(err);
+                }
+                Err(err) => {
+                    st.error = Some(format!("Replay analysis task panicked: {err}"));
+                }
+            }
+            st.running = false;
+            st.stage = "idle".to_string();
+            st.last_run = Some(chrono::Utc::now().to_rfc3339());
         }
         Err(err) => {
+            let mut st = state.sync_state.lock();
             st.error = Some(err);
+            st.running = false;
+            st.stage = "idle".to_string();
+            st.last_run = Some(chrono::Utc::now().to_rfc3339());
         }
     }
-    st.running = false;
-    st.stage = "idle".to_string();
-    st.last_run = Some(chrono::Utc::now().to_rfc3339());
 }
 
 pub fn maybe_start_upgrade_autosync(state: &AppState) {
