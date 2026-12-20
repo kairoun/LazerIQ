@@ -1,24 +1,20 @@
 # Rust
 /target/
 
-# Python
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-*.egg-info/
-
 # .NET build outputs
 realm_bridge/bin/
 realm_bridge/obj/
-packaging/windows_launcher/bin/
-packaging/windows_launcher/obj/
 
 # Local user data, DB, settings, caches, and downloaded binaries
 data/
 bin/
 build/
 dist/
+
+# Legacy local Python caches (if left over from older versions)
+.venv/
+.pytest_cache/
+__pycache__/
 
 # OS / editor artifacts
 .DS_Store

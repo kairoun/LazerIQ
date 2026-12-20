@@ -119,7 +119,7 @@ chmod +x LAZERIQ-*-x86_64.AppImage
 ./LAZERIQ-*-x86_64.AppImage
 ```
 
-- **Из исходников** (Python 3.11+, .NET SDK 10):
+- **Из исходников** (Rust 1.80+, .NET SDK 10):
 
 ```bash
 git clone https://github.com/kairoun/LazerIQ.git
