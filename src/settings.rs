@@ -396,6 +396,77 @@ pub fn parse_launcher_command_for_platform(
     (extra_env, argv, resolved)
 }
 
+const SHELL_OR_WRAPPER_BINS: &[&str] = &[
+    "sh", "bash", "dash", "zsh", "fish", "ash", "ksh", "env",
+];
+
+fn is_shell_or_wrapper(path_str: &str) -> bool {
+    let base = Path::new(path_str)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    SHELL_OR_WRAPPER_BINS.contains(&base.as_str())
+}
+
+/// Extract the real osu!lazer executable/script from a Linux `/proc/<pid>/cmdline` argv slice,
+/// never returning a shell interpreter like `/bin/sh` or `/usr/bin/env`.
+pub fn extract_launcher_from_proc_parts(
+    parts: &[String],
+    appimage_env: Option<&str>,
+) -> Option<String> {
+    if parts.is_empty() {
+        return None;
+    }
+    let joined = parts.join(" ").to_lowercase();
+    if NON_LAZER_LINUX_TOKENS.iter().any(|bad| joined.contains(bad)) {
+        return None;
+    }
+    let base0 = Path::new(&parts[0])
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let looks_like_lazer = joined.contains("osu.appimage")
+        || joined.contains("osu-lazer")
+        || joined.contains("/osu!")
+        || base0 == "osu!"
+        || base0 == "osu-lazer";
+    if !looks_like_lazer {
+        return None;
+    }
+
+    if let Some(ap) = appimage_env.map(str::trim).filter(|s| !s.is_empty()) {
+        if Path::new(ap).is_file() {
+            return Some(ap.to_string());
+        }
+    }
+
+    // If process was spawned via a shebang/wrapper (e.g. `/bin/sh /usr/bin/osu-lazer` or `/usr/bin/env ... /opt/osu-lazer/osu.AppImage`),
+    // inspect arguments to extract the real osu!lazer script/binary instead of returning `/bin/sh`.
+    if is_shell_or_wrapper(&parts[0]) {
+        for arg in &parts[1..] {
+            if arg.starts_with('-') || arg.contains('=') || arg.contains("/tmp/.mount_") {
+                continue;
+            }
+            let low = arg.to_lowercase();
+            let is_lazer_arg = low.contains("osu-lazer")
+                || low.contains("osu.appimage")
+                || low.ends_with("/osu!");
+            if is_lazer_arg && Path::new(arg).is_file() {
+                return Some(arg.clone());
+            }
+        }
+        return None;
+    }
+
+    let cand = &parts[0];
+    if Path::new(cand).is_file() && !cand.contains("/tmp/.mount_") {
+        return Some(cand.clone());
+    }
+    None
+}
+
 fn detect_launcher_from_proc() -> Option<String> {
     let entries = fs::read_dir("/proc").ok()?;
     for entry in entries.flatten() {
@@ -420,35 +491,15 @@ fn detect_launcher_from_proc() -> Option<String> {
         if parts.is_empty() {
             continue;
         }
-        let joined = parts.join(" ").to_lowercase();
-        if NON_LAZER_LINUX_TOKENS.iter().any(|bad| joined.contains(bad)) {
-            continue;
-        }
-        let base0 = Path::new(&parts[0])
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-        if joined.contains("osu.appimage")
-            || joined.contains("osu-lazer")
-            || joined.contains("/osu!")
-            || base0 == "osu!"
-            || base0 == "osu-lazer"
-        {
-            if let Ok(env_bytes) = fs::read(entry.path().join("environ")) {
-                for item in env_bytes.split(|&b| b == 0) {
-                    if let Some(rest) = item.strip_prefix(b"APPIMAGE=") {
-                        let ap = String::from_utf8_lossy(rest).trim().to_string();
-                        if !ap.is_empty() && Path::new(&ap).is_file() {
-                            return Some(ap);
-                        }
-                    }
-                }
-            }
-            let cand = &parts[0];
-            if Path::new(cand).is_file() && !cand.contains("/tmp/.mount_") {
-                return Some(cand.clone());
-            }
+        let appimage_env = fs::read(entry.path().join("environ")).ok().and_then(|env_bytes| {
+            env_bytes.split(|&b| b == 0).find_map(|item| {
+                item.strip_prefix(b"APPIMAGE=")
+                    .map(|rest| String::from_utf8_lossy(rest).trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+        });
+        if let Some(found) = extract_launcher_from_proc_parts(&parts, appimage_env.as_deref()) {
+            return Some(found);
         }
     }
     None

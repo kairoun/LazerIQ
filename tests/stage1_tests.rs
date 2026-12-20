@@ -268,6 +268,48 @@ fn test_parse_launcher_command_env_vars_and_appimage_env_cleanup() {
 }
 
 #[test]
+fn test_extract_launcher_from_proc_skips_shell_wrappers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wrapper = tmp.path().join("osu-lazer");
+    let appimg = tmp.path().join("osu.AppImage");
+    fs::write(&wrapper, "#!/bin/sh\n").unwrap();
+    fs::write(&appimg, "").unwrap();
+
+    // 1. `/bin/sh /path/to/osu-lazer` must return `/path/to/osu-lazer`, NEVER `/bin/sh`!
+    let p1 = vec!["/bin/sh".to_string(), wrapper.to_string_lossy().into_owned()];
+    assert_eq!(
+        settings::extract_launcher_from_proc_parts(&p1, None),
+        Some(wrapper.to_string_lossy().into_owned())
+    );
+
+    // 2. `/usr/bin/env VAR=1 /path/to/osu.AppImage` must return `/path/to/osu.AppImage`, NEVER `/usr/bin/env`!
+    let p2 = vec![
+        "/usr/bin/env".to_string(),
+        "PIPEWIRE_LATENCY=32/44100".to_string(),
+        appimg.to_string_lossy().into_owned(),
+    ];
+    assert_eq!(
+        settings::extract_launcher_from_proc_parts(&p2, None),
+        Some(appimg.to_string_lossy().into_owned())
+    );
+
+    // 3. `bash -c "... osu-lazer ..."` without an executable path must return None, never `/bin/bash`
+    let p3 = vec![
+        "/bin/bash".to_string(),
+        "-c".to_string(),
+        "echo osu-lazer".to_string(),
+    ];
+    assert_eq!(settings::extract_launcher_from_proc_parts(&p3, None), None);
+
+    // 4. Mounted AppImage process prefers APPIMAGE env var over `/tmp/.mount_...`
+    let p4 = vec!["/tmp/.mount_osu1234/osu!".to_string()];
+    assert_eq!(
+        settings::extract_launcher_from_proc_parts(&p4, Some(&appimg.to_string_lossy())),
+        Some(appimg.to_string_lossy().into_owned())
+    );
+}
+
+#[test]
 fn test_autostart_legacy_systemd_migration_and_appimage_sync() {
     let tmp = tempfile::tempdir().unwrap();
     let old_app = tmp.path().join("LAZERIQ-v1.0.3-x86_64.AppImage");
