@@ -29,6 +29,7 @@ use crate::autostart::AutostartManager;
 use crate::coach_engine;
 use crate::config;
 use crate::db;
+use crate::farm_engine;
 use crate::i18n;
 use crate::platform_utils::{
     clean_subprocess_env, configure_detached_command, is_osu_lazer_running, shell_open_target,
@@ -323,8 +324,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/coach/workout/expand",
             post(api_coach_workout_expand),
         )
-        // Frontend boot & tab compatibility endpoints (expanded in Stages 4C-5)
-        .route("/api/farm/recommendations", get(api_farm_stage1))
+        // PP Farm recommendations, feedback & expansion (Stage 4C)
+        .route("/api/farm/recommendations", get(api_farm_recommendations))
+        .route("/api/farm/feedback", post(api_farm_feedback))
+        .route("/api/farm/expand", post(api_farm_expand))
+        // Frontend boot & tab compatibility endpoints (expanded in Stage 5)
         .route("/api/live/status", get(api_live_status_stage1))
         .route("/api/live/attempts", delete(api_clear_live_attempts_stage1))
         .route("/api/tosu/status", get(api_tosu_status_stage1))
@@ -2072,17 +2076,112 @@ async fn api_coach_workout_expand(
     Ok(Json(res))
 }
 
-// ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
-// Remaining lightweight stubs for Farm (4C) and Live/tosu (5).
+// ---------------- PP FARM RECOMMENDATIONS (STAGE 4C) ----------------
 
-async fn api_farm_stage1() -> Json<Value> {
-    Json(json!({
-        "mods": "NM",
-        "skillset": "auto",
-        "sections": [],
-        "total_maps": 0,
-    }))
+#[derive(Debug, Deserialize)]
+struct FarmRecsQuery {
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+    #[serde(default = "default_workout_goal")]
+    skillset: String,
+    #[serde(default)]
+    refresh: bool,
+    #[serde(default)]
+    seed: Option<u64>,
 }
+
+async fn api_farm_recommendations(
+    State(state): State<AppState>,
+    Query(q): Query<FarmRecsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        farm_engine::get_or_create_farm(&conn, &q.mods, q.refresh, q.seed, &q.skillset, &ctx)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Farm recommendations task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct FarmFeedbackRequest {
+    md5: String,
+    vote: i64,
+    #[serde(default)]
+    collection: String,
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+    #[serde(default = "default_workout_goal")]
+    skillset: String,
+}
+
+async fn api_farm_feedback(
+    State(state): State<AppState>,
+    Json(req): Json<FarmFeedbackRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        farm_engine::record_farm_feedback(
+            &conn,
+            &req.md5,
+            req.vote,
+            &req.collection,
+            &req.mods,
+            &req.skillset,
+            &ctx,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Farm feedback task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct FarmExpandRequest {
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+    #[serde(default)]
+    section_id: Option<String>,
+    #[serde(default = "default_expand_count")]
+    count: i64,
+    #[serde(default = "default_workout_goal")]
+    skillset: String,
+}
+
+async fn api_farm_expand(
+    State(state): State<AppState>,
+    Json(req): Json<FarmExpandRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        farm_engine::expand_farm_pool(
+            &conn,
+            &req.mods,
+            req.section_id.as_deref(),
+            req.count,
+            &req.skillset,
+            &ctx,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Farm expand task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+// ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
+// Remaining lightweight stubs for Live/tosu (Stage 5).
 
 fn build_live_snapshot_stub(state: &AppState) -> Value {
     let cfg = state.load_settings();

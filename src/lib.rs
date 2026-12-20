@@ -5,6 +5,7 @@ pub mod autostart;
 pub mod coach_engine;
 pub mod config;
 pub mod db;
+pub mod farm_engine;
 pub mod i18n;
 pub mod osu_geometry;
 pub mod platform_utils;
