@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use crate::analytics;
 use crate::assets;
 use crate::autostart::AutostartManager;
+use crate::coach_engine;
 use crate::config;
 use crate::db;
 use crate::i18n;
@@ -153,6 +154,23 @@ impl AppState {
     pub fn active_lang(&self) -> String {
         let cfg = self.load_settings();
         i18n::get_active_language_for(&cfg)
+    }
+
+    pub fn coach_context(&self) -> coach_engine::CoachContext {
+        let cfg = self.load_settings();
+        self.coach_context_for(&cfg)
+    }
+
+    pub fn coach_context_for(&self, cfg: &Settings) -> coach_engine::CoachContext {
+        coach_engine::CoachContext {
+            workout: cfg.workout.clone(),
+            osu_files_dir: settings::get_osu_files_dir_from(cfg),
+            realm_path: settings::get_client_realm_path_from(cfg),
+            realm_bridge_bin: self.realm_bridge_bin.clone(),
+            locales_dir: self.locales_dir.clone(),
+            lang: i18n::get_active_language_for(cfg),
+            override_osu_running: None,
+        }
     }
 
     pub fn skin_context(&self) -> skin_manager::SkinContext {
@@ -287,11 +305,25 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/trends", get(api_trends))
         .route("/api/sessions", get(api_sessions))
         .route("/api/sessions/{session_id}", get(api_session_detail))
-        // Frontend boot & tab compatibility endpoints (expanded in Stages 4B-5)
-        .route("/api/coach/status", get(api_coach_status_stage1))
-        .route("/api/coach/goals", get(api_coach_goals_stage1))
-        .route("/api/coach/weekly", get(api_coach_weekly_stage1))
-        .route("/api/coach/workout", get(api_coach_workout_stage1))
+        // Personal Coach: weekly, debrief, workouts, feedback & realm export (Stage 4B)
+        .route("/api/coach/status", get(api_coach_status))
+        .route("/api/coach/goals", get(api_coach_goals))
+        .route("/api/coach/weekly", get(api_coach_weekly))
+        .route("/api/coach/debrief", get(api_coach_debrief))
+        .route("/api/coach/workout", get(api_coach_workout))
+        .route(
+            "/api/coach/export-collection",
+            post(api_coach_export_collection),
+        )
+        .route(
+            "/api/coach/workout/feedback",
+            post(api_coach_workout_feedback),
+        )
+        .route(
+            "/api/coach/workout/expand",
+            post(api_coach_workout_expand),
+        )
+        // Frontend boot & tab compatibility endpoints (expanded in Stages 4C-5)
         .route("/api/farm/recommendations", get(api_farm_stage1))
         .route("/api/live/status", get(api_live_status_stage1))
         .route("/api/live/attempts", delete(api_clear_live_attempts_stage1))
@@ -1822,50 +1854,226 @@ async fn api_session_detail(
     }
 }
 
+// ---------------- PERSONAL COACH (STAGE 4B) ----------------
+
+async fn api_coach_status(State(state): State<AppState>) -> Json<Value> {
+    let ctx = state.coach_context();
+    Json(json!({
+        "osu_running": ctx.is_osu_running(),
+        "goals": coach_engine::get_workout_goals_list(&ctx),
+    }))
+}
+
+async fn api_coach_goals(State(state): State<AppState>) -> Json<Value> {
+    let ctx = state.coach_context();
+    Json(json!({
+        "goals": coach_engine::get_workout_goals_list(&ctx),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct CoachWeeklyQuery {
+    #[serde(default = "default_weekly_days")]
+    days: i64,
+}
+
+fn default_weekly_days() -> i64 {
+    7
+}
+
+async fn api_coach_weekly(
+    State(state): State<AppState>,
+    Query(q): Query<CoachWeeklyQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(3..=60).contains(&q.days) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "days must be between 3 and 60",
+        ));
+    }
+    let conn = state.open_db()?;
+    let ctx = state.coach_context();
+    let res = coach_engine::build_weekly_report(&conn, q.days, &ctx).map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct CoachDebriefQuery {
+    #[serde(default)]
+    session_id: Option<i64>,
+}
+
+async fn api_coach_debrief(
+    State(state): State<AppState>,
+    Query(q): Query<CoachDebriefQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let ctx = state.coach_context();
+    let res = coach_engine::build_session_debrief(&conn, q.session_id, &ctx)
+        .map_err(ApiError::internal)?;
+    match res {
+        Some(v) => Ok(Json(v)),
+        None => Err(ApiError::not_found(state.t("be.api.no_sessions", &[]))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CoachWorkoutQuery {
+    #[serde(default = "default_workout_goal")]
+    goal: String,
+    #[serde(default = "default_workout_duration")]
+    duration_min: i64,
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+    #[serde(default)]
+    refresh: bool,
+    #[serde(default)]
+    seed: Option<u64>,
+}
+
+fn default_workout_goal() -> String {
+    "auto".to_string()
+}
+
+fn default_workout_duration() -> i64 {
+    45
+}
+
+fn default_mods_nm() -> String {
+    "NM".to_string()
+}
+
+async fn api_coach_workout(
+    State(state): State<AppState>,
+    Query(q): Query<CoachWorkoutQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if !(20..=120).contains(&q.duration_min) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "duration_min must be between 20 and 120",
+        ));
+    }
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        coach_engine::get_or_create_workout(
+            &conn,
+            &q.goal,
+            q.duration_min,
+            q.refresh,
+            q.seed,
+            &q.mods,
+            &ctx,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Workout task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+async fn api_coach_export_collection(
+    State(state): State<AppState>,
+    Json(req): Json<coach_engine::ExportCollectionRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || {
+        let cname = req.collection_name.trim();
+        let name_opt = if cname.is_empty() { None } else { Some(cname) };
+        coach_engine::export_collection_to_realm(&req.md5s, name_opt, None, &ctx)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Export task failed: {e}")))?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkoutFeedbackRequest {
+    md5: String,
+    #[serde(default = "default_workout_goal")]
+    goal: String,
+    #[serde(default = "default_workout_duration")]
+    duration_min: i64,
+    vote: i64,
+    #[serde(default)]
+    collection: String,
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+}
+
+async fn api_coach_workout_feedback(
+    State(state): State<AppState>,
+    Json(req): Json<WorkoutFeedbackRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        coach_engine::record_workout_feedback(
+            &conn,
+            &req.md5,
+            &req.goal,
+            req.duration_min,
+            req.vote,
+            &req.collection,
+            &req.mods,
+            &ctx,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Workout feedback task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkoutExpandRequest {
+    #[serde(default = "default_workout_goal")]
+    goal: String,
+    #[serde(default = "default_workout_duration")]
+    duration_min: i64,
+    #[serde(default)]
+    phase_id: Option<String>,
+    #[serde(default = "default_expand_count")]
+    count: i64,
+    #[serde(default = "default_mods_nm")]
+    mods: String,
+}
+
+fn default_expand_count() -> i64 {
+    2
+}
+
+async fn api_coach_workout_expand(
+    State(state): State<AppState>,
+    Json(req): Json<WorkoutExpandRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        coach_engine::expand_workout_pool(
+            &conn,
+            &req.goal,
+            req.duration_min,
+            req.phase_id.as_deref(),
+            req.count,
+            &req.mods,
+            &ctx,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Workout expand task failed: {e}")))?
+    .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
 // ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
-// Remaining lightweight stubs for Coach (4B), Farm (4C), and Live/tosu (5).
-
-async fn api_coach_status_stage1() -> Json<Value> {
-    Json(json!({
-        "osu_running": is_osu_lazer_running(),
-        "goals": [],
-    }))
-}
-
-async fn api_coach_goals_stage1() -> Json<Value> {
-    Json(json!({ "goals": [] }))
-}
-
-async fn api_coach_weekly_stage1() -> Json<Value> {
-    Json(json!({
-        "days": 7,
-        "plays": 0,
-        "sessions": 0,
-        "play_minutes": 0,
-        "bullets": [],
-        "focus": [],
-    }))
-}
-
-async fn api_coach_workout_stage1(State(state): State<AppState>) -> Json<Value> {
-    let cfg = state.load_settings();
-    Json(json!({
-        "goal": "auto",
-        "duration_min": 45,
-        "mods": "NM",
-        "total_maps": 0,
-        "completed_maps": 0,
-        "played_maps": 0,
-        "export_collection_name": cfg.workout.export_collection_name,
-        "highlight": {
-            "warn_ar_below": cfg.workout.warn_ar_below,
-            "warn_cs_above": cfg.workout.warn_cs_above,
-            "warn_cs_below": cfg.workout.warn_cs_below,
-        },
-        "reason": "",
-        "phases": [],
-    }))
-}
+// Remaining lightweight stubs for Farm (4C) and Live/tosu (5).
 
 async fn api_farm_stage1() -> Json<Value> {
     Json(json!({

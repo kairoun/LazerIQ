@@ -2,6 +2,7 @@ pub mod analytics;
 pub mod api;
 pub mod assets;
 pub mod autostart;
+pub mod coach_engine;
 pub mod config;
 pub mod db;
 pub mod i18n;
