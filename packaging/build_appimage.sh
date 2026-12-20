@@ -10,45 +10,27 @@ APPDIR="${BUILD_DIR}/LAZERIQ.AppDir"
 CACHE_DIR="${ROOT_DIR}/build/cache"
 DIST_DIR="${ROOT_DIR}/dist"
 
-# Pinned relocatable standalone Python 3.12 (astral-sh/python-build-standalone)
-PY_TAG="20250212"
-PY_TAR="cpython-3.12.9+${PY_TAG}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
-PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PY_TAG}/${PY_TAR}"
-
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
-echo "==> Building LAZERIQ AppImage (${VERSION})"
+echo "==> Building native Rust LAZERIQ AppImage (${VERSION})"
 rm -rf "${APPDIR}"
-mkdir -p "${APPDIR}/usr/share/lazeriq" "${APPDIR}/usr/lib/realm_bridge" "${CACHE_DIR}" "${DIST_DIR}"
+mkdir -p \
+  "${APPDIR}/usr/bin" \
+  "${APPDIR}/usr/share/lazeriq" \
+  "${APPDIR}/usr/lib/realm_bridge" \
+  "${CACHE_DIR}" \
+  "${DIST_DIR}"
 
-# 1. Fetch & unpack standalone relocatable Python
-if [[ ! -f "${CACHE_DIR}/${PY_TAR}" ]]; then
-  echo "==> Downloading standalone Python (${PY_TAR})..."
-  curl -fL --retry 3 -o "${CACHE_DIR}/${PY_TAR}" "${PY_URL}"
-fi
+# 1. Build native Rust release binary (frontend/ and locales/ are embedded via rust-embed)
+echo "==> Compiling LAZERIQ Rust release binary..."
+(
+  cd "${ROOT_DIR}"
+  cargo build --release
+)
+cp "${ROOT_DIR}/target/release/lazeriq" "${APPDIR}/usr/bin/lazeriq"
+chmod +x "${APPDIR}/usr/bin/lazeriq"
 
-echo "==> Extracting Python into AppDir..."
-tar -xzf "${CACHE_DIR}/${PY_TAR}" -C "${APPDIR}/usr"
-PY_BIN="${APPDIR}/usr/python/bin/python3"
-
-# 2. Install runtime Python dependencies cleanly (no pytest/dev bloat)
-echo "==> Installing Python runtime dependencies..."
-"${PY_BIN}" -m pip install --no-cache-dir --upgrade pip -q
-"${PY_BIN}" -m pip install --no-cache-dir \
-  "fastapi>=0.115.0" \
-  "uvicorn[standard]>=0.32.0" \
-  "websockets>=14.0" \
-  "numpy>=2.0.0" \
-  "rosu-pp-py>=4.0.0" \
-  "pystray>=0.19.5" \
-  "pillow>=10.0.0" \
-  "dbus-next>=0.2.3"
-
-# Trim caches & test suites inside bundled Python to keep AppImage lean
-find "${APPDIR}/usr/python" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-rm -rf "${APPDIR}/usr/python/lib/python3.12/test" "${APPDIR}/usr/python/lib/python3.12/idlelib" "${APPDIR}/usr/python/lib/python3.12/tkinter"
-
-# 3. Publish self-contained RealmBridge (.NET linux-x64, zero .NET runtime required on target machine)
+# 2. Publish self-contained RealmBridge (.NET linux-x64, zero .NET runtime required on target machine)
 echo "==> Publishing self-contained RealmBridge (linux-x64)..."
 (
   cd "${ROOT_DIR}/realm_bridge"
@@ -58,15 +40,14 @@ echo "==> Publishing self-contained RealmBridge (linux-x64)..."
 )
 chmod +x "${APPDIR}/usr/lib/realm_bridge/RealmBridge"
 
-# 4. Copy LAZERIQ application code, frontend assets & locales
-echo "==> Copying backend, frontend & locales..."
-cp -a "${ROOT_DIR}/backend" "${APPDIR}/usr/share/lazeriq/"
-cp -a "${ROOT_DIR}/frontend" "${APPDIR}/usr/share/lazeriq/"
-cp -a "${ROOT_DIR}/locales" "${APPDIR}/usr/share/lazeriq/"
+# 3. Copy VERSION & icon metadata (frontend/locales are already compiled into the binary)
 printf '%s\n' "${VERSION}" > "${APPDIR}/usr/share/lazeriq/VERSION"
-find "${APPDIR}/usr/share/lazeriq" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+if [[ -f "${ROOT_DIR}/frontend/logo.png" ]]; then
+  mkdir -p "${APPDIR}/usr/share/lazeriq/frontend"
+  cp "${ROOT_DIR}/frontend/logo.png" "${APPDIR}/usr/share/lazeriq/frontend/logo.png"
+fi
 
-# 5. Desktop entry, icon & AppRun launcher
+# 4. Desktop entry, icon & AppRun launcher
 cp "${ROOT_DIR}/packaging/lazeriq.desktop" "${APPDIR}/lazeriq.desktop"
 cp "${ROOT_DIR}/frontend/logo.svg" "${APPDIR}/lazeriq.svg"
 ln -sf "lazeriq.svg" "${APPDIR}/.DirIcon"
@@ -76,7 +57,7 @@ cp "${ROOT_DIR}/packaging/AppRun" "${APPDIR}/AppRun"
 chmod +x "${APPDIR}/AppRun"
 chmod -R a+rX "${APPDIR}"
 
-# 6. Fetch appimagetool and package AppImage (works without FUSE via --appimage-extract-and-run)
+# 5. Fetch appimagetool and package AppImage (works without FUSE via --appimage-extract-and-run)
 if [[ ! -x "${CACHE_DIR}/appimagetool-x86_64.AppImage" ]]; then
   echo "==> Downloading appimagetool..."
   curl -fL --retry 3 -o "${CACHE_DIR}/appimagetool-x86_64.AppImage" "${APPIMAGETOOL_URL}"

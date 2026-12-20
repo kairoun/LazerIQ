@@ -1,0 +1,418 @@
+use std::collections::HashSet;
+use std::fs;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use lazeriq::api::{build_router, AppState};
+use lazeriq::db;
+use lazeriq::pp_mods::{self, BeatmapBaseRow, ReverseSqlWorkoutFilter};
+use lazeriq::skillset_tagger;
+use lazeriq::sync::{self, RealmSnapshot};
+use rusqlite::params;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+async fn send_json(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    payload: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    let body = if let Some(p) = payload {
+        builder = builder.header("content-type", "application/json");
+        Body::from(p.to_string())
+    } else {
+        Body::empty()
+    };
+    let resp = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let parsed = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    (status, parsed)
+}
+
+#[test]
+fn test_normalize_mods_exclusivity_and_score_matching() {
+    assert_eq!(
+        pp_mods::normalize_mods(None::<&str>),
+        ("NM".to_string(), Vec::<String>::new())
+    );
+    assert_eq!(
+        pp_mods::normalize_mods("NM"),
+        ("NM".to_string(), Vec::<String>::new())
+    );
+    assert_eq!(
+        pp_mods::normalize_mods("dt,hd"),
+        (
+            "HDDT".to_string(),
+            vec!["HD".to_string(), "DT".to_string()]
+        )
+    );
+    assert_eq!(
+        pp_mods::normalize_mods("NC"),
+        ("DT".to_string(), vec!["DT".to_string()])
+    );
+    // HR and EZ mutually exclusive: last one wins
+    assert_eq!(
+        pp_mods::normalize_mods(&["HR", "EZ"]),
+        ("EZ".to_string(), vec!["EZ".to_string()])
+    );
+    assert_eq!(
+        pp_mods::normalize_mods(&["EZ", "HR", "HD"]),
+        (
+            "HDHR".to_string(),
+            vec!["HD".to_string(), "HR".to_string()]
+        )
+    );
+
+    assert!(pp_mods::score_matches_mods(Some("HDDT"), "DT", false));
+    assert!(pp_mods::score_matches_mods(Some("NC"), "DT", false));
+    assert!(!pp_mods::score_matches_mods(Some("NM"), "DT", false));
+    assert!(pp_mods::score_matches_mods(Some("CL"), "NM", false));
+
+    // Workout goal completion (`allow_harder_for_nm = true`) vs strict choke matching (`false`)
+    assert!(pp_mods::score_matches_mods(Some("HD"), "NM", true));
+    assert!(pp_mods::score_matches_mods(Some("HR"), "NM", true));
+    assert!(pp_mods::score_matches_mods(Some("HDDT"), "NM", true));
+    assert!(!pp_mods::score_matches_mods(Some("EZ"), "NM", true));
+    assert!(!pp_mods::score_matches_mods(Some("HT"), "NM", true));
+    assert!(!pp_mods::score_matches_mods(Some("AT"), "NM", true));
+    assert!(pp_mods::score_matches_mods(Some("EZ"), "EZ", true));
+    assert!(!pp_mods::score_matches_mods(Some("HD"), "NM", false));
+}
+
+#[test]
+fn test_effective_stats_reverse_bounds_and_pp_gain() {
+    let dt_stats = pp_mods::effective_map_stats(9.0, 4.0, 8.0, 5.0, 160.0, 150000.0, &["DT"]);
+    assert_eq!(dt_stats.bpm, 240.0);
+    assert_eq!(dt_stats.length_ms, 100000.0);
+    assert!(dt_stats.ar > 10.2);
+    assert_eq!(dt_stats.cs, 4.0);
+
+    let hr_stats = pp_mods::effective_map_stats(9.0, 4.0, 8.0, 5.0, 180.0, 120000.0, &["HR"]);
+    assert_eq!(hr_stats.ar, 10.0);
+    assert_eq!(hr_stats.cs, 5.2);
+    assert_eq!(hr_stats.od, 10.0);
+
+    let ez_stats = pp_mods::effective_map_stats(9.0, 4.0, 8.0, 5.0, 180.0, 120000.0, &["EZ"]);
+    assert_eq!(ez_stats.ar, 4.5);
+    assert_eq!(ez_stats.cs, 2.0);
+
+    let rev = pp_mods::reverse_sql_bounds(
+        6.0,
+        6.8,
+        "HDDT",
+        Some(&ReverseSqlWorkoutFilter {
+            ar_min: Some(10.0),
+            ar_max: Some(10.5),
+            bpm_min: Some(240.0),
+            ..Default::default()
+        }),
+    );
+    assert!(rev.base_sr_lo < 5.0 && rev.base_sr_hi > 5.0);
+    assert!(rev.base_ar_lo.unwrap() < 9.0);
+    assert!(rev.base_bpm_lo.unwrap() <= 156.0);
+
+    let top_100: Vec<f64> = (0..100).map(|i| 500.0 - (i as f64) * 0.5).collect();
+    let gain_big = pp_mods::compute_profile_pp_gain(&top_100, 550.0, None);
+    let gain_below_floor = pp_mods::compute_profile_pp_gain(&top_100, 400.0, None);
+    assert!(gain_big > 20.0);
+    assert_eq!(gain_below_floor, 0.0);
+}
+
+#[test]
+fn test_native_rosu_pp_and_beatmap_mod_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("mod_cache.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+
+    let files_dir = tmp.path().join("files");
+    let file_hash = "ab1234567890abcdef";
+    let osu_dir = files_dir.join("a").join("ab");
+    fs::create_dir_all(&osu_dir).unwrap();
+    let osu_path = osu_dir.join(file_hash);
+
+    let mut osu_lines = vec![
+        "osu file format v14".to_string(),
+        "[General]".to_string(),
+        "Mode: 0".to_string(),
+        "[Difficulty]".to_string(),
+        "HPDrainRate:5".to_string(),
+        "CircleSize:4".to_string(),
+        "OverallDifficulty:8.5".to_string(),
+        "ApproachRate:9.2".to_string(),
+        "SliderMultiplier:1.4".to_string(),
+        "SliderTickRate:1".to_string(),
+        "[TimingPoints]".to_string(),
+        "0,333.333333333333,4,2,0,60,1,0".to_string(),
+        "[HitObjects]".to_string(),
+    ];
+    for i in 0..40 {
+        let x = 100 + (i % 4) * 90;
+        let y = if i % 2 == 0 { 140 } else { 260 };
+        let t = 1000 + i * 166;
+        osu_lines.push(format!("{x},{y},{t},1,0"));
+    }
+    fs::write(&osu_path, osu_lines.join("\n")).unwrap();
+
+    let row = BeatmapBaseRow {
+        md5: "md5_rosu_1".to_string(),
+        hash: file_hash.to_string(),
+        star_rating: 4.5,
+        ar: 9.2,
+        cs: 4.0,
+        od: 8.5,
+        hp: 5.0,
+        bpm: 180.0,
+        length_ms: 8000.0,
+    };
+
+    let nm_batch =
+        pp_mods::compute_or_get_mod_stats_batch(&conn, &files_dir, &[row.clone()], "NM", 16);
+    let dt_batch =
+        pp_mods::compute_or_get_mod_stats_batch(&conn, &files_dir, &[row.clone()], "HDDT", 16);
+
+    let nm = nm_batch.get("md5_rosu_1").unwrap();
+    let dt = dt_batch.get("md5_rosu_1").unwrap();
+    assert!(!nm.estimated);
+    assert!(!dt.estimated);
+    assert!(dt.sr > nm.sr);
+    assert!(dt.pp_100 > nm.pp_100);
+    assert_eq!(dt.bpm, 270.0);
+    assert!(dt.ar > 10.3);
+
+    // Verify rows were persisted to beatmap_mod_cache and subsequent call reads from SQLite even with max_compute=0
+    let cached_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM beatmap_mod_cache", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cached_cnt, 2);
+
+    let dt_from_cache =
+        pp_mods::compute_or_get_mod_stats_batch(&conn, &files_dir, &[row], "HDDT", 0);
+    assert_eq!(dt_from_cache.get("md5_rosu_1").unwrap(), dt);
+}
+
+#[tokio::test]
+async fn test_portable_local_skillset_tagger_and_api_endpoint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(tmp.path());
+    {
+        let conn = state.open_db().unwrap();
+        conn.execute(
+            "INSERT INTO beatmaps (md5, hash, online_id, artist, title, diff_name, star_rating, bpm, ar, cs, od, hp, length_ms, total_objects)
+             VALUES
+               ('m1', '', 1, 'A', 'Marathon Map', 'Extra', 6.2, 180, 9.2, 4.0, 8.5, 6.0, 300000, 1200),
+               ('m2', '', 2, 'B', 'Precision Low AR', 'Insane', 5.8, 175, 8.0, 5.5, 8.0, 5.0, 120000, 450)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let app = build_router(state.clone());
+    let (st, res) = send_json(
+        &app,
+        Method::POST,
+        "/api/maintenance/tag-skillsets",
+        Some(json!({ "overwrite": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["ok"], json!(true));
+    assert_eq!(res["classified"], json!(2));
+
+    let conn = state.open_db().unwrap();
+    let query_tags = |md5: &str| -> HashSet<String> {
+        let mut stmt = conn
+            .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ?")
+            .unwrap();
+        stmt.query_map([md5], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+
+    let tags_m1 = query_tags("m1");
+    let tags_m2 = query_tags("m2");
+    assert!(tags_m1.contains("*consistency/marathon"));
+    assert!(tags_m2.contains("*precision/high cs"));
+    assert!(tags_m2.contains("*skillset/reading"));
+
+    // Calling again with overwrite=false classifies 0 maps
+    let res2 =
+        skillset_tagger::tag_beatmaps_locally(&conn, tmp.path(), Some("en"), false).unwrap();
+    assert_eq!(res2["classified"], json!(0));
+}
+
+#[test]
+fn test_sync_preserves_local_skillsets_and_auto_tags_without_realm_collections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("no_col_user.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+
+    let beatmaps: Vec<Value> = (0..18)
+        .map(|i| {
+            json!({
+                "md5": format!("nc_m_{i}"),
+                "hash": "",
+                "bgHash": "",
+                "audioHash": "",
+                "onlineId": 5000 + i,
+                "setOnlineId": 500 + i,
+                "status": 1,
+                "artist": "Artist",
+                "title": format!("NoCol Map {i}"),
+                "diffName": "Extra",
+                "creator": "Mapper",
+                "starRating": 4.8 + ((i % 6) as f64) * 0.45,
+                "bpm": 180.0 + ((i % 4) as f64) * 10.0,
+                "ar": 9.2,
+                "cs": 4.0,
+                "od": 8.5,
+                "hp": 5.0,
+                "sliderMult": 1.4,
+                "lengthMs": 135000.0,
+                "totalObjects": 550,
+                "userTags": [],
+            })
+        })
+        .collect();
+
+    let snap = RealmSnapshot {
+        beatmaps,
+        collections: vec![
+            json!({ "name": "Favorites", "md5s": ["nc_m_0", "nc_m_1"] }),
+            json!({ "name": "*coach/today", "md5s": ["nc_m_2"] }),
+        ],
+        scores: vec![],
+        stdout: String::new(),
+    };
+
+    // 1st sync: auto-tags all 18 maps locally
+    let res1 =
+        sync::apply_realm_snapshot(&conn, &snap, None, 0, tmp.path(), 35, Some("en")).unwrap();
+    assert_eq!(res1["beatmaps"], json!(18));
+    assert_eq!(res1["auto_tagged"], json!(18));
+
+    let star_cnt_1: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(star_cnt_1 >= 18);
+
+    // 2nd sync: local `*` tags MUST survive!
+    let res2 =
+        sync::apply_realm_snapshot(&conn, &snap, None, 0, tmp.path(), 35, Some("en")).unwrap();
+    assert_eq!(res2["auto_tagged"], json!(0));
+
+    let star_cnt_2: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(star_cnt_2, star_cnt_1);
+}
+
+#[tokio::test]
+async fn test_session_segmentation_dotnet_timestamps_and_gameplay_duration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(tmp.path());
+    {
+        let conn = state.open_db().unwrap();
+        conn.execute(
+            "INSERT INTO beatmaps (md5, hash, online_id, artist, title, diff_name, star_rating, bpm, ar, cs, od, length_ms)
+             VALUES ('md5_a', 'hash_a', 12345, 'Asterisk', 'Luna Lace', 'moonl1ght', 5.84, 175.0, 9.4, 4.2, 8.5, 140000.0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO collections (name, is_coach_tag, map_count) VALUES ('*streams/flow aim', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name) VALUES ('md5_a', '*streams/flow aim')",
+            [],
+        )
+        .unwrap();
+
+        // Session 1 (6 scores over 50 minutes) + Session 2 (2 scores 3h later with .NET 7-digit timestamps & DT mod)
+        let entries = [
+            ("2026-12-01T18:00:00+00:00", "NM"),
+            ("2026-12-01T18:10:00+00:00", "NM"),
+            ("2026-12-01T18:20:00+00:00", "NM"),
+            ("2026-12-01T18:30:00+00:00", "NM"),
+            ("2026-12-01T18:40:00+00:00", "NM"),
+            ("2026-12-01T18:50:00+00:00", "NM"),
+            ("2026-12-01T22:00:00.1234567+00:00", "NM"),
+            ("2026-12-01T22:20:00.8009438+00:00", "DT"),
+        ];
+
+        for (idx, (t, mods)) in entries.iter().enumerate() {
+            let sid = format!("sc_{idx}");
+            let acc = 98.5 - (idx as f64) * 0.2;
+            let ur = 85.0 + (idx as f64) * 3.0;
+            conn.execute(
+                "INSERT INTO scores (score_id, date_utc, md5, mods, acc, pp, rank_int, grade, max_combo, n300, n100, n50, nmiss, source)
+                 VALUES (?, ?, 'md5_a', ?, ?, 450.0, 4, 'S', 900, 900, 10, 0, 1, 'local')",
+                params![sid, t, mods, acc],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO replay_analysis (
+                    score_id, analyzed_at, frames_count, matched_hits, ur, ur_streams, mean_offset_ms,
+                    aim_misses, tap_misses, early_ur, late_ur, nerve_ur_ratio, histogram_json, error_events_json
+                 ) VALUES (?, ?, 10000, 900, ?, ?, -3.2, 1, 0, 82.0, 90.0, 1.098, '[]', '[]')",
+                params![sid, t, ur, ur - 4.0],
+            )
+            .unwrap();
+        }
+
+        let n_sessions = sync::rebuild_sessions(&conn, 35).unwrap();
+        assert_eq!(n_sessions, 2);
+
+        // Session 1 has 6 plays -> positive fatigue_ur_delta and negative fatigue_acc_delta
+        let (fat_ur, fat_acc): (Option<f64>, Option<f64>) = conn
+            .query_row(
+                "SELECT fatigue_ur_delta, fatigue_acc_delta FROM sessions WHERE session_id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(fat_ur.unwrap() > 0.0);
+        assert!(fat_acc.unwrap() < 0.0);
+
+        // Session 2 has 140s NM + 140s/1.5 DT = 233.3s = 3.9 min (NOT 20.0 min AFK wall-clock!), and truncated 6-digit microseconds
+        let (started_2, ended_2, dur_2): (String, String, f64) = conn
+            .query_row(
+                "SELECT started_at, ended_at, duration_min FROM sessions WHERE session_id = 2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(started_2, "2026-12-01T22:00:00.123456+00:00");
+        assert_eq!(ended_2, "2026-12-01T22:20:00.800943+00:00");
+        assert!((3.5..=4.3).contains(&dur_2));
+    }
+
+    // Changing session_gap_minutes via PUT /api/settings triggers rebuild_sessions automatically
+    let app = build_router(state);
+    let (st, put_res) = send_json(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(json!({ "live": { "session_gap_minutes": 180 } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    // Gap between 18:50 and 22:00 is 190 min > 180 min -> still 2 sessions, rebuilt_sessions == 2
+    assert_eq!(put_res["rebuilt_sessions"], json!(2));
+}
