@@ -31,9 +31,9 @@ use crate::config;
 use crate::db;
 use crate::farm_engine;
 use crate::i18n;
+use crate::live_monitor::LiveMonitor;
 use crate::platform_utils::{
-    clean_subprocess_env, configure_detached_command, is_osu_lazer_running, shell_open_target,
-    IS_WINDOWS,
+    clean_subprocess_env, configure_detached_command, shell_open_target, IS_WINDOWS,
 };
 use crate::replay_analyzer;
 use crate::replay_scene;
@@ -41,6 +41,7 @@ use crate::settings::{self, Settings};
 use crate::skillset_tagger;
 use crate::skin_manager;
 use crate::sync;
+use crate::tosu_manager::{self, TosuManager};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncState {
@@ -73,6 +74,8 @@ pub struct AppState {
     pub realm_bridge_bin: PathBuf,
     pub app_version: String,
     pub autostart: AutostartManager,
+    pub tosu_manager: Arc<TosuManager>,
+    pub live_monitor: Arc<LiveMonitor>,
     pub sync_state: Arc<Mutex<SyncState>>,
     pub preview_info_cache: Arc<Mutex<HashMap<String, Value>>>,
     pub allow_process_exit: bool,
@@ -83,11 +86,35 @@ impl AppState {
         let project_root = config::project_root();
         let frontend_dir = project_root.join("frontend");
         let locales_dir = project_root.join("locales");
+        let data_dir = settings::resolve_data_dir();
         let settings_path = settings::default_settings_path();
         let db_path = settings::default_db_path();
         let realm_bridge_bin = config::resolve_realm_bridge(&project_root);
         let app_version = config::read_app_version(&project_root);
         let autostart = AutostartManager::default();
+        let tosu_dir = tosu_manager::resolve_tosu_dir(&project_root);
+        let tosu_mgr = Arc::new(TosuManager::new(
+            project_root.clone(),
+            data_dir,
+            tosu_dir,
+            settings_path.clone(),
+            db_path.clone(),
+            locales_dir.clone(),
+            autostart.clone(),
+        ));
+        let live_mon = Arc::new(LiveMonitor::new(
+            Arc::clone(&tosu_mgr),
+            db_path.clone(),
+            settings_path.clone(),
+            locales_dir.clone(),
+            realm_bridge_bin.clone(),
+        ));
+        let mon_weak = Arc::downgrade(&live_mon);
+        tosu_mgr.set_on_progress(Arc::new(move |_st| {
+            if let Some(m) = mon_weak.upgrade() {
+                m.broadcast_now();
+            }
+        }));
         Self {
             project_root,
             frontend_dir,
@@ -97,6 +124,8 @@ impl AppState {
             realm_bridge_bin,
             app_version,
             autostart,
+            tosu_manager: tosu_mgr,
+            live_monitor: live_mon,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
             allow_process_exit: true,
@@ -117,6 +146,30 @@ impl AppState {
         autostart.data_dir = data_dir.to_path_buf();
         autostart.run_systemctl = false;
 
+        let tosu_dir = data_dir.join("tosu");
+        let tosu_mgr = Arc::new(TosuManager::new(
+            project_root.clone(),
+            data_dir.to_path_buf(),
+            tosu_dir,
+            settings_path.clone(),
+            db_path.clone(),
+            locales_dir.clone(),
+            autostart.clone(),
+        ));
+        let live_mon = Arc::new(LiveMonitor::new(
+            Arc::clone(&tosu_mgr),
+            db_path.clone(),
+            settings_path.clone(),
+            locales_dir.clone(),
+            realm_bridge_bin.clone(),
+        ));
+        let mon_weak = Arc::downgrade(&live_mon);
+        tosu_mgr.set_on_progress(Arc::new(move |_st| {
+            if let Some(m) = mon_weak.upgrade() {
+                m.broadcast_now();
+            }
+        }));
+
         Self {
             project_root,
             frontend_dir,
@@ -126,6 +179,8 @@ impl AppState {
             realm_bridge_bin,
             app_version,
             autostart,
+            tosu_manager: tosu_mgr,
+            live_monitor: live_mon,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
             allow_process_exit: false,
@@ -328,11 +383,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/farm/recommendations", get(api_farm_recommendations))
         .route("/api/farm/feedback", post(api_farm_feedback))
         .route("/api/farm/expand", post(api_farm_expand))
-        // Frontend boot & tab compatibility endpoints (expanded in Stage 5)
-        .route("/api/live/status", get(api_live_status_stage1))
-        .route("/api/live/attempts", delete(api_clear_live_attempts_stage1))
-        .route("/api/tosu/status", get(api_tosu_status_stage1))
-        .route("/ws/live", get(ws_live_stage1))
+        // Live monitor & tosu management (Stage 5)
+        .route("/api/live/status", get(api_live_status))
+        .route("/api/live/attempts", delete(api_clear_live_attempts))
+        .route("/api/tosu/status", get(api_tosu_status))
+        .route("/api/tosu/install", post(api_tosu_install))
+        .route("/api/tosu/start", post(api_tosu_start))
+        .route("/api/tosu/stop", post(api_tosu_stop))
+        .route("/api/tosu/grant-memory", post(api_tosu_grant_memory))
+        .route("/ws/live", get(ws_live))
         .with_state(state)
 }
 
@@ -434,7 +493,7 @@ async fn api_health(State(state): State<AppState>) -> Json<Value> {
         "launcher_exe": real_win,
         "pid": std::process::id(),
         "sync": sync,
-        "tosu_connected": false,
+        "tosu_connected": state.live_monitor.is_tosu_connected(),
     }))
 }
 
@@ -466,8 +525,12 @@ async fn api_system_shutdown(
     }
 
     if state.allow_process_exit && env::var_os("PYTEST_CURRENT_TEST").is_none() {
+        let tosu_mgr = Arc::clone(&state.tosu_manager);
+        let live_mon = Arc::clone(&state.live_monitor);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(200)).await;
+            live_mon.stop();
+            let _ = tosu_mgr.stop_tosu();
             std::process::exit(0);
         });
     }
@@ -485,8 +548,12 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
 
         if state.allow_process_exit {
             if let Some(bin) = exe {
+                let tosu_mgr = Arc::clone(&state.tosu_manager);
+                let live_mon = Arc::clone(&state.live_monitor);
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(250)).await;
+                    live_mon.stop();
+                    let _ = tosu_mgr.stop_tosu();
                     let mut cmd = Command::new(bin);
                     cmd.arg("--headless")
                         .stdin(Stdio::null())
@@ -538,6 +605,8 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
 
     if let Some(appimage_path) = env::var("APPIMAGE").ok().filter(|p| Path::new(p).is_file()) {
         if state.allow_process_exit {
+            let tosu_mgr = Arc::clone(&state.tosu_manager);
+            let live_mon = Arc::clone(&state.live_monitor);
             tokio::spawn(async move {
                 let quoted = shlex::try_quote(&appimage_path)
                     .map(|c| c.into_owned())
@@ -552,6 +621,8 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
                 configure_detached_command(&mut cmd);
                 let _ = cmd.spawn();
                 tokio::time::sleep(Duration::from_millis(250)).await;
+                live_mon.stop();
+                let _ = tosu_mgr.stop_tosu();
                 std::process::exit(0);
             });
         }
@@ -678,35 +749,6 @@ struct ProfileCheckRequest {
     query: String,
 }
 
-fn build_tosu_status_stub(cfg: &Settings, autostart: &AutostartManager) -> Value {
-    let port = cfg.service.tosu_port;
-    json!({
-        "installed": false,
-        "binary_path": Value::Null,
-        "version": Value::Null,
-        "running": false,
-        "managed_by_coach": false,
-        "ws_reachable": false,
-        "ws_url": format!("ws://127.0.0.1:{port}/websocket/v2"),
-        "ptrace_scope": 0,
-        "has_ptrace_cap": true,
-        "needs_memory_permission": false,
-        "pkexec_available": which::which("pkexec").is_ok(),
-        "install": {
-            "active": false,
-            "stage": "idle",
-            "percent": 0.0,
-            "downloaded_mb": 0.0,
-            "total_mb": 0.0,
-            "speed_mb_s": 0.0,
-            "version": "",
-            "message": "",
-            "error": Value::Null,
-        },
-        "autostart": autostart.get_autostart_status(),
-    })
-}
-
 async fn api_get_settings(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let cfg = state.load_settings();
     let env_info = settings::validate_environment(&cfg);
@@ -754,7 +796,7 @@ async fn api_get_settings(State(state): State<AppState>) -> Result<Json<Value>, 
         "collections": cols,
         "skins": skin_manager::list_all_skins(&state.skin_context_for(&cfg), false),
         "autostart": state.autostart.get_autostart_status(),
-        "tosu": build_tosu_status_stub(&cfg, &state.autostart),
+        "tosu": state.tosu_manager.get_status(),
         "stats": {
             "beatmaps": bm_cnt,
             "scores": sc_cnt,
@@ -773,6 +815,7 @@ async fn api_put_settings(
     let language_changed = before.ui.language != updated.ui.language;
     if language_changed {
         i18n::invalidate_cache();
+        state.live_monitor.refresh_peak_window();
     }
 
     let mut rebuilt_sessions: Value = Value::Null;
@@ -2180,69 +2223,119 @@ async fn api_farm_expand(
     Ok(Json(res))
 }
 
-// ---------------- STAGE 1 FRONTEND BOOT COMPATIBILITY ENDPOINTS ----------------
-// Remaining lightweight stubs for Live/tosu (Stage 5).
+// ---------------- LIVE MONITOR, TOSU & WEBSOCKET (STAGE 5) ----------------
 
-fn build_live_snapshot_stub(state: &AppState) -> Value {
-    let cfg = state.load_settings();
-    json!({
-        "type": "snapshot",
-        "connected": false,
-        "osu_running": is_osu_lazer_running(),
-        "game_state": "idle",
-        "tosu": build_tosu_status_stub(&cfg, &state.autostart),
-        "session": {
-            "active": false,
-            "duration_min": 0.0,
-            "pure_play_min": 0.0,
-            "plays_count": 0,
-            "passes_count": 0,
-            "retries_current_map": 0,
-        },
-        "now_playing": Value::Null,
-        "alerts": [],
-        "recent_attempts": [],
-        "peak_window": {
-            "warmup_end": 15,
-            "peak_end": 55,
-            "scale_max": 90,
-            "source": "fallback",
-        },
+async fn api_live_status(State(state): State<AppState>) -> Json<Value> {
+    let mon = Arc::clone(&state.live_monitor);
+    let snap = tokio::task::spawn_blocking(move || mon.get_snapshot())
+        .await
+        .unwrap_or_else(|_| state.live_monitor.get_snapshot());
+    Json(snap)
+}
+
+async fn api_clear_live_attempts(State(state): State<AppState>) -> Json<Value> {
+    let deleted = state.live_monitor.clear_attempts();
+    Json(json!({ "ok": true, "deleted": deleted }))
+}
+
+async fn api_tosu_status(State(state): State<AppState>) -> Json<Value> {
+    let mgr = Arc::clone(&state.tosu_manager);
+    let st = tokio::task::spawn_blocking(move || mgr.get_status())
+        .await
+        .unwrap_or_else(|_| state.tosu_manager.get_status());
+    Json(st)
+}
+
+async fn api_tosu_install(State(state): State<AppState>) -> Json<Value> {
+    Json(state.tosu_manager.start_install())
+}
+
+async fn api_tosu_start(State(state): State<AppState>) -> Json<Value> {
+    let mgr = Arc::clone(&state.tosu_manager);
+    let out = tokio::task::spawn_blocking(move || {
+        let mut res = mgr.start_tosu();
+        let st = mgr.get_status();
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("status".to_string(), st);
+        }
+        res
     })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(out)
 }
 
-async fn api_live_status_stage1(State(state): State<AppState>) -> Json<Value> {
-    Json(build_live_snapshot_stub(&state))
+async fn api_tosu_stop(State(state): State<AppState>) -> Json<Value> {
+    let mgr = Arc::clone(&state.tosu_manager);
+    let out = tokio::task::spawn_blocking(move || {
+        let mut res = mgr.stop_tosu();
+        let st = mgr.get_status();
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("status".to_string(), st);
+        }
+        res
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(out)
 }
 
-async fn api_clear_live_attempts_stage1(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let conn = state.open_db()?;
-    let deleted = conn
-        .execute("DELETE FROM live_attempts", [])
-        .unwrap_or(0);
-    Ok(Json(json!({ "ok": true, "deleted": deleted })))
+async fn api_tosu_grant_memory(State(state): State<AppState>) -> Json<Value> {
+    let mgr = Arc::clone(&state.tosu_manager);
+    let out = tokio::task::spawn_blocking(move || {
+        let mut res = mgr.grant_memory_permission();
+        let st = mgr.get_status();
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("status".to_string(), st);
+        }
+        res
+    })
+    .await
+    .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+    Json(out)
 }
 
-async fn api_tosu_status_stage1(State(state): State<AppState>) -> Json<Value> {
-    let cfg = state.load_settings();
-    Json(build_tosu_status_stub(&cfg, &state.autostart))
+async fn ws_live(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    ws.on_upgrade(move |socket| handle_live_ws(socket, state))
 }
 
-async fn ws_live_stage1(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-) -> Response {
-    ws.on_upgrade(move |socket| handle_live_ws_stage1(socket, state))
-}
-
-async fn handle_live_ws_stage1(mut socket: WebSocket, state: AppState) {
-    let snap = build_live_snapshot_stub(&state).to_string();
-    if socket.send(Message::Text(snap.into())).await.is_err() {
+async fn handle_live_ws(mut socket: WebSocket, state: AppState) {
+    let mut rx = state.live_monitor.subscribe_ws();
+    let initial = {
+        let mon = Arc::clone(&state.live_monitor);
+        tokio::task::spawn_blocking(move || mon.get_snapshot().to_string())
+            .await
+            .unwrap_or_else(|_| state.live_monitor.get_snapshot().to_string())
+    };
+    if socket.send(Message::Text(initial.into())).await.is_err() {
         return;
     }
-    while let Some(Ok(msg)) = socket.recv().await {
-        if matches!(msg, Message::Close(_)) {
-            break;
+
+    loop {
+        tokio::select! {
+            bcast = rx.recv() => {
+                match bcast {
+                    Ok(payload) => {
+                        if socket.send(Message::Text(payload.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Ping(p))) => {
+                        if socket.send(Message::Pong(p)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
         }
     }
 }

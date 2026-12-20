@@ -72,7 +72,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cfg = state.load_settings();
     let _ = state.autostart.sync_autostart_path_with(None, cfg.service.web_port);
+
+    // Zero-friction: auto-start tosu if enabled in settings and already installed
+    if cfg.service.tosu_autostart
+        && state.tosu_manager.find_binary().is_some()
+        && !state.tosu_manager.is_port_open(None)
+    {
+        let mgr = std::sync::Arc::clone(&state.tosu_manager);
+        let _ = tokio::task::spawn_blocking(move || mgr.start_tosu()).await;
+    }
+
     lazeriq::api::maybe_start_upgrade_autosync(&state);
+    state.live_monitor.start();
 
     let host = cli.host.unwrap_or_else(config::default_host);
     let port = cli.port.unwrap_or(cfg.service.web_port);
@@ -90,6 +101,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         platform_utils::open_url_in_browser(&url);
     }
 
+    let live_mon = std::sync::Arc::clone(&state.live_monitor);
+    let tosu_mgr = std::sync::Arc::clone(&state.tosu_manager);
     let app = build_router(state);
     axum::serve(
         listener,
@@ -97,6 +110,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown_signal())
     .await?;
+
+    live_mon.stop();
+    let _ = tosu_mgr.stop_tosu();
 
     Ok(())
 }
