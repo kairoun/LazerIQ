@@ -69,7 +69,8 @@ pub fn resolve_realm_bridge(root: &Path) -> PathBuf {
     } else {
         "RealmBridge"
     };
-    let candidates = [
+    let mut candidates = vec![
+        root.join("realm_bridge").join(exe_name),
         root.join("realm_bridge")
             .join("bin")
             .join("Release")
@@ -79,12 +80,18 @@ pub fn resolve_realm_bridge(root: &Path) -> PathBuf {
         root.join("bin").join(exe_name),
         root.join("bin").join("realm_bridge").join(exe_name),
     ];
+    if let Ok(exe) = env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("realm_bridge").join(exe_name));
+            candidates.push(parent.join(exe_name));
+        }
+    }
     for cand in &candidates {
-        if cand.exists() {
+        if cand.is_file() {
             return cand.clone();
         }
     }
-    candidates[0].clone()
+    candidates[1].clone()
 }
 
 pub fn default_host() -> String {
@@ -105,5 +112,5 @@ pub fn read_app_version(root: &Path) -> String {
             }
         }
     }
-    "3.1.0".to_string()
+    env!("CARGO_PKG_VERSION").to_string()
 }
