@@ -61,7 +61,7 @@ var
 begin
   if CurStep = ssInstall then
   begin
-    // Gracefully stop any running LAZERIQ/pythonw instance from previous install before overwriting files
+    // Gracefully stop any running LAZERIQ instance from previous install before overwriting files
     Exec('powershell.exe',
       '-NoProfile -WindowStyle Hidden -Command "try { Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/system/shutdown -TimeoutSec 2 } catch {} ; Start-Sleep -Milliseconds 600"',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

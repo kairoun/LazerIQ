@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "rust-rewrite"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "rust-rewrite"]
 
 jobs:
   test:
@@ -17,28 +17,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
 
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip -q
-          pip install -r requirements.txt -q
-
       - name: Build RealmBridge (.NET 10)
         run: dotnet build realm_bridge/RealmBridge.csproj -c Release
 
-      - name: Build Windows launcher (Windows only)
-        if: runner.os == 'Windows'
-        run: dotnet build packaging/windows_launcher/LazerIQLauncher.csproj -c Release
+      - name: Run Rust test suite
+        run: cargo test --verbose
 
-      - name: Run unit test suite
-        run: pytest tests/ -v
+      - name: Verify Rust release build
+        run: cargo build --release
