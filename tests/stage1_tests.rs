@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use lazeriq::api::{build_router, AppState};
-use lazeriq::autostart::{AutostartManager, SYSTEMD_SERVICE_NAME, XDG_AUTOSTART_NAME};
+use lazeriq::autostart::{AutostartManager, XDG_AUTOSTART_NAME};
 use lazeriq::config;
 use lazeriq::db;
 use lazeriq::i18n;
@@ -310,7 +310,7 @@ fn test_extract_launcher_from_proc_skips_shell_wrappers() {
 }
 
 #[test]
-fn test_autostart_legacy_systemd_migration_and_appimage_sync() {
+fn test_autostart_xdg_and_appimage_sync() {
     let tmp = tempfile::tempdir().unwrap();
     let old_app = tmp.path().join("LAZERIQ-v1.0.3-x86_64.AppImage");
     let new_app = tmp.path().join("LAZERIQ-v1.0.7-x86_64.AppImage");
@@ -318,30 +318,19 @@ fn test_autostart_legacy_systemd_migration_and_appimage_sync() {
     fs::write(&new_app, "#!/bin/sh\n").unwrap();
 
     let fake_autostart = tmp.path().join("xdg_autostart");
-    let fake_systemd = tmp.path().join("systemd_user");
-    fs::create_dir_all(&fake_systemd).unwrap();
-    let legacy_svc = fake_systemd.join(SYSTEMD_SERVICE_NAME);
-    fs::write(
-        &legacy_svc,
-        format!("[Service]\nExecStart=\"{}\" --headless\n", old_app.display()),
-    )
-    .unwrap();
-
     let mgr = AutostartManager {
         is_windows: false,
         xdg_autostart_dir: fake_autostart.clone(),
-        systemd_user_dir: fake_systemd,
         data_dir: tmp.path().join("data"),
         project_root: config::project_root(),
-        run_systemctl: false,
     };
 
-    // 1. Legacy systemd unit is automatically migrated to ~/.config/autostart/lazeriq.desktop
+    // 1. Enabling autostart writes ~/.config/autostart/lazeriq.desktop
     let old_canon = fs::canonicalize(&old_app).unwrap();
-    assert!(mgr.sync_autostart_path_with(Some(old_app.to_str().unwrap()), 8765));
+    let res_on = mgr.set_autostart_with(true, Some(old_app.to_str().unwrap()), 8765);
+    assert_eq!(res_on["ok"], json!(true));
     let desktop_file = fake_autostart.join(XDG_AUTOSTART_NAME);
     assert!(desktop_file.is_file());
-    assert!(!legacy_svc.exists());
     let content1 = fs::read_to_string(&desktop_file).unwrap();
     assert!(content1.contains(&format!("Exec=\"{}\" --headless", old_canon.display())));
     assert!(mgr.get_autostart_status().enabled);

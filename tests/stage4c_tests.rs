@@ -203,7 +203,13 @@ fn test_farm_skillset_selector_and_honest_adaptation() {
 
     let farm_tech = get_or_create_farm(&conn, "NM", true, None, "*tech/aim control", &ctx).unwrap();
     assert_eq!(farm_tech["skillset"], json!("*tech/aim control"));
-    assert_eq!(farm_tech["skillset_label"], json!("tech/aim control"));
+    assert_eq!(farm_tech["skillset_label"], json!("Tech / Aim Control"));
+
+    let mut ctx_ru = ctx.clone();
+    ctx_ru.lang = "ru".to_string();
+    assert_eq!(ctx_ru.localize_skillset("*streams/bursts"), "Стримы / Бёрсты");
+    assert_eq!(ctx_ru.localize_skillset("*tech/aim control"), "Тек / Аим-контроль");
+    assert_eq!(ctx_ru.localize_skillset("*custom/my-maps"), "custom/my-maps");
     assert!(farm_tech["available_skillsets"]
         .as_array()
         .unwrap()

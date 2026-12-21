@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,26 +14,73 @@ use lazeriq::api::{build_router, AppState};
 use lazeriq::cli::{run_cli_subcommand, Cli};
 use lazeriq::config;
 use lazeriq::launcher::{
-    bootstrap_packaged_windows_env, handle_existing_instance, probe_existing_instance,
-    request_self_restart, ExistingInstanceAction,
+    bootstrap_packaged_windows_env, handle_existing_instance, open_log_file,
+    probe_existing_instance, request_self_restart, should_detach_to_background,
+    spawn_detached_self, ExistingInstanceAction,
 };
 use lazeriq::platform_utils;
+use lazeriq::settings;
 use lazeriq::tray::{start_tray, TrayCallbacks, TrayLabels};
 use tokio::sync::Notify;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
+
+fn init_logging(is_cli_subcommand: bool, foreground: bool) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let use_console = is_cli_subcommand
+        || (foreground
+            && std::env::var_os("LAZERIQ_DETACHED").is_none()
+            && std::io::stderr().is_terminal());
+
+    if !use_console {
+        let data_dir = settings::resolve_data_dir();
+        if let Some(log_file) = open_log_file(&data_dir) {
+            let log_mutex = std::sync::Mutex::new(log_file);
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(log_mutex)
+                .try_init();
+            return;
+        }
+    }
+
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .try_init();
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
     bootstrap_packaged_windows_env();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let cli = Cli::parse();
+
+    // When started interactively from a console on Linux/Unix, automatically detach into a
+    // background session so the user can close the terminal immediately while LAZERIQ + tray keep running.
+    if should_detach_to_background(&cli) {
+        let data_dir = settings::resolve_data_dir();
+        let cfg = settings::get_settings(None);
+        let host = cli.host.clone().unwrap_or_else(config::default_host);
+        let port = cli.port.filter(|&p| p > 0).unwrap_or(cfg.service.web_port);
+        let url = format!("http://{host}:{port}");
+
+        if let Err(err) = spawn_detached_self(&data_dir) {
+            eprintln!("Error: {err}");
+            return ExitCode::from(1);
+        }
+
+        // Wait briefly for the background instance to come online so any immediate errors surface cleanly.
+        for _ in 0..30 {
+            if probe_existing_instance(&url).await.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    init_logging(cli.command.is_some(), cli.foreground);
     let state = AppState::from_env();
 
     // Initialize SQLite schema & lightweight migrations (preserving existing user DB 1-to-1)
@@ -79,7 +127,14 @@ async fn main() -> ExitCode {
         && !state.tosu_manager.is_port_open(None)
     {
         let mgr = Arc::clone(&state.tosu_manager);
-        let _ = tokio::task::spawn_blocking(move || mgr.start_tosu()).await;
+        if let Ok(res) = tokio::task::spawn_blocking(move || mgr.start_tosu()).await {
+            if res.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                if let Some(err) = res.get("error").and_then(|v| v.as_str()) {
+                    warn!("Auto-start tosu failed: {err}");
+                    state.push_notice("warn", format!("tosu: {err}"));
+                }
+            }
+        }
     }
 
     lazeriq::api::maybe_start_upgrade_autosync(&state);

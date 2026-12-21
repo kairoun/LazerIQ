@@ -144,6 +144,20 @@ impl CoachContext {
         }
     }
 
+    pub fn localize_skillset(&self, raw: &str) -> String {
+        let stripped = raw.trim().trim_start_matches('*');
+        if stripped.is_empty() {
+            return String::new();
+        }
+        let key = format!("skillset.{}", stripped.to_lowercase());
+        let res = self.t(&key, &[]);
+        if res != key {
+            res
+        } else {
+            stripped.to_string()
+        }
+    }
+
     pub fn plural_misses(&self, n: i64) -> String {
         let n_abs = n.unsigned_abs();
         let n_str = n_abs.to_string();
@@ -339,11 +353,12 @@ pub fn build_weekly_report(
     }
 
     let push_cold_prio = |cold_item: &Value, priorities: &mut Vec<Value>| {
-        let col_clean = cold_item
+        let col_raw = cold_item
             .get("collection")
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim_start_matches('*');
+        let col_label = ctx.localize_skillset(col_raw);
         let d_acc = cold_item.get("acc_delta").and_then(Value::as_f64);
         let d_miss = cold_item.get("misses_delta").and_then(Value::as_f64);
         let mut detail = Vec::new();
@@ -368,15 +383,15 @@ pub fn build_weekly_report(
             .or(sr_b.filter(|&v| v != 0.0))
             .unwrap_or(4.5);
         let sr_s = format!("{:.1}", (ref_sr - 0.35).max(1.0));
-        let goal = if col_clean.contains("stream") {
+        let goal = if col_raw.contains("stream") {
             "streams_push"
-        } else if col_clean.contains("tech") {
+        } else if col_raw.contains("tech") {
             "reading_tech"
         } else {
             "aim_control"
         };
         priorities.push(json!({
-            "title": ctx.t("be.coach.prio_cold_title", &[("col", col_clean)]),
+            "title": ctx.t("be.coach.prio_cold_title", &[("col", &col_label)]),
             "text": ctx.t("be.coach.prio_cold_text", &[("detail", &detail_str), ("sr", &sr_s)]),
             "goal": goal,
         }));
@@ -436,6 +451,7 @@ pub fn build_weekly_report(
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim_start_matches('*');
+            let r_col_label = ctx.localize_skillset(r_col);
             let days_idle = top_rusty
                 .get("days_idle")
                 .and_then(Value::as_i64)
@@ -449,8 +465,8 @@ pub fn build_weekly_report(
                 "auto"
             };
             priorities.push(json!({
-                "title": ctx.t("be.coach.prio_rusty_title", &[("col", r_col), ("days", &days_idle)]),
-                "text": ctx.t("be.coach.prio_rusty_text", &[("col", r_col)]),
+                "title": ctx.t("be.coach.prio_rusty_title", &[("col", &r_col_label), ("days", &days_idle)]),
+                "text": ctx.t("be.coach.prio_rusty_text", &[("col", &r_col_label)]),
                 "goal": goal,
             }));
         }
@@ -764,7 +780,7 @@ pub fn build_session_debrief(
         let focus = if dom.is_empty() {
             ctx.t("be.coach.debrief_mixed", &[])
         } else {
-            dom.to_string()
+            ctx.localize_skillset(dom)
         };
         let plays_s = sess
             .get("plays_count")
@@ -1579,7 +1595,7 @@ fn resolve_phase_specs(
         if !core_cols.is_empty() {
             let joined = core_cols
                 .iter()
-                .map(|c| c.trim_start_matches('*'))
+                .map(|c| ctx.localize_skillset(c))
                 .collect::<Vec<_>>()
                 .join(", ");
             auto_reason = ctx.t("be.coach.auto_reason", &[("cols", &joined)]);
@@ -1623,7 +1639,7 @@ fn resolve_phase_specs(
             }
             let joined = core_cols
                 .iter()
-                .map(|c| c.trim_start_matches('*'))
+                .map(|c| ctx.localize_skillset(c))
                 .collect::<Vec<_>>()
                 .join(", ");
             auto_reason = ctx.t("be.coach.auto_reason_balanced", &[("cols", &joined)]);
@@ -2223,7 +2239,8 @@ fn build_map_challenge(
         .filter(|&v| v > 0.0)
         .unwrap_or(base_sr);
     let col = m.get("collection").and_then(Value::as_str).unwrap_or("");
-    let col_clean = col.trim_start_matches('*');
+    let col_clean = ctx.localize_skillset(col);
+    let col_clean = col_clean.as_str();
     let tot_obj_raw = m.get("total_objects").and_then(Value::as_i64).unwrap_or(0);
     let dur_min = m
         .get("duration_min")

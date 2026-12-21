@@ -1,12 +1,18 @@
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::IsTerminal;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::platform_utils::{open_url_in_browser, terminate_pid, IS_WINDOWS};
+use crate::cli::Cli;
+use crate::platform_utils::{
+    clean_subprocess_env, configure_detached_command, open_url_in_browser, terminate_pid,
+    IS_WINDOWS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExistingInstanceAction {
@@ -126,6 +132,20 @@ pub async fn request_graceful_shutdown(url: &str, old_pid: u32, host: &str, port
     !port_is_open(host, port)
 }
 
+pub fn current_exe_mtime() -> u64 {
+    let target = env::var("APPIMAGE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok());
+    target
+        .and_then(|p| fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 pub fn current_identity(app_version: &str) -> (String, String) {
     let raw_app = env::var("APPIMAGE").unwrap_or_default();
     let raw_win = env::var("LAZERIQ_LAUNCHER_EXE").unwrap_or_default();
@@ -177,12 +197,15 @@ pub async fn handle_existing_instance(
         .and_then(Value::as_str)
         .unwrap_or("");
     let run_pid = info.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let run_mtime = info.get("exe_mtime").and_then(Value::as_u64).unwrap_or(0);
+    let this_mtime = current_exe_mtime();
 
     let same_ver = !run_ver.is_empty() && run_ver == this_ver;
     let same_bin =
         (this_ident.is_empty() && run_ident.is_empty()) || (!this_ident.is_empty() && run_ident == this_ident);
+    let same_build = this_mtime == 0 || run_mtime == this_mtime;
 
-    if same_ver && same_bin {
+    if same_ver && same_bin && same_build {
         if !headless {
             open_url_in_browser(url);
         }
@@ -194,6 +217,82 @@ pub async fn handle_existing_instance(
     println!("Updating running LAZERIQ instance ({shown_run} -> {this_ver})...");
     let _ = request_graceful_shutdown(url, run_pid, host, port).await;
     ExistingInstanceAction::StartNew
+}
+
+/// Open `<data_dir>/lazeriq.log` for append (truncating if it exceeds 5 MB).
+pub fn open_log_file(data_dir: &Path) -> Option<fs::File> {
+    let _ = fs::create_dir_all(data_dir);
+    let log_path = data_dir.join("lazeriq.log");
+    let too_big = fs::metadata(&log_path)
+        .map(|m| m.len() > 5 * 1024 * 1024)
+        .unwrap_or(false);
+    OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(too_big)
+        .append(!too_big)
+        .open(&log_path)
+        .ok()
+}
+
+/// On Unix, auto-detach into a background session when started interactively from a terminal
+/// (so closing the terminal never kills LAZERIQ or its tray icon).
+pub fn should_detach_to_background(cli: &Cli) -> bool {
+    #[cfg(unix)]
+    {
+        if cli.command.is_some() || cli.foreground || env::var_os("LAZERIQ_DETACHED").is_some() {
+            return false;
+        }
+        std::io::stdin().is_terminal() || std::io::stdout().is_terminal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = cli;
+        false
+    }
+}
+
+/// Re-launch the current LAZERIQ binary (or AppImage) in a detached session with logs routed to `lazeriq.log`.
+pub fn spawn_detached_self(data_dir: &Path) -> Result<(), String> {
+    let appimage_path = env::var("APPIMAGE")
+        .ok()
+        .filter(|p| !p.is_empty() && Path::new(p).is_file());
+
+    let mut cmd = if let Some(ref app) = appimage_path {
+        let mut c = Command::new(app);
+        c.env_clear()
+            .envs(clean_subprocess_env(None))
+            .env("LAZERIQ_DETACHED", "1");
+        c
+    } else {
+        let exe = env::current_exe().map_err(|e| format!("Failed to resolve executable: {e}"))?;
+        let mut c = Command::new(exe);
+        c.env("LAZERIQ_DETACHED", "1");
+        c
+    };
+
+    cmd.arg("--foreground");
+    for arg in env::args_os().skip(1) {
+        if arg != "--foreground" && arg != "-f" {
+            cmd.arg(arg);
+        }
+    }
+
+    cmd.stdin(Stdio::null());
+    if let Some(log_out) = open_log_file(data_dir) {
+        if let Ok(log_err) = log_out.try_clone() {
+            cmd.stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
+        } else {
+            cmd.stdout(Stdio::from(log_out)).stderr(Stdio::null());
+        }
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+
+    configure_detached_command(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to spawn detached LAZERIQ process: {e}"))
 }
 
 /// Request server restart via localhost HTTP API (used by system tray Restart action).

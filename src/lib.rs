@@ -16,6 +16,7 @@ pub mod pp_mods;
 pub mod replay_analyzer;
 pub mod replay_scene;
 pub mod settings;
+pub mod similar_engine;
 pub mod skillset_tagger;
 pub mod skin_manager;
 pub mod sync;

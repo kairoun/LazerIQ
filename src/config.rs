@@ -112,5 +112,5 @@ pub fn read_app_version(root: &Path) -> String {
             }
         }
     }
-    env!("CARGO_PKG_VERSION").to_string()
+    env!("LAZERIQ_BUILD_VERSION").to_string()
 }

@@ -38,6 +38,7 @@ use crate::platform_utils::{
 use crate::replay_analyzer;
 use crate::replay_scene;
 use crate::settings::{self, Settings};
+use crate::similar_engine;
 use crate::skillset_tagger;
 use crate::skin_manager;
 use crate::sync;
@@ -78,6 +79,7 @@ pub struct AppState {
     pub live_monitor: Arc<LiveMonitor>,
     pub sync_state: Arc<Mutex<SyncState>>,
     pub preview_info_cache: Arc<Mutex<HashMap<String, Value>>>,
+    pub notices: Arc<Mutex<Vec<Value>>>,
     pub allow_process_exit: bool,
 }
 
@@ -128,6 +130,7 @@ impl AppState {
             live_monitor: live_mon,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
+            notices: Arc::new(Mutex::new(Vec::new())),
             allow_process_exit: true,
         }
     }
@@ -142,9 +145,7 @@ impl AppState {
         let app_version = config::read_app_version(&project_root);
         let mut autostart = AutostartManager::default();
         autostart.xdg_autostart_dir = data_dir.join("xdg_autostart");
-        autostart.systemd_user_dir = data_dir.join("systemd_user");
         autostart.data_dir = data_dir.to_path_buf();
-        autostart.run_systemctl = false;
 
         let tosu_dir = data_dir.join("tosu");
         let tosu_mgr = Arc::new(TosuManager::new(
@@ -183,7 +184,23 @@ impl AppState {
             live_monitor: live_mon,
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
+            notices: Arc::new(Mutex::new(Vec::new())),
             allow_process_exit: false,
+        }
+    }
+
+    pub fn push_notice(&self, level: &str, message: impl Into<String>) {
+        static NOTICE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NOTICE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut q = self.notices.lock();
+        q.push(json!({
+            "id": id,
+            "level": level,
+            "message": message.into(),
+        }));
+        if q.len() > 20 {
+            let drain = q.len() - 20;
+            q.drain(0..drain);
         }
     }
 
@@ -383,6 +400,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/farm/recommendations", get(api_farm_recommendations))
         .route("/api/farm/feedback", post(api_farm_feedback))
         .route("/api/farm/expand", post(api_farm_expand))
+        // Similar beatmaps finder
+        .route("/api/similar/search", get(api_similar_search))
+        .route("/api/similar/recent", get(api_similar_recent))
+        .route("/api/similar/find", get(api_similar_find))
         // Live monitor & tosu management (Stage 5)
         .route("/api/live/status", get(api_live_status))
         .route("/api/live/attempts", delete(api_clear_live_attempts))
@@ -483,6 +504,8 @@ async fn api_health(State(state): State<AppState>) -> Json<Value> {
     };
 
     let sync = state.sync_state.lock().clone();
+    let notices = state.notices.lock().clone();
+    let exe_mtime = crate::launcher::current_exe_mtime();
 
     Json(json!({
         "status": "ok",
@@ -491,8 +514,10 @@ async fn api_health(State(state): State<AppState>) -> Json<Value> {
         "app_version": state.app_version,
         "appimage": real_app,
         "launcher_exe": real_win,
+        "exe_mtime": exe_mtime,
         "pid": std::process::id(),
         "sync": sync,
+        "notices": notices,
         "tosu_connected": state.live_monitor.is_tosu_connected(),
     }))
 }
@@ -573,36 +598,6 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
         }));
     }
 
-    let auto_st = state.autostart.get_autostart_status();
-    if let Ok(systemctl) = which::which("systemctl") {
-        if auto_st.installed && auto_st.active {
-            if state.allow_process_exit {
-                tokio::spawn(async move {
-                    let quoted = shlex::try_quote(systemctl.to_string_lossy().as_ref())
-                        .map(|c| c.into_owned())
-                        .unwrap_or_else(|_| systemctl.to_string_lossy().into_owned());
-                    let mut cmd = Command::new("bash");
-                    cmd.args([
-                        "-c",
-                        &format!("sleep 0.45 && {quoted} --user restart osu-coach.service"),
-                    ])
-                    .env_clear()
-                    .envs(clean_subprocess_env(None))
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                    configure_detached_command(&mut cmd);
-                    let _ = cmd.spawn();
-                });
-            }
-            return Json(json!({
-                "ok": true,
-                "service": "osu-coach.service",
-                "message": state.t("be.api.restarting_svc", &[]),
-            }));
-        }
-    }
-
     if let Some(appimage_path) = env::var("APPIMAGE").ok().filter(|p| Path::new(p).is_file()) {
         if state.allow_process_exit {
             let tosu_mgr = Arc::clone(&state.tosu_manager);
@@ -612,12 +607,16 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
                     .map(|c| c.into_owned())
                     .unwrap_or(appimage_path);
                 let mut cmd = Command::new("bash");
-                cmd.args(["-c", &format!("sleep 0.8 && exec {quoted} --headless")])
-                    .env_clear()
-                    .envs(clean_subprocess_env(None))
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
+                cmd.args([
+                    "-c",
+                    &format!("sleep 0.8 && exec {quoted} --headless --foreground"),
+                ])
+                .env_clear()
+                .envs(clean_subprocess_env(None))
+                .env("LAZERIQ_DETACHED", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
                 configure_detached_command(&mut cmd);
                 let _ = cmd.spawn();
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -631,6 +630,42 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
             "service": "appimage",
             "message": state.t("be.api.restarting_appimage", &[]),
         }));
+    }
+
+    if let Ok(exe_path) = env::current_exe() {
+        if exe_path.is_file() {
+            if state.allow_process_exit {
+                let tosu_mgr = Arc::clone(&state.tosu_manager);
+                let live_mon = Arc::clone(&state.live_monitor);
+                let port = state.load_settings().service.web_port;
+                let exe_str = exe_path.to_string_lossy().into_owned();
+                tokio::spawn(async move {
+                    let quoted = shlex::try_quote(&exe_str)
+                        .map(|c| c.into_owned())
+                        .unwrap_or(exe_str);
+                    let mut cmd = Command::new("bash");
+                    cmd.args([
+                        "-c",
+                        &format!("sleep 0.6 && exec {quoted} --headless --foreground --port {port}"),
+                    ])
+                    .env("LAZERIQ_DETACHED", "1")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                    configure_detached_command(&mut cmd);
+                    let _ = cmd.spawn();
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    live_mon.stop();
+                    let _ = tosu_mgr.stop_tosu();
+                    std::process::exit(0);
+                });
+            }
+            return Json(json!({
+                "ok": true,
+                "service": "native",
+                "message": state.t("be.api.restarting_svc", &[]),
+            }));
+        }
     }
 
     Json(json!({
@@ -2220,6 +2255,105 @@ async fn api_farm_expand(
     .await
     .map_err(|e| ApiError::internal(format!("Farm expand task failed: {e}")))?
     .map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+// ---------------- SIMILAR BEATMAPS FINDER ----------------
+
+#[derive(Debug, Deserialize)]
+struct SimilarSearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default = "default_similar_search_limit")]
+    limit: usize,
+}
+
+fn default_similar_search_limit() -> usize {
+    20
+}
+
+async fn api_similar_search(
+    State(state): State<AppState>,
+    Query(q): Query<SimilarSearchQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let res = similar_engine::search_beatmaps(&conn, &q.q, q.limit).map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct SimilarRecentQuery {
+    #[serde(default = "default_similar_recent_limit")]
+    limit: usize,
+}
+
+fn default_similar_recent_limit() -> usize {
+    8
+}
+
+async fn api_similar_recent(
+    State(state): State<AppState>,
+    Query(q): Query<SimilarRecentQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let res = similar_engine::recent_played_beatmaps(&conn, q.limit).map_err(ApiError::internal)?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct SimilarFindQuery {
+    md5: String,
+    #[serde(default = "default_mods_nm")]
+    seed_mods: String,
+    #[serde(default = "default_mods_nm")]
+    target_mods: String,
+    #[serde(default = "default_similar_sr_mode")]
+    sr_mode: String,
+    #[serde(default)]
+    ranked_only: bool,
+    #[serde(default)]
+    same_mapper: bool,
+    #[serde(default)]
+    exclude_played: bool,
+    #[serde(default = "default_similar_find_limit")]
+    limit: usize,
+    #[serde(default)]
+    offset: usize,
+}
+
+fn default_similar_sr_mode() -> String {
+    "exact".to_string()
+}
+
+fn default_similar_find_limit() -> usize {
+    18
+}
+
+async fn api_similar_find(
+    State(state): State<AppState>,
+    Query(q): Query<SimilarFindQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let db_path = state.db_path.clone();
+    let ctx = state.coach_context();
+    let req = similar_engine::SimilarQuery {
+        md5: q.md5,
+        seed_mods: q.seed_mods,
+        target_mods: q.target_mods,
+        sr_mode: q.sr_mode,
+        ranked_only: q.ranked_only,
+        same_mapper: q.same_mapper,
+        exclude_played: q.exclude_played,
+        limit: q.limit,
+        offset: q.offset,
+    };
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        similar_engine::find_similar_beatmaps(&conn, &req, &ctx)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Similar maps task failed: {e}")))?
+    .map_err(ApiError::bad_request)?;
     Ok(Json(res))
 }
 

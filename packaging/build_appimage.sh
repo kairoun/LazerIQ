@@ -25,7 +25,7 @@ mkdir -p \
 echo "==> Compiling LAZERIQ Rust release binary..."
 (
   cd "${ROOT_DIR}"
-  cargo build --release
+  LAZERIQ_BUILD_VERSION="${VERSION}" cargo build --release
 )
 cp "${ROOT_DIR}/target/release/lazeriq" "${APPDIR}/usr/bin/lazeriq"
 chmod +x "${APPDIR}/usr/bin/lazeriq"

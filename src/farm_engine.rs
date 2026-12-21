@@ -125,7 +125,7 @@ fn resolve_skillset_collections(
     }
     (
         Some(vec![skillset_key.to_string()]),
-        skillset_key.trim_start_matches('*').to_string(),
+        ctx.localize_skillset(skillset_key),
     )
 }
 
@@ -139,7 +139,7 @@ fn query_distinct_cols(conn: &Connection, sql: &str) -> Vec<String> {
     rows.flatten().collect()
 }
 
-fn list_available_farm_skillsets(conn: &Connection) -> Vec<Value> {
+fn list_available_farm_skillsets(conn: &Connection, ctx: &CoachContext) -> Vec<Value> {
     let Ok(mut stmt) = conn.prepare(
         "SELECT bc.collection_name AS name, COUNT(DISTINCT b.md5) AS cnt
          FROM beatmap_collections bc
@@ -160,7 +160,7 @@ fn list_available_farm_skillsets(conn: &Connection) -> Vec<Value> {
     };
     rows.flatten()
         .map(|(name, cnt)| {
-            let lbl = name.trim_start_matches('*').to_string();
+            let lbl = ctx.localize_skillset(&name);
             json!({
                 "id": name,
                 "label": lbl,
@@ -480,7 +480,7 @@ fn analyze_farm_form(conn: &Connection, ctx: &CoachContext) -> FarmForm {
         let avg_miss = st.miss / st.w;
         let s_rate = (st.s_cnt / st.w) * 100.0;
         let score = avg_acc - avg_miss * 1.15 + s_rate * 0.04 + (st.cnt * 0.15).min(3.0);
-        let lbl = col.trim_start_matches('*').to_string();
+        let lbl = ctx.localize_skillset(&col);
         ranked_cols.push((
             score,
             json!({
@@ -748,7 +748,8 @@ fn comfort_and_reason(
     let mut reasons: Vec<String> = Vec::new();
 
     let col = cand.collection_name.as_str();
-    let col_clean = col.trim_start_matches('*');
+    let col_clean_owned = ctx.localize_skillset(col);
+    let col_clean = col_clean_owned.as_str();
     if let Some(sel_lbl) = selected_skillset_label {
         score += 14.0;
         if !col.is_empty() && hot_col_set.contains(col) {
@@ -1699,7 +1700,7 @@ pub fn generate_farm_recommendations(
         "skillset": skillset_key,
         "skillset_label": skillset_label,
         "skillset_families": get_farm_skillset_families(ctx),
-        "available_skillsets": list_available_farm_skillsets(conn),
+        "available_skillsets": list_available_farm_skillsets(conn, ctx),
         "ranked_maps_count": ranked_cnt,
         "form": form.to_json(),
         "shelf": {
@@ -1771,7 +1772,7 @@ pub fn get_or_create_farm(
                         );
                         obj.insert(
                             "available_skillsets".to_string(),
-                            json!(list_available_farm_skillsets(conn)),
+                            json!(list_available_farm_skillsets(conn, ctx)),
                         );
                     }
                     return annotate_farm_votes_and_progress(conn, saved, &created_at, ctx);
@@ -1913,7 +1914,7 @@ pub fn expand_farm_pool(
         );
         obj.insert(
             "available_skillsets".to_string(),
-            json!(list_available_farm_skillsets(conn)),
+            json!(list_available_farm_skillsets(conn, ctx)),
         );
     }
 

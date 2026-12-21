@@ -11,7 +11,7 @@ use crate::sync;
 #[derive(Debug, Parser)]
 #[command(
     name = "lazeriq",
-    version,
+    version = env!("LAZERIQ_BUILD_VERSION"),
     about = "LAZERIQ — osu!lazer Coach & Real-Time Analytics"
 )]
 pub struct Cli {
@@ -26,6 +26,10 @@ pub struct Cli {
     /// Disable system tray icon
     #[arg(long, global = true)]
     pub no_tray: bool,
+
+    /// Stay attached to the current terminal instead of detaching to background
+    #[arg(short = 'f', long, global = true)]
+    pub foreground: bool,
 
     /// Host address to bind HTTP server (default: OSU_COACH_HOST or 127.0.0.1)
     #[arg(long, global = true)]

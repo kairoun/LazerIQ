@@ -33,6 +33,21 @@ const state = {
   farmMods: "NM",
   farmSkillset: "auto",
   farmData: null,
+  similarSeedMd5: "",
+  similarSeedMods: "NM",
+  similarTargetMods: "NM",
+  similarSrMode: "exact",
+  similarRankedOnly: false,
+  similarSameMapper: false,
+  similarExcludePlayed: false,
+  similarData: null,
+  similarItems: [],
+  similarHasMore: false,
+  similarTotal: 0,
+  similarLoading: false,
+  similarSearchResults: [],
+  similarDropdownIdx: -1,
+  similarRecentLoaded: false,
   previewMusicVol: 45,
 };
 
@@ -289,7 +304,14 @@ function fmtRuDate(ymd) {
 }
 
 function cleanColName(c) {
-  return (c || "").replace(/^\*/, "");
+  const stripped = String(c || "").trim().replace(/^\*/, "");
+  if (!stripped) return "";
+  if (window.I18N) {
+    const key = `skillset.${stripped.toLowerCase()}`;
+    const translated = window.I18N.t(key);
+    if (translated && translated !== key) return translated;
+  }
+  return stripped;
 }
 
 function fmtMisses(n) {
@@ -1740,6 +1762,7 @@ function renderLiveSnapshot(snap) {
   } else {
     mapPanel.classList.add("hidden");
   }
+  updateSimilarLiveButton();
 
   // 4. Live Session Phase & Counters (REAL dynamic peak_window!)
   const sess = snap.session || {};
@@ -2491,7 +2514,7 @@ function renderFarmSkillsetControls(data) {
     ${avail.length ? `
       <select id="farmSkillsetSelect" class="osu-select farm-skillset-select ${!isFamily ? "active" : ""}" title="${esc(tr("farm.exact_skillset_title"))}">
         <option value="">${esc(tr("farm.exact_skillset"))}</option>
-        ${avail.map(s => `<option value="${esc(s.id)}" ${cur === s.id ? "selected" : ""}>${esc(s.label)} (${s.ranked_count})</option>`).join("")}
+        ${avail.map(s => `<option value="${esc(s.id)}" ${cur === s.id ? "selected" : ""}>${esc(cleanColName(s.id) || s.label)} (${s.ranked_count})</option>`).join("")}
       </select>
     ` : ""}
   `;
@@ -2522,7 +2545,12 @@ async function loadFarm(refresh = false) {
   const secEl = document.getElementById("farmSections");
   const changed = !state.farmData || state.farmData.mods !== state.farmMods || (state.farmData.skillset || "auto") !== state.farmSkillset;
   if (secEl && (refresh || changed)) {
-    const skTxt = state.farmSkillset !== "auto" ? ` (${state.farmSkillset.replace(/^family:/, "").replace(/^\*/, "")})` : "";
+    const skLabel = state.farmSkillset === "auto"
+      ? ""
+      : (state.farmSkillset.startsWith("family:")
+        ? famLabel(state.farmSkillset.replace(/^family:/, ""))
+        : cleanColName(state.farmSkillset));
+    const skTxt = skLabel ? ` (${skLabel})` : "";
     const modsTxt = state.farmMods !== "NM" ? tr("coach.for_mods", { mods: state.farmMods }) : "";
     secEl.innerHTML = `<div class="panel"><div class="empty-msg">${esc(tr("farm.loading_cards", { sk: skTxt, mods: modsTxt }))}</div></div>`;
   }
@@ -2645,7 +2673,10 @@ function renderFarm(data) {
   }
 
   const hotHtml = (form.hot_collections || []).length
-    ? form.hot_collections.map(c => `<button type="button" class="tag-chip farm-hot-tag ${state.farmSkillset === c.collection ? "active" : ""}" data-farm-hot-col="${esc(c.collection)}" title="${esc(tr("farm.hot_chip_title", { label: c.label, acc: c.avg_acc, misses: c.avg_miss }))}">${esc(c.label)}</button>`).join("")
+    ? form.hot_collections.map(c => {
+      const lbl = c.collection ? cleanColName(c.collection) : (c.label || "");
+      return `<button type="button" class="tag-chip farm-hot-tag ${state.farmSkillset === c.collection ? "active" : ""}" data-farm-hot-col="${esc(c.collection)}" title="${esc(tr("farm.hot_chip_title", { label: lbl, acc: c.avg_acc, misses: c.avg_miss }))}">${esc(lbl)}</button>`;
+    }).join("")
     : `<span class="muted">${esc(tr("farm.hot_empty"))}</span>`;
 
   const strip = document.getElementById("farmSummaryStrip");
@@ -2797,6 +2828,462 @@ function renderFarm(data) {
     pill.addEventListener("mousemove", positionChartTooltip);
     pill.addEventListener("mouseleave", hideChartTooltip);
   });
+}
+
+// ---------------- SIMILAR BEATMAPS FINDER ----------------
+function updateSimilarLiveButton() {
+  const btn = document.getElementById("btnSimilarFromLive");
+  if (!btn) return;
+  const bm = liveSnapshot?.tosu_connected ? liveSnapshot?.beatmap : null;
+  if (bm && bm.md5) {
+    btn.classList.remove("hidden");
+    const label = bm.title ? `${bm.title}${bm.diff_name ? ` [${bm.diff_name}]` : ""}` : tr("similar.from_live");
+    btn.title = tr("similar.from_live_map_title", { map: label });
+  } else {
+    btn.classList.add("hidden");
+  }
+}
+
+function closeSimilarDropdown() {
+  const dd = document.getElementById("similarSearchDropdown");
+  if (dd) dd.classList.add("hidden");
+  state.similarDropdownIdx = -1;
+}
+
+function renderSimilarDropdown(items, query) {
+  const dd = document.getElementById("similarSearchDropdown");
+  if (!dd) return;
+  state.similarSearchResults = items || [];
+  state.similarDropdownIdx = -1;
+
+  if (!query || !query.trim()) {
+    dd.classList.add("hidden");
+    return;
+  }
+  dd.classList.remove("hidden");
+
+  if (!items || !items.length) {
+    dd.innerHTML = `<div class="sim-dd-empty">${esc(tr("similar.search_empty"))}</div>`;
+    return;
+  }
+
+  dd.innerHTML = items.map((m, idx) => `
+    <div class="sim-dd-item" role="option" data-sim-pick-idx="${idx}">
+      <div class="sim-dd-left">
+        <div class="sim-dd-thumb" style="${bgStyle(m.md5)}"></div>
+        <div class="sim-dd-text">
+          <div class="sim-dd-title">${esc(m.title || "?")}</div>
+          <div class="sim-dd-sub">${metaRowHtml([
+            `<span class="sim-dd-diff">[${esc(m.diff_name || "")}]</span>`,
+            esc(m.artist || ""),
+            m.creator ? esc(m.creator) : "",
+          ])}</div>
+        </div>
+      </div>
+      <div class="sim-dd-right">
+        <span class="wo-stat sr">${Number(m.star_rating || 0).toFixed(2)}${uiIcon("star", 11)}</span>
+        ${m.bpm ? `<span class="wo-stat">${Math.round(Number(m.bpm))} BPM</span>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  dd.querySelectorAll("[data-sim-pick-idx]").forEach(row => {
+    row.addEventListener("mousedown", ev => {
+      ev.preventDefault();
+      const i = Number(row.dataset.simPickIdx);
+      const picked = state.similarSearchResults[i];
+      if (picked && picked.md5) {
+        selectSimilarSeed(picked.md5, "NM");
+      }
+    });
+  });
+}
+
+function highlightSimilarDropdownIdx(idx) {
+  const dd = document.getElementById("similarSearchDropdown");
+  if (!dd) return;
+  const rows = dd.querySelectorAll(".sim-dd-item");
+  if (!rows.length) return;
+  const clamped = ((idx % rows.length) + rows.length) % rows.length;
+  state.similarDropdownIdx = clamped;
+  rows.forEach((r, i) => r.classList.toggle("active", i === clamped));
+  rows[clamped]?.scrollIntoView({ block: "nearest" });
+}
+
+async function runSimilarSearch(q) {
+  const trimmed = String(q || "").trim();
+  document.getElementById("similarSearchClear")?.classList.toggle("hidden", !trimmed);
+  if (!trimmed) {
+    closeSimilarDropdown();
+    return;
+  }
+  try {
+    const res = await apiGet(`/api/similar/search?q=${encodeURIComponent(trimmed)}&limit=20`);
+    const curVal = document.getElementById("similarSearchInput")?.value?.trim() || "";
+    if (curVal !== trimmed) return;
+    renderSimilarDropdown(res.items || [], trimmed);
+  } catch {
+    closeSimilarDropdown();
+  }
+}
+
+async function loadSimilarRecent() {
+  const grid = document.getElementById("similarRecentGrid");
+  if (!grid) return;
+  try {
+    const res = await apiGet("/api/similar/recent?limit=8");
+    const items = res.items || [];
+    state.similarRecentLoaded = true;
+    if (!items.length) {
+      grid.innerHTML = `<div class="empty-msg">${esc(tr("similar.recent_empty"))}</div>`;
+      return;
+    }
+    grid.innerHTML = items.map(m => `
+      <div class="map-card sim-recent-card" style="${bgStyle(m.md5)}" data-sim-recent-md5="${esc(m.md5)}" data-sim-recent-mods="${esc(m.last_mods || "NM")}">
+        <div class="map-card-inner">
+          <div class="mc-left">
+            ${renderAudioPreviewBtn(m.md5)}
+            <div class="mc-text">
+              <div class="mc-title" title="${esc(m.title)}">${esc(m.title || "?")}</div>
+              <div class="mc-sub">${metaRowHtml([
+                `<span class="wo-diff-txt">[${esc(m.diff_name || "")}]</span>`,
+                m.last_mods && m.last_mods !== "NM" ? modBadgesHtml(m.last_mods, null, { compact: true }) : "",
+                `<span class="inline-sr">${Number(m.star_rating || 0).toFixed(2)}${uiIcon("star", 11)}</span>`,
+                m.bpm ? `${Math.round(Number(m.bpm))} BPM` : "",
+              ])}</div>
+            </div>
+          </div>
+          <div class="mc-right">
+            <span class="btn-ghost btn-with-ic">${uiIcon("radar", 13)}<span>${esc(tr("similar.pick_btn"))}</span></span>
+          </div>
+        </div>
+      </div>
+    `).join("");
+
+    grid.querySelectorAll("[data-sim-recent-md5]").forEach(card => {
+      card.addEventListener("click", () => {
+        selectSimilarSeed(card.dataset.simRecentMd5, card.dataset.simRecentMods || "NM");
+      });
+    });
+  } catch {
+    grid.innerHTML = `<div class="empty-msg">${esc(tr("similar.recent_empty"))}</div>`;
+  }
+}
+
+function syncSimilarFilterUi() {
+  document.querySelectorAll("#similarSrModeGroup .seg-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.srmode === state.similarSrMode);
+  });
+  document.getElementById("simToggleRanked")?.classList.toggle("active", !!state.similarRankedOnly);
+  document.getElementById("simToggleMapper")?.classList.toggle("active", !!state.similarSameMapper);
+  document.getElementById("simToggleUnplayed")?.classList.toggle("active", !!state.similarExcludePlayed);
+
+  mountModPicker(
+    document.getElementById("similarTargetModPicker"),
+    state.similarTargetMods,
+    nextMods => {
+      state.similarTargetMods = nextMods;
+      if (state.similarSeedMd5) loadSimilarResults(false);
+    },
+    tr("similar.target_mods_label")
+  );
+}
+
+function selectSimilarSeed(md5, seedMods = "NM") {
+  if (!md5) return;
+  closeSimilarDropdown();
+  state.similarSeedMd5 = md5;
+  state.similarSeedMods = seedMods || "NM";
+  const banner = document.getElementById("similarExportBanner");
+  if (banner) banner.classList.add("hidden");
+  loadSimilarResults(false);
+}
+
+function clearSimilarSeed() {
+  state.similarSeedMd5 = "";
+  state.similarSeedMods = "NM";
+  state.similarData = null;
+  state.similarItems = [];
+  state.similarHasMore = false;
+  state.similarTotal = 0;
+
+  const input = document.getElementById("similarSearchInput");
+  if (input) input.value = "";
+  document.getElementById("similarSearchClear")?.classList.add("hidden");
+  document.getElementById("similarSeedCard")?.classList.add("hidden");
+  document.getElementById("similarFiltersBar")?.classList.add("hidden");
+  document.getElementById("similarResultsPanel")?.classList.add("hidden");
+  document.getElementById("btnExportSimilar")?.classList.add("hidden");
+  document.getElementById("similarExportBanner")?.classList.add("hidden");
+  document.getElementById("similarRecentPanel")?.classList.remove("hidden");
+  loadSimilarRecent();
+}
+
+function renderSimilarSeed(seed, hl) {
+  const box = document.getElementById("similarSeedCard");
+  if (!box || !seed) return;
+  box.classList.remove("hidden");
+
+  const input = document.getElementById("similarSearchInput");
+  if (input && document.activeElement !== input) {
+    input.value = `${seed.title || ""}${seed.diff_name ? ` [${seed.diff_name}]` : ""}`;
+    document.getElementById("similarSearchClear")?.classList.remove("hidden");
+  }
+
+  const styleTags = (seed.style_tags || []).map(s => `<span class="sim-style-pill">${esc(s)}</span>`).join("");
+  const colTags = (seed.collections || []).slice(0, 3).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
+  const baseTip = baseStatsTooltip(seed);
+
+  box.innerHTML = `
+    <div class="sim-seed-hero" style="${bgStyle(seed.md5)}">
+      <div class="sim-seed-inner">
+        <div class="sim-seed-top">
+          <div class="sim-seed-left">
+            ${renderAudioPreviewBtn(seed.md5, "lg")}
+            <div class="mc-text">
+              <div class="sim-seed-title">${esc(seed.title || "?")}</div>
+              <div class="sim-seed-sub">
+                <span class="wo-diff-txt">[${esc(seed.diff_name || "")}]</span>
+                ${seed.artist ? `<span>${esc(seed.artist)}</span>` : ""}
+                ${seed.creator ? `<span class="sim-mapper-txt" title="${esc(seed.creator)}">${esc(tr("similar.mapped_by", { mapper: seed.creator }))}</span>` : ""}
+                ${seed.mods && seed.mods !== "NM" ? modBadgesHtml(seed.mods, null, { compact: true }) : ""}
+              </div>
+            </div>
+          </div>
+          <div class="sim-seed-actions">
+            <button class="play-game-btn btn-with-ic" id="btnSimilarOpenSeed" title="${esc(tr("common.in_game_title"))}">${uiIcon("external", 12)}<span>${esc(tr("common.in_game"))}</span></button>
+            <button class="btn-ghost btn-with-ic" id="btnSimilarClearSeed" title="${esc(tr("similar.change_map"))}">${uiIcon("x", 13)}<span>${esc(tr("similar.change_map"))}</span></button>
+          </div>
+        </div>
+
+        <div ${baseTip ? `title="${esc(baseTip)}"` : ""}>
+          ${renderStatChips(seed, { highlight: hl })}
+        </div>
+
+        <div class="sim-seed-bottom">
+          <div class="sim-style-pills">${styleTags}${colTags}</div>
+          <div class="mod-picker-row sim-seed-mods" id="similarSeedModPicker"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btnSimilarOpenSeed")?.addEventListener("click", ev => openBeatmapInGame(seed.md5, ev));
+  document.getElementById("btnSimilarClearSeed")?.addEventListener("click", clearSimilarSeed);
+  mountModPicker(
+    document.getElementById("similarSeedModPicker"),
+    state.similarSeedMods,
+    nextMods => {
+      state.similarSeedMods = nextMods;
+      loadSimilarResults(false);
+    },
+    tr("similar.seed_mods_label")
+  );
+}
+
+function renderSimilarResults(data, append = false) {
+  state.similarData = data;
+  const hl = data.highlight || {};
+  const newItems = data.items || [];
+  if (append) {
+    const existing = new Set(state.similarItems.map(x => x.md5));
+    for (const it of newItems) {
+      if (!existing.has(it.md5)) state.similarItems.push(it);
+    }
+  } else {
+    state.similarItems = newItems.slice();
+  }
+  state.similarHasMore = !!data.has_more;
+  state.similarTotal = Number(data.total_matches || state.similarItems.length);
+
+  renderSimilarSeed(data.seed, hl);
+  document.getElementById("similarRecentPanel")?.classList.add("hidden");
+  document.getElementById("similarFiltersBar")?.classList.remove("hidden");
+  syncSimilarFilterUi();
+
+  const resPanel = document.getElementById("similarResultsPanel");
+  const grid = document.getElementById("similarResultsGrid");
+  const cntPill = document.getElementById("similarResultsCount");
+  const subEl = document.getElementById("similarResultsSub");
+  const moreWrap = document.getElementById("similarLoadMoreWrap");
+  const expBtn = document.getElementById("btnExportSimilar");
+
+  resPanel?.classList.remove("hidden");
+  if (cntPill) cntPill.textContent = `${state.similarItems.length} / ${state.similarTotal}`;
+  if (subEl) {
+    const modTag = data.target_mods && data.target_mods !== "NM" ? ` +${data.target_mods}` : "";
+    subEl.textContent = tr("similar.results_sub", {
+      count: state.similarTotal,
+      mods: modTag,
+    });
+  }
+  if (expBtn) {
+    expBtn.classList.toggle("hidden", state.similarItems.length === 0);
+    expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: data.export_collection_name || "*coach/similar" }))}</span>`;
+  }
+  if (moreWrap) {
+    moreWrap.classList.toggle("hidden", !state.similarHasMore);
+  }
+
+  if (!grid) return;
+  if (!state.similarItems.length) {
+    grid.innerHTML = `<div class="empty-msg" style="grid-column:1/-1">${esc(tr("similar.no_matches"))}</div>`;
+    return;
+  }
+
+  grid.innerHTML = state.similarItems.map(m => {
+    const pct = Number(m.similarity_pct || 0);
+    const pctCls = pct >= 84 ? "high" : (pct >= 72 ? "mid" : "low");
+    const mapModHtml = m.mods && m.mods !== "NM" ? modBadgesHtml(m.mods, null, { compact: true }) : "";
+    const baseTip = baseStatsTooltip(m);
+    const reasonsHtml = (m.reasons || []).map(r => `<span class="sim-reason-chip">${esc(r)}</span>`).join("");
+    const bp = m.best_play;
+    const bpHtml = bp
+      ? `<span class="sim-played-pill" title="${esc(tr("similar.best_play_title"))}">${Number(bp.acc || 0).toFixed(1)}% ${esc(fmtMisses(bp.nmiss || 0))}</span>`
+      : "";
+
+    return `
+      <div class="map-card wo-card" style="${bgStyle(m.md5)}" data-sim-card="${esc(m.md5)}">
+        <div class="map-card-inner wo-card-inner">
+          <div class="wo-top">
+            <div class="wo-head-left">
+              ${renderAudioPreviewBtn(m.md5)}
+              <div class="mc-text">
+                <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
+                <div class="mc-sub wo-sub-row">
+                  <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
+                  ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                  ${mapModHtml}
+                </div>
+              </div>
+            </div>
+            <div class="wo-head-actions">
+              <span class="sim-match-pill ${pctCls}" title="${esc(tr("similar.match_title"))}">${pct}%</span>
+              <button class="sim-pivot-btn" data-sim-pivot="${esc(m.md5)}" data-sim-pivot-mods="${esc(m.mods || "NM")}" title="${esc(tr("similar.pivot_title"))}" aria-label="${esc(tr("similar.pivot_title"))}">${uiIcon("radar", 14)}</button>
+              <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="${esc(tr("common.in_game_title"))}">${uiIcon("external", 12)}<span>${esc(tr("common.in_game"))}</span></button>
+            </div>
+          </div>
+          <div class="wo-mid" ${baseTip ? `title="${esc(baseTip)}"` : ""}>
+            ${renderStatChips(m, { highlight: hl })}
+          </div>
+          <div class="wo-foot">
+            <div class="sim-reason-pills">${reasonsHtml}</div>
+            <div class="wo-foot-right">
+              ${bpHtml}
+              ${!bp && m.creator ? `<span class="sim-mapper-txt" title="${esc(m.creator)}">${esc(m.creator)}</span>` : ""}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  grid.querySelectorAll("[data-open-map]").forEach(btn => {
+    btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.openMap, ev));
+  });
+  grid.querySelectorAll("[data-sim-pivot]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      selectSimilarSeed(btn.dataset.simPivot, btn.dataset.simPivotMods || "NM");
+      document.getElementById("similarHeaderPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  grid.querySelectorAll("[data-sim-card]").forEach(card => {
+    card.addEventListener("click", ev => openBeatmapInGame(card.dataset.simCard, ev));
+  });
+}
+
+async function loadSimilarResults(append = false) {
+  if (!state.similarSeedMd5 || state.similarLoading) return;
+  state.similarLoading = true;
+  const resPanel = document.getElementById("similarResultsPanel");
+  const grid = document.getElementById("similarResultsGrid");
+  const moreBtn = document.getElementById("btnSimilarLoadMore");
+
+  if (append) {
+    if (moreBtn) moreBtn.disabled = true;
+  } else {
+    resPanel?.classList.remove("hidden");
+    if (grid) {
+      grid.innerHTML = `<div class="empty-msg" style="grid-column:1/-1">${esc(tr("similar.loading"))}</div>`;
+    }
+  }
+
+  try {
+    const offset = append ? state.similarItems.length : 0;
+    const qs = new URLSearchParams({
+      md5: state.similarSeedMd5,
+      seed_mods: state.similarSeedMods || "NM",
+      target_mods: state.similarTargetMods || "NM",
+      sr_mode: state.similarSrMode || "exact",
+      ranked_only: state.similarRankedOnly ? "true" : "false",
+      same_mapper: state.similarSameMapper ? "true" : "false",
+      exclude_played: state.similarExcludePlayed ? "true" : "false",
+      limit: "18",
+      offset: String(offset),
+    });
+    const data = await apiGet(`/api/similar/find?${qs.toString()}`);
+    renderSimilarResults(data, append);
+  } catch (err) {
+    if (!append && grid) {
+      grid.innerHTML = `<div class="empty-msg" style="grid-column:1/-1">${esc(err?.message || tr("similar.load_err"))}</div>`;
+    } else {
+      showToast(tr("similar.load_err"));
+    }
+  } finally {
+    state.similarLoading = false;
+    if (moreBtn) moreBtn.disabled = false;
+  }
+}
+
+async function exportSimilarToRealm() {
+  if (!state.similarItems.length) {
+    showToast(tr("farm.export_empty"));
+    return;
+  }
+  const md5s = state.similarItems.map(m => m.md5).filter(Boolean);
+  const colName = state.similarData?.export_collection_name || "*coach/similar";
+  const btn = document.getElementById("btnExportSimilar");
+  const banner = document.getElementById("similarExportBanner");
+  btn.disabled = true;
+  btn.textContent = tr("coach.export_saving");
+  try {
+    const r = await fetch("/api/coach/export-collection", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ md5s, collection_name: colName }),
+    });
+    const d = await r.json();
+    banner.classList.remove("hidden", "ok", "warn", "err");
+    if (d.ok) {
+      banner.classList.add("ok");
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("check", 15)}<span>${esc(tr("similar.export_ok", { collection: d.collection, count: d.maps_count }))}</span></span>`;
+      showToast(tr("coach.export_toast_ok", { collection: d.collection, count: d.maps_count }));
+    } else if (d.osu_running) {
+      banner.classList.add("warn");
+      banner.innerHTML = `<span class="btn-with-ic">${uiIcon("alert", 15)}<span>${esc(d.error)}</span></span>`;
+      showToast(tr("coach.export_close_osu"));
+    } else {
+      banner.classList.add("err");
+      banner.textContent = tr("coach.export_error", { error: d.error || tr("coach.export_save_err") });
+    }
+  } catch {
+    banner.classList.remove("hidden", "ok", "warn");
+    banner.classList.add("err");
+    banner.textContent = tr("common.server_error");
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: colName }))}</span>`;
+  }
+}
+
+async function loadSimilarTab() {
+  updateSimilarLiveButton();
+  if (state.similarSeedMd5) {
+    await loadSimilarResults(false);
+  } else {
+    await loadSimilarRecent();
+  }
 }
 
 // ---------------- SETTINGS MODAL (5 TABS) ----------------
@@ -3337,7 +3824,6 @@ function renderSettingsBody() {
     const auto = settingsUI.autostart || {};
     const tosu = settingsUI.tosu || {};
     const loc = localeTag();
-    const backendLbl = auto.backend === "windows_registry" ? tr("settings.svc_backend_win") : tr("settings.svc_backend_linux");
     const tosuStateTxt = tosu.installed
       ? (tosu.running ? tr("live.sys_running") : tr("live.sys_installed"))
       : tr("live.sys_not_installed");
@@ -3404,7 +3890,7 @@ function renderSettingsBody() {
           <button class="sys-toggle ${sv.tosu_autostart ? "on" : ""}" id="tTosuAuto"></button>
         </div>
         <div class="s-row">
-          <span>${esc(tr("settings.svc_sys_auto", { backend: backendLbl }))}</span>
+          <span>${esc(tr("settings.svc_sys_auto"))}</span>
           <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
         </div>
         <div class="s-row" style="margin-top:4px">
@@ -3549,6 +4035,7 @@ async function applyLanguageChange() {
   state.coachGoals = [];
   state.collections = [];
   state.farmData = null;
+  state.similarRecentLoaded = false;
   lastSetupCardSig = "";
   state.lastLiveAttemptsSig = "";
   if (liveSnapshot) {
@@ -3632,6 +4119,7 @@ function reloadCurrentTab() {
   if (state.tab === "live") pollLiveOnce();
   if (state.tab === "coach") loadCoach();
   if (state.tab === "farm") loadFarm();
+  if (state.tab === "similar") loadSimilarTab();
   if (state.tab === "trends") loadTrends();
   if (state.tab === "sessions") loadSessions();
   if (state.tab === "replays") loadScores();
@@ -3826,6 +4314,103 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btnExportFarm")?.addEventListener("click", exportFarmToRealm);
 
+  // Similar Beatmaps controls
+  let simSearchTimer = null;
+  const simInput = document.getElementById("similarSearchInput");
+  simInput?.addEventListener("input", () => {
+    clearTimeout(simSearchTimer);
+    const val = simInput.value;
+    document.getElementById("similarSearchClear")?.classList.toggle("hidden", !val.trim());
+    simSearchTimer = setTimeout(() => runSimilarSearch(val), 180);
+  });
+  simInput?.addEventListener("focus", () => {
+    const seed = state.similarData?.seed;
+    const seedLabel = seed ? `${seed.title || ""}${seed.diff_name ? ` [${seed.diff_name}]` : ""}` : "";
+    if (state.similarSeedMd5 && simInput.value === seedLabel) {
+      simInput.select();
+      return;
+    }
+    if (simInput.value.trim()) {
+      runSimilarSearch(simInput.value);
+    }
+  });
+  simInput?.addEventListener("keydown", ev => {
+    const dd = document.getElementById("similarSearchDropdown");
+    const open = dd && !dd.classList.contains("hidden");
+    if (ev.key === "ArrowDown" && open) {
+      ev.preventDefault();
+      highlightSimilarDropdownIdx(state.similarDropdownIdx + 1);
+    } else if (ev.key === "ArrowUp" && open) {
+      ev.preventDefault();
+      highlightSimilarDropdownIdx(state.similarDropdownIdx - 1);
+    } else if (ev.key === "Enter" && open) {
+      ev.preventDefault();
+      const idx = state.similarDropdownIdx >= 0 ? state.similarDropdownIdx : 0;
+      const picked = state.similarSearchResults[idx];
+      if (picked && picked.md5) {
+        selectSimilarSeed(picked.md5, "NM");
+      }
+    } else if (ev.key === "Escape") {
+      closeSimilarDropdown();
+    }
+  });
+  document.getElementById("similarSearchClear")?.addEventListener("click", () => {
+    if (state.similarSeedMd5) {
+      clearSimilarSeed();
+    } else if (simInput) {
+      simInput.value = "";
+      document.getElementById("similarSearchClear")?.classList.add("hidden");
+      closeSimilarDropdown();
+      simInput.focus();
+    }
+  });
+  document.addEventListener("click", ev => {
+    if (!ev.target.closest?.("#similarSearchWrap")) {
+      closeSimilarDropdown();
+    }
+  });
+  document.getElementById("btnSimilarFromLive")?.addEventListener("click", () => {
+    const bm = liveSnapshot?.tosu_connected ? liveSnapshot?.beatmap : null;
+    if (!bm || !bm.md5) {
+      showToast(tr("similar.no_live_map"));
+      return;
+    }
+    const rawMods = liveSnapshot?.play?.mods || "NM";
+    const normMods = typeof window.toggleModInString === "function"
+      ? (window.parseMods?.(rawMods) || [])
+          .map(m => m.acronym === "NC" ? "DT" : m.acronym)
+          .filter(m => ["HD", "HR", "EZ", "DT", "FL"].includes(m))
+          .join("") || "NM"
+      : "NM";
+    selectSimilarSeed(bm.md5, normMods);
+  });
+  document.getElementById("btnExportSimilar")?.addEventListener("click", exportSimilarToRealm);
+  document.querySelectorAll("#similarSrModeGroup .seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.similarSrMode = btn.dataset.srmode || "exact";
+      syncSimilarFilterUi();
+      if (state.similarSeedMd5) loadSimilarResults(false);
+    });
+  });
+  document.getElementById("simToggleRanked")?.addEventListener("click", () => {
+    state.similarRankedOnly = !state.similarRankedOnly;
+    syncSimilarFilterUi();
+    if (state.similarSeedMd5) loadSimilarResults(false);
+  });
+  document.getElementById("simToggleMapper")?.addEventListener("click", () => {
+    state.similarSameMapper = !state.similarSameMapper;
+    syncSimilarFilterUi();
+    if (state.similarSeedMd5) loadSimilarResults(false);
+  });
+  document.getElementById("simToggleUnplayed")?.addEventListener("click", () => {
+    state.similarExcludePlayed = !state.similarExcludePlayed;
+    syncSimilarFilterUi();
+    if (state.similarSeedMd5) loadSimilarResults(false);
+  });
+  document.getElementById("btnSimilarLoadMore")?.addEventListener("click", () => {
+    loadSimilarResults(true);
+  });
+
   // Delegated Beatmap Audio Preview click handler (capture phase so card click never fires!)
   document.addEventListener("click", ev => {
     const btn = ev.target.closest?.(".audio-prev-btn[data-preview-md5]");
@@ -3882,7 +4467,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const qs = new URLSearchParams(window.location.search);
   const initTab = qs.get("tab");
-  if (initTab && ["overview", "live", "coach", "farm", "trends", "sessions", "replays"].includes(initTab)) {
+  if (initTab && ["overview", "live", "coach", "farm", "similar", "trends", "sessions", "replays"].includes(initTab)) {
     await loadOverview();
     switchTab(initTab);
   } else {
@@ -3908,6 +4493,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.addEventListener("visibilitychange", onReturnToTab);
   window.addEventListener("focus", onReturnToTab);
   loadTrends().catch(() => {});
+  apiGet("/api/health").then(h => {
+    const notices = Array.isArray(h?.notices) ? h.notices : [];
+    if (!notices.length) return;
+    let seen = [];
+    try { seen = JSON.parse(sessionStorage.getItem("lazeriq.seenNotices") || "[]"); } catch {}
+    const seenSet = new Set(seen);
+    const fresh = notices.filter(n => n && n.message && !seenSet.has(n.id));
+    if (fresh.length) {
+      showToast(fresh[fresh.length - 1].message);
+      fresh.forEach(n => seenSet.add(n.id));
+      try { sessionStorage.setItem("lazeriq.seenNotices", JSON.stringify([...seenSet].slice(-30))); } catch {}
+    }
+  }).catch(() => {});
   if (window.LazerOnboarding && typeof window.LazerOnboarding.autoCheck === "function") {
     window.LazerOnboarding.autoCheck();
   }

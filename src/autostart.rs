@@ -7,10 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config;
-use crate::platform_utils::{clean_subprocess_env, configure_hidden_command, home_dir, IS_WINDOWS};
+use crate::platform_utils::{configure_hidden_command, home_dir, IS_WINDOWS};
 use crate::settings;
 
-pub const SYSTEMD_SERVICE_NAME: &str = "osu-coach.service";
 pub const XDG_AUTOSTART_NAME: &str = "lazeriq.desktop";
 pub const WIN_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 pub const WIN_RUN_VALUE: &str = "LAZERIQ";
@@ -31,11 +30,8 @@ pub struct AutostartStatus {
 pub struct AutostartManager {
     pub is_windows: bool,
     pub xdg_autostart_dir: PathBuf,
-    pub systemd_user_dir: PathBuf,
     pub data_dir: PathBuf,
     pub project_root: PathBuf,
-    /// When false in isolated unit tests, skips invoking real `systemctl --user`.
-    pub run_systemctl: bool,
 }
 
 impl Default for AutostartManager {
@@ -49,10 +45,8 @@ impl Default for AutostartManager {
         Self {
             is_windows: IS_WINDOWS,
             xdg_autostart_dir: xdg_cfg.join("autostart"),
-            systemd_user_dir: xdg_cfg.join("systemd").join("user"),
             data_dir: settings::resolve_data_dir(),
             project_root: config::project_root(),
-            run_systemctl: true,
         }
     }
 }
@@ -89,7 +83,11 @@ impl AutostartManager {
         has_exec
     }
 
-    fn linux_autostart_command(&self, appimage_override: Option<&str>, web_port: u16) -> (String, String) {
+    fn linux_autostart_command(
+        &self,
+        appimage_override: Option<&str>,
+        web_port: u16,
+    ) -> (String, String) {
         let appimage_env = env::var("APPIMAGE").ok();
         let appimage = appimage_override
             .or(appimage_env.as_deref())
@@ -107,7 +105,8 @@ impl AutostartManager {
             );
         }
 
-        let exe = env::current_exe().unwrap_or_else(|_| self.project_root.join("target/release/lazeriq"));
+        let exe =
+            env::current_exe().unwrap_or_else(|_| self.project_root.join("target/release/lazeriq"));
         (
             format!("\"{}\" --headless --port {web_port}", exe.to_string_lossy()),
             self.project_root.to_string_lossy().into_owned(),
@@ -135,74 +134,6 @@ impl AutostartManager {
             }
         }
         "lazeriq".to_string()
-    }
-
-    fn is_legacy_systemd_autostart_enabled(&self) -> (bool, bool) {
-        let service_path = self.systemd_user_dir.join(SYSTEMD_SERVICE_NAME);
-        if !service_path.exists() {
-            return (false, false);
-        }
-        if !self.run_systemctl {
-            return (true, true);
-        }
-        let Ok(systemctl) = which::which("systemctl") else {
-            return (false, false);
-        };
-        let env_map = clean_subprocess_env(None);
-        let enabled = Command::new(&systemctl)
-            .args(["--user", "is-enabled", SYSTEMD_SERVICE_NAME])
-            .env_clear()
-            .envs(&env_map)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        let active = Command::new(&systemctl)
-            .args(["--user", "is-active", SYSTEMD_SERVICE_NAME])
-            .env_clear()
-            .envs(&env_map)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        (enabled, active)
-    }
-
-    fn disable_legacy_systemd_autostart(&self) {
-        let service_path = self.systemd_user_dir.join(SYSTEMD_SERVICE_NAME);
-        let wants_link = self
-            .systemd_user_dir
-            .join("default.target.wants")
-            .join(SYSTEMD_SERVICE_NAME);
-        let had_unit = service_path.exists()
-            || wants_link.exists()
-            || fs::symlink_metadata(&wants_link).is_ok();
-        if !had_unit {
-            return;
-        }
-        if self.run_systemctl {
-            if let Ok(systemctl) = which::which("systemctl") {
-                let env_map = clean_subprocess_env(None);
-                let _ = Command::new(&systemctl)
-                    .args(["--user", "disable", SYSTEMD_SERVICE_NAME])
-                    .env_clear()
-                    .envs(&env_map)
-                    .output();
-            }
-        }
-        for p in [&wants_link, &service_path] {
-            if p.exists() || fs::symlink_metadata(p).is_ok() {
-                let _ = fs::remove_file(p);
-            }
-        }
-        if self.run_systemctl {
-            if let Ok(systemctl) = which::which("systemctl") {
-                let env_map = clean_subprocess_env(None);
-                let _ = Command::new(&systemctl)
-                    .args(["--user", "daemon-reload"])
-                    .env_clear()
-                    .envs(&env_map)
-                    .output();
-            }
-        }
     }
 
     fn windows_autostart_command(&self) -> String {
@@ -280,13 +211,12 @@ impl AutostartManager {
         }
         let desktop_path = self.xdg_autostart_dir.join(XDG_AUTOSTART_NAME);
         let xdg_enabled = Self::is_xdg_desktop_enabled(&desktop_path);
-        let (legacy_enabled, legacy_active) = self.is_legacy_systemd_autostart_enabled();
         AutostartStatus {
             available: true,
             backend: "xdg".to_string(),
-            installed: desktop_path.exists() || legacy_enabled,
-            enabled: xdg_enabled || legacy_enabled,
-            active: legacy_active,
+            installed: desktop_path.exists(),
+            enabled: xdg_enabled,
+            active: xdg_enabled,
             service_path: desktop_path.to_string_lossy().into_owned(),
             command: None,
         }
@@ -302,13 +232,13 @@ impl AutostartManager {
             return self.set_windows_autostart(enable);
         }
 
-        self.disable_legacy_systemd_autostart();
         let desktop_path = self.xdg_autostart_dir.join(XDG_AUTOSTART_NAME);
 
         let res: std::io::Result<()> = (|| {
             if enable {
                 fs::create_dir_all(&self.xdg_autostart_dir)?;
-                let (exec_line, work_dir) = self.linux_autostart_command(appimage_override, web_port);
+                let (exec_line, work_dir) =
+                    self.linux_autostart_command(appimage_override, web_port);
                 let icon_val = self.ensure_autostart_icon();
                 let entry = format!(
                     "[Desktop Entry]\n\
@@ -357,31 +287,21 @@ impl AutostartManager {
                 return false;
             }
             return self
-                .set_windows_autostart(TrueOrFalse::True.as_bool())
+                .set_windows_autostart(true)
                 .get("ok")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
         }
 
         let desktop_path = self.xdg_autostart_dir.join(XDG_AUTOSTART_NAME);
-        let xdg_enabled = Self::is_xdg_desktop_enabled(&desktop_path);
-        let (legacy_enabled, _) = self.is_legacy_systemd_autostart_enabled();
-
-        if legacy_enabled && !xdg_enabled {
-            return self
-                .set_autostart_with(true, appimage_override, web_port)
-                .get("ok")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-        }
-        if !xdg_enabled {
+        if !Self::is_xdg_desktop_enabled(&desktop_path) {
             return false;
         }
 
         let (expected_exec, _) = self.linux_autostart_command(appimage_override, web_port);
         let expected_line = format!("Exec={expected_exec}");
         if let Ok(txt) = fs::read_to_string(&desktop_path) {
-            if txt.lines().any(|ln| ln.trim() == expected_line) && !legacy_enabled {
+            if txt.lines().any(|ln| ln.trim() == expected_line) {
                 return false;
             }
         }
@@ -394,16 +314,5 @@ impl AutostartManager {
     pub fn sync_autostart_path(&self) -> bool {
         let port = settings::get_settings(None).service.web_port;
         self.sync_autostart_path_with(None, port)
-    }
-}
-
-enum TrueOrFalse {
-    True,
-}
-impl TrueOrFalse {
-    fn as_bool(self) -> bool {
-        match self {
-            TrueOrFalse::True => true,
-        }
     }
 }

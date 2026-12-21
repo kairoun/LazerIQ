@@ -17,6 +17,7 @@ New-Item -ItemType Directory -Force -Path $StageDir, (Join-Path $StageDir "realm
 Write-Host "==> Compiling LAZERIQ Rust release binary (win-x64)..."
 Push-Location $RootDir
 try {
+    $env:LAZERIQ_BUILD_VERSION = $Version
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed" }
 } finally {

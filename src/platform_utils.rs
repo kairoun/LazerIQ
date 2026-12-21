@@ -82,7 +82,13 @@ pub fn configure_detached_command(cmd: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        // Start a brand-new session (setsid) so closing the launching terminal never sends SIGHUP.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
     }
 }
 

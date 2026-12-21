@@ -23,6 +23,7 @@
         <button class="nav-tab" data-tab="live"><span class="live-dot" id="navLiveDot"></span><span data-i18n="nav.live">Live</span></button>
         <button class="nav-tab" data-tab="coach" data-i18n="nav.coach">Coach</button>
         <button class="nav-tab" data-tab="farm" data-i18n="nav.farm">PP Farm</button>
+        <button class="nav-tab" data-tab="similar" data-i18n="nav.similar">Similar</button>
         <button class="nav-tab" data-tab="trends" data-i18n="nav.trends">Trends</button>
         <button class="nav-tab" data-tab="sessions" data-i18n="nav.sessions">Sessions</button>
         <button class="nav-tab" data-tab="replays" data-i18n="nav.replays">Replays</button>
@@ -225,6 +226,92 @@
         </div>
 
         <div id="farmSections" class="workout-phases"></div>
+      </section>
+
+      <!-- TAB 3C: SIMILAR BEATMAPS FINDER -->
+      <section id="tab-similar" class="tab-panel">
+        <div class="panel" id="similarHeaderPanel">
+          <div class="panel-head workout-head">
+            <div>
+              <h2 data-i18n="similar.title">Similar Maps</h2>
+              <div class="panel-sub" data-i18n="similar.subtitle">Pick any beatmap from your library to find maps with matching mapping style and skillset</div>
+            </div>
+            <div class="head-actions">
+              <button class="btn-subtle btn-with-ic hidden" id="btnSimilarFromLive" data-i18n-title="similar.from_live_title" title="Use the map currently open in osu!lazer">
+                <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/></svg>
+                <span data-i18n="similar.from_live">Current in osu!lazer</span>
+              </button>
+              <button class="btn-accent btn-with-ic hidden" id="btnExportSimilar">
+                <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
+                <span>Save to *coach/similar</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sim-search-wrap" id="similarSearchWrap">
+            <div class="sim-search-box">
+              <span class="sim-search-ic" aria-hidden="true">
+                <svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </span>
+              <input type="text" id="similarSearchInput" class="sim-search-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="similar.search_placeholder" placeholder="Search by title, artist, diff, mapper, beatmap ID, or osu.ppy.sh link..."/>
+              <button type="button" id="similarSearchClear" class="sim-search-clear hidden" data-i18n-aria="common.clear" aria-label="Clear">
+                <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <div id="similarSearchDropdown" class="sim-dropdown hidden" role="listbox"></div>
+          </div>
+
+          <div id="similarSeedCard" class="sim-seed-wrap hidden"></div>
+
+          <div id="similarFiltersBar" class="sim-filters-bar hidden">
+            <div class="sim-filter-row">
+              <div class="mod-picker-row sim-mod-row" id="similarTargetModPicker"></div>
+              <div class="sim-sr-wrap">
+                <span class="mod-pick-label" data-i18n="similar.sr_window_label">Difficulty</span>
+                <div class="seg-group" id="similarSrModeGroup">
+                  <button class="seg-btn active" data-srmode="exact" data-i18n="similar.sr_exact">Exact SR</button>
+                  <button class="seg-btn" data-srmode="wide" data-i18n="similar.sr_wide">Wider</button>
+                  <button class="seg-btn" data-srmode="harder" data-i18n="similar.sr_harder">Harder</button>
+                  <button class="seg-btn" data-srmode="any" data-i18n="similar.sr_any">Any SR</button>
+                </div>
+              </div>
+              <div class="sim-toggles">
+                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleRanked" data-i18n="similar.filter_ranked">Ranked only</button>
+                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleMapper" data-i18n="similar.filter_mapper">Same mapper</button>
+                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleUnplayed" data-i18n="similar.filter_unplayed">Unplayed only</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="similarExportBanner" class="coach-banner hidden"></div>
+        </div>
+
+        <div class="panel" id="similarRecentPanel">
+          <div class="panel-head">
+            <div>
+              <h2 data-i18n="similar.recent_title">Recently Played</h2>
+              <div class="panel-sub" data-i18n="similar.recent_sub">Click any map to find similar beatmaps right away</div>
+            </div>
+          </div>
+          <div id="similarRecentGrid" class="sim-recent-grid"></div>
+        </div>
+
+        <div class="panel hidden" id="similarResultsPanel">
+          <div class="panel-head">
+            <div>
+              <h2 id="similarResultsHeading" data-i18n="similar.results_title">Matching Beatmaps</h2>
+              <div class="panel-sub" id="similarResultsSub"></div>
+            </div>
+            <span class="panel-pill" id="similarResultsCount">0</span>
+          </div>
+          <div id="similarResultsGrid" class="wp-cards"></div>
+          <div id="similarLoadMoreWrap" class="sim-more-wrap hidden">
+            <button type="button" class="btn-subtle btn-with-ic" id="btnSimilarLoadMore">
+              <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span data-i18n="similar.load_more">Show more</span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- TAB 4: TRENDS -->

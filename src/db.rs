@@ -197,6 +197,39 @@ CREATE TABLE IF NOT EXISTS beatmap_mod_cache (
     PRIMARY KEY (md5, mods_key)
 );
 
+CREATE TABLE IF NOT EXISTS beatmap_features (
+    md5 TEXT PRIMARY KEY,
+    schema_ver INTEGER NOT NULL DEFAULT 1,
+    obj_count INTEGER DEFAULT 0,
+    stream_ratio REAL DEFAULT 0.0,
+    burst_ratio REAL DEFAULT 0.0,
+    spaced_stream_ratio REAL DEFAULT 0.0,
+    cutstream_ratio REAL DEFAULT 0.0,
+    max_stream_len INTEGER DEFAULT 0,
+    jump_ratio REAL DEFAULT 0.0,
+    cross_screen_ratio REAL DEFAULT 0.0,
+    jump_spacing_px REAL DEFAULT 0.0,
+    jump_spacing_p90_px REAL DEFAULT 0.0,
+    sharp_angle_ratio REAL DEFAULT 0.0,
+    flow_ratio REAL DEFAULT 0.0,
+    slider_ratio REAL DEFAULT 0.0,
+    short_slider_ratio REAL DEFAULT 0.0,
+    repeat_slider_ratio REAL DEFAULT 0.0,
+    sv_med REAL DEFAULT 1.0,
+    sv_changes_per_min REAL DEFAULT 0.0,
+    rhythm_complexity REAL DEFAULT 0.0,
+    bpm_changes INTEGER DEFAULT 0,
+    density_ops REAL DEFAULT 0.0,
+    drain_ratio REAL DEFAULT 1.0,
+    aim_share REAL DEFAULT 0.5,
+    speed_share REAL DEFAULT 0.5,
+    slider_factor REAL DEFAULT 1.0,
+    aim_slider_weight REAL DEFAULT 0.0,
+    speed_note_ratio REAL DEFAULT 0.0,
+    strain_concentration REAL DEFAULT 0.0,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_date ON scores(date_utc);
 CREATE INDEX IF NOT EXISTS idx_scores_md5 ON scores(md5);
 CREATE INDEX IF NOT EXISTS idx_scores_session ON scores(session_id);
@@ -250,6 +283,24 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
     if !bm_cols.contains("status") {
         conn.execute(
             "ALTER TABLE beatmaps ADD COLUMN status INTEGER DEFAULT 0",
+            [],
+        )?;
+    }
+    if bm_cols.contains("online_id") {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_beatmaps_online_id ON beatmaps(online_id)",
+            [],
+        )?;
+    }
+    if bm_cols.contains("set_online_id") {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_beatmaps_set_id ON beatmaps(set_online_id)",
+            [],
+        )?;
+    }
+    if bm_cols.contains("star_rating") {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_beatmaps_sr ON beatmaps(star_rating)",
             [],
         )?;
     }

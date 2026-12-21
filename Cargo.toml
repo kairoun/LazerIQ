@@ -1,6 +1,6 @@
 [package]
 name = "lazeriq"
-version = "3.1.0"
+version = "1.2.1"
 edition = "2021"
 description = "LAZERIQ — osu!lazer Coach & Real-Time Analytics (Rust Backend)"
 license = "MIT"
