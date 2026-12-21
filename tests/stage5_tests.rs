@@ -420,3 +420,95 @@ async fn test_stage5_api_and_websocket() {
 
     server_handle.abort();
 }
+
+#[tokio::test]
+async fn test_beatmap_bg_thumbnail_resize_and_cache() {
+    let tmp = TempDir::new().unwrap();
+    let osu_dir = tmp.path().join("osu");
+    let bg_hash = "ab1234567890abcdef1234567890abcdef";
+    let hashed_dir = osu_dir.join("files").join(&bg_hash[0..1]).join(&bg_hash[0..2]);
+    std::fs::create_dir_all(&hashed_dir).unwrap();
+
+    // Create a 1920x1080 PNG background in fake osu!lazer files/
+    let img = image::RgbImage::from_pixel(1920, 1080, image::Rgb([40, 80, 160]));
+    let src_path = hashed_dir.join(bg_hash);
+    img.save_with_format(&src_path, image::ImageFormat::Png).unwrap();
+
+    let state = AppState::for_test(tmp.path());
+    let _ = lazeriq::settings::save_settings(
+        &serde_json::json!({ "paths": { "osu_dir": osu_dir.to_string_lossy().to_string() } }),
+        Some(&state.settings_path),
+    );
+
+    let conn = state.open_db().unwrap();
+    conn.execute(
+        "INSERT INTO beatmaps (md5, hash, title, diff_name, bg_hash) VALUES ('testmd5bg', 'h1', 'Test', 'Hard', ?1)",
+        [bg_hash],
+    )
+    .unwrap();
+    drop(conn);
+
+    let app = build_router(state);
+
+    // 1. Requesting w=512 returns a resized 512x288 JPEG and writes bg_thumbs cache
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/bg/testmd5bg?w=512")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get("content-type").unwrap(), "image/jpeg");
+    assert!(resp
+        .headers()
+        .get("cache-control")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("immutable"));
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let decoded = image::load_from_memory(&body).unwrap();
+    assert_eq!(decoded.width(), 512);
+    assert_eq!(decoded.height(), 288);
+
+    let cached_file = tmp.path().join("bg_thumbs").join(format!("{bg_hash}_512.jpg"));
+    assert!(cached_file.is_file(), "thumbnail must be cached on disk");
+
+    // 2. Requesting w=160 snaps to 160px bucket (160x90)
+    let resp_sm = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/bg/testmd5bg?w=160")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_sm.status(), StatusCode::OK);
+    let body_sm = resp_sm.into_body().collect().await.unwrap().to_bytes();
+    let decoded_sm = image::load_from_memory(&body_sm).unwrap();
+    assert_eq!(decoded_sm.width(), 160);
+    assert_eq!(decoded_sm.height(), 90);
+
+    // 3. Omitting w preserves original full-res PNG (for replay player compatibility)
+    let resp_raw = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/bg/testmd5bg")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_raw.status(), StatusCode::OK);
+    assert_eq!(resp_raw.headers().get("content-type").unwrap(), "image/png");
+    let body_raw = resp_raw.into_body().collect().await.unwrap().to_bytes();
+    let decoded_raw = image::load_from_memory(&body_raw).unwrap();
+    assert_eq!(decoded_raw.width(), 1920);
+    assert_eq!(decoded_raw.height(), 1080);
+}

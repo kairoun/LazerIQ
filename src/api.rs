@@ -1147,9 +1147,77 @@ async fn api_beatmap_audio(
         .unwrap())
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct BgQuery {
+    w: Option<u32>,
+}
+
+fn normalize_bg_width(w: Option<u32>) -> Option<u32> {
+    let req = w?;
+    if req == 0 || req > 1600 {
+        return None;
+    }
+    if req <= 220 {
+        Some(160)
+    } else if req <= 640 {
+        Some(512)
+    } else {
+        Some(1280)
+    }
+}
+
+fn load_or_create_bg_thumb(
+    src_path: &Path,
+    cache_dir: &Path,
+    bg_hash: &str,
+    max_w: u32,
+) -> Option<Vec<u8>> {
+    let safe_hash: String = bg_hash
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if safe_hash.is_empty() {
+        return None;
+    }
+    let cache_path = cache_dir.join(format!("{safe_hash}_{max_w}.jpg"));
+    if let Ok(cached) = fs::read(&cache_path) {
+        if !cached.is_empty() {
+            return Some(cached);
+        }
+    }
+
+    let raw = fs::read(src_path).ok()?;
+    let img = image::load_from_memory(&raw).ok()?;
+    let resized = if img.width() > max_w || img.height() > max_w {
+        img.resize(max_w, max_w, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgb = resized.to_rgb8();
+    let mut out = Vec::with_capacity(32 * 1024);
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+    enc.encode_image(&rgb).ok()?;
+
+    let _ = fs::create_dir_all(cache_dir);
+    let tmp_name = format!(
+        "{safe_hash}_{max_w}.{}.{:?}.tmp",
+        std::process::id(),
+        std::thread::current().id()
+    )
+    .replace(['(', ')', ' '], "_");
+    let tmp_path = cache_dir.join(tmp_name);
+    if fs::write(&tmp_path, &out).is_ok() {
+        if fs::rename(&tmp_path, &cache_path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+    }
+    Some(out)
+}
+
 async fn api_beatmap_bg(
     State(state): State<AppState>,
     AxumPath(md5): AxumPath<String>,
+    Query(q): Query<BgQuery>,
 ) -> Result<Response, ApiError> {
     let conn = state.open_db()?;
     let bg_hash: Option<String> = conn
@@ -1169,6 +1237,33 @@ async fn api_beatmap_bg(
         .ok_or_else(|| ApiError::not_found("Background not found"))?;
     if !path.exists() {
         return Err(ApiError::not_found("Background file missing"));
+    }
+
+    if let Some(bucket) = normalize_bg_width(q.w) {
+        let cache_dir = state
+            .db_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("bg_thumbs");
+        let path_clone = path.clone();
+        let bh_clone = bh.clone();
+        let thumb = tokio::task::spawn_blocking(move || {
+            load_or_create_bg_thumb(&path_clone, &cache_dir, &bh_clone, bucket)
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(bytes) = thumb {
+            return Ok((
+                [
+                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                ],
+                bytes,
+            )
+                .into_response());
+        }
     }
 
     let bytes = fs::read(&path).map_err(|e| ApiError::internal(e.to_string()))?;

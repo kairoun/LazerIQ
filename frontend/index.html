@@ -118,45 +118,50 @@
       <section id="tab-live" class="tab-panel">
         <div class="panel setup-card" id="tosuSetupCard"></div>
         <div id="liveAlertsBox" class="alerts-stack hidden"></div>
-        <div class="panel live-map-panel hidden" id="liveMapPanel"></div>
 
-        <!-- Live Session Phase & Counters -->
-        <div class="panel" id="liveSessionPanel">
-          <div class="panel-head">
-            <div>
-              <h2 data-i18n="live.session_title">Current Session</h2>
-            </div>
-            <span class="panel-pill" id="livePhasePill" data-i18n="live.phase_idle">Not started</span>
-          </div>
-          <div class="phase-track-wrap">
-            <div class="phase-track" id="livePhaseTrack">
-              <div class="phase-seg warmup" id="phaseSegWarmup" style="width:25%">Warmup 0–15m</div>
-              <div class="phase-seg peak" id="phaseSegPeak" style="width:50%">Your Peak 15–55m</div>
-              <div class="phase-seg fatigue" id="phaseSegFatigue" style="width:25%">Fatigue 55m+</div>
-              <div class="phase-marker hidden" id="livePhaseMarker"></div>
-            </div>
-          </div>
-          <div class="live-counters" id="liveCounters">
-            <div class="lc-box"><div class="v" id="cntPass">0</div><div class="l" data-i18n="live.cnt_passes">Passes</div></div>
-            <div class="lc-box"><div class="v" id="cntRetry">0</div><div class="l" data-i18n="live.cnt_retries">Retries</div></div>
-            <div class="lc-box"><div class="v" id="cntQuit">0</div><div class="l" data-i18n="live.cnt_quits">Quits</div></div>
-            <div class="lc-box"><div class="v" id="cntFail">0</div><div class="l" data-i18n="live.cnt_fails">Fails</div></div>
-          </div>
-        </div>
+        <div class="live-layout-grid">
+          <div class="live-main-col">
+            <div class="panel live-map-panel hidden" id="liveMapPanel"></div>
 
-        <!-- Live Attempts Feed -->
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 data-i18n="live.feed_title">Attempt Feed</h2>
-            </div>
-            <div class="head-actions">
-              <span class="panel-pill" id="liveAttemptsCount">0</span>
-              <button class="btn-ghost" id="btnClearAttempts" data-i18n="common.clear">Clear</button>
+            <!-- Live Session Phase & Counters -->
+            <div class="panel" id="liveSessionPanel">
+              <div class="panel-head">
+                <div>
+                  <h2 data-i18n="live.session_title">Current Session</h2>
+                </div>
+                <span class="panel-pill" id="livePhasePill" data-i18n="live.phase_idle">Not started</span>
+              </div>
+              <div class="phase-track-wrap">
+                <div class="phase-track" id="livePhaseTrack">
+                  <div class="phase-seg warmup" id="phaseSegWarmup" style="width:25%">Warmup 0–15m</div>
+                  <div class="phase-seg peak" id="phaseSegPeak" style="width:50%">Your Peak 15–55m</div>
+                  <div class="phase-seg fatigue" id="phaseSegFatigue" style="width:25%">Fatigue 55m+</div>
+                  <div class="phase-marker hidden" id="livePhaseMarker"></div>
+                </div>
+              </div>
+              <div class="live-counters" id="liveCounters">
+                <div class="lc-box"><div class="v" id="cntPass">0</div><div class="l" data-i18n="live.cnt_passes">Passes</div></div>
+                <div class="lc-box"><div class="v" id="cntRetry">0</div><div class="l" data-i18n="live.cnt_retries">Retries</div></div>
+                <div class="lc-box"><div class="v" id="cntQuit">0</div><div class="l" data-i18n="live.cnt_quits">Quits</div></div>
+                <div class="lc-box"><div class="v" id="cntFail">0</div><div class="l" data-i18n="live.cnt_fails">Fails</div></div>
+              </div>
             </div>
           </div>
-          <div id="liveAttemptsList" class="live-attempts-list">
-            <div class="empty-msg" data-i18n="live.feed_empty">Start playing and every pass, retry, quit, and fail will show up here in real time.</div>
+
+          <!-- Live Attempts Feed -->
+          <div class="panel live-feed-panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="live.feed_title">Attempt Feed</h2>
+              </div>
+              <div class="head-actions">
+                <span class="panel-pill" id="liveAttemptsCount">0</span>
+                <button class="btn-ghost" id="btnClearAttempts" data-i18n="common.clear">Clear</button>
+              </div>
+            </div>
+            <div id="liveAttemptsList" class="live-attempts-list">
+              <div class="empty-msg" data-i18n="live.feed_empty">Start playing and every pass, retry, quit, and fail will show up here in real time.</div>
+            </div>
           </div>
         </div>
       </section>
@@ -165,24 +170,26 @@
       <section id="tab-coach" class="tab-panel">
         <div class="hero-metrics" id="coachWeeklyKpis"></div>
 
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
+        <div class="coach-top-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
+              </div>
+              <div id="coachFormChips" class="neglected-row"></div>
             </div>
-            <div id="coachFormChips" class="neglected-row"></div>
+            <div id="coachPrioritiesGrid" class="coach-priorities"></div>
           </div>
-          <div id="coachPrioritiesGrid" class="coach-priorities"></div>
-        </div>
 
-        <div class="panel" id="coachDebriefPanel">
-          <div class="panel-head">
-            <div>
-              <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+          <div class="panel" id="coachDebriefPanel">
+            <div class="panel-head">
+              <div>
+                <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+              </div>
+              <select id="debriefSessionSelect" class="osu-select"></select>
             </div>
-            <select id="debriefSessionSelect" class="osu-select"></select>
+            <div id="debriefContent"></div>
           </div>
-          <div id="debriefContent"></div>
         </div>
 
         <div class="panel" id="coachWorkoutPanel">

@@ -125,23 +125,24 @@ function previewBaseVolume() {
   return Math.max(0.04, Math.pow(pct / 100, 1.45) * 0.44);
 }
 
+function audioPreviewRingSvg(pct = 0) {
+  const circ = 94.25; // 2 * PI * 15
+  const dashOff = (circ * (1 - pct)).toFixed(2);
+  return `<svg class="ap-ring" viewBox="0 0 34 34" width="34" height="34" aria-hidden="true"><circle class="ap-track" cx="17" cy="17" r="15"/><circle class="ap-prog" cx="17" cy="17" r="15" stroke-dasharray="${circ}" stroke-dashoffset="${dashOff}"/></svg>`;
+}
+
 function renderAudioPreviewBtn(md5, extraCls = "") {
   if (!md5) return "";
   const isPlaying = audioPreview.md5 === md5;
   const isLoading = audioPreview.loadingMd5 === md5;
   const pct = isPlaying ? audioPreview.progress : 0;
-  const circ = 94.25; // 2 * PI * 15
-  const dashOff = (circ * (1 - pct)).toFixed(2);
   const icHtml = isPlaying ? uiIcon("pause", 13) : uiIcon("play", 13);
   return `
     <button type="button" class="audio-prev-btn ${isPlaying ? "playing" : ""} ${isLoading ? "loading" : ""} ${extraCls}"
       data-preview-md5="${esc(md5)}"
       title="${esc(isPlaying ? tr("common.preview_stop") : tr("common.preview_title"))}"
       aria-label="${esc(isPlaying ? tr("common.preview_stop") : tr("common.preview_title"))}">
-      <svg class="ap-ring" viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">
-        <circle class="ap-track" cx="17" cy="17" r="15"/>
-        <circle class="ap-prog" cx="17" cy="17" r="15" stroke-dasharray="${circ}" stroke-dashoffset="${dashOff}"/>
-      </svg>
+      ${isPlaying ? audioPreviewRingSvg(pct) : ""}
       <span class="ap-ic">${icHtml}</span>
     </button>
   `;
@@ -158,6 +159,7 @@ function syncAudioPreviewDom() {
     const playing = !!activeMd5 && md5 === activeMd5;
     const loading = !!loadMd5 && md5 === loadMd5;
     const wasPlaying = btn.classList.contains("playing");
+    if (!playing && !wasPlaying && !loading && !btn.classList.contains("loading")) return;
     btn.classList.toggle("playing", playing);
     btn.classList.toggle("loading", loading);
     if (playing !== wasPlaying) {
@@ -165,10 +167,15 @@ function syncAudioPreviewDom() {
       if (icSpan) icSpan.innerHTML = playing ? uiIcon("pause", 13) : uiIcon("play", 13);
       btn.title = playing ? tr("common.preview_stop") : tr("common.preview_title");
       btn.setAttribute("aria-label", btn.title);
-    }
-    const progCircle = btn.querySelector(".ap-prog");
-    if (progCircle) {
-      progCircle.setAttribute("stroke-dashoffset", playing ? dashOff : String(circ));
+      const existingRing = btn.querySelector(".ap-ring");
+      if (playing && !existingRing) {
+        btn.insertAdjacentHTML("afterbegin", audioPreviewRingSvg(audioPreview.progress));
+      } else if (!playing && existingRing) {
+        existingRing.remove();
+      }
+    } else if (playing) {
+      const progCircle = btn.querySelector(".ap-prog");
+      if (progCircle) progCircle.setAttribute("stroke-dashoffset", dashOff);
     }
     const card = btn.closest(".map-card");
     if (card) card.classList.toggle("audio-playing", playing);
@@ -194,6 +201,17 @@ function stopAudioPreview() {
   syncAudioPreviewDom();
 }
 
+function syncAudioPreviewProgress() {
+  const activeMd5 = audioPreview.md5;
+  if (!activeMd5) return;
+  const circ = 94.25;
+  const dashOff = (circ * (1 - audioPreview.progress)).toFixed(2);
+  const escMd5 = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(activeMd5) : activeMd5.replace(/"/g, '\\"');
+  document.querySelectorAll(`.audio-prev-btn[data-preview-md5="${escMd5}"] .ap-prog`).forEach(progCircle => {
+    progCircle.setAttribute("stroke-dashoffset", dashOff);
+  });
+}
+
 function tickAudioPreview() {
   const el = audioPreview.el;
   if (!el || !audioPreview.md5) return;
@@ -216,7 +234,7 @@ function tickAudioPreview() {
   }
   el.volume = Math.max(0, Math.min(1, baseVol * env));
   audioPreview.progress = Math.max(0, Math.min(1, elapsed / maxDur));
-  syncAudioPreviewDom();
+  syncAudioPreviewProgress();
   audioPreview.rafId = requestAnimationFrame(tickAudioPreview);
 }
 
@@ -322,8 +340,67 @@ function fmtMisses(n) {
   return v === 1 ? "1 miss" : `${v} misses`;
 }
 
-function bgStyle(md5) {
-  return md5 ? `background-image: url('/api/bg/${encodeURIComponent(md5)}')` : "";
+function bgUrl(md5, w = 512) {
+  if (!md5) return "";
+  const q = w ? `?w=${w}` : "";
+  return `/api/bg/${encodeURIComponent(md5)}${q}`;
+}
+
+function bgStyle(md5, w = 1280) {
+  return md5 ? `background-image: url('${bgUrl(md5, w)}')` : "";
+}
+
+function bgLazyAttr(md5, w = 512) {
+  return md5 ? `data-bg="${bgUrl(md5, w)}"` : "";
+}
+
+const lazyBgObservers = new WeakMap();
+let viewportLazyBgObserver = null;
+
+function getLazyBgObserver(scrollRoot) {
+  const onIntersect = (entries, obs) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const el = entry.target;
+      const url = el.dataset.bg;
+      if (url) {
+        el.style.backgroundImage = `url('${url}')`;
+        delete el.dataset.bg;
+      }
+      obs.unobserve(el);
+    }
+  };
+  if (!scrollRoot) {
+    if (!viewportLazyBgObserver) {
+      viewportLazyBgObserver = new IntersectionObserver(onIntersect, { rootMargin: "280px 0px" });
+    }
+    return viewportLazyBgObserver;
+  }
+  let obs = lazyBgObservers.get(scrollRoot);
+  if (!obs) {
+    obs = new IntersectionObserver(onIntersect, { root: scrollRoot, rootMargin: "280px 0px" });
+    lazyBgObservers.set(scrollRoot, obs);
+  }
+  return obs;
+}
+
+function observeLazyBackgrounds(container) {
+  if (!container) return;
+  const nodes = container.querySelectorAll("[data-bg]");
+  if (!nodes.length) return;
+  if (typeof IntersectionObserver === "undefined") {
+    nodes.forEach(el => {
+      el.style.backgroundImage = `url('${el.dataset.bg}')`;
+      delete el.dataset.bg;
+    });
+    return;
+  }
+  const scrollSel = ".flex-scroll, .live-attempts-list, .sim-dropdown";
+  const selfRoot = container.matches?.(scrollSel) ? container : null;
+  nodes.forEach(el => {
+    const scrollRoot = selfRoot || el.closest?.(scrollSel) || null;
+    getLazyBgObserver(scrollRoot).observe(el);
+  });
 }
 
 function rangeQueryParams() {
@@ -423,34 +500,76 @@ function renderStatChips(m, opts = {}) {
   return `<div class="wo-stats${opts.compact ? " compact" : ""}">${chips.join("")}</div>`;
 }
 
-// ---------------- INSTANT FLOATING CHART TOOLTIP ----------------
+// ---------------- INSTANT FLOATING CHART TOOLTIP (COMPOSITOR + RAF) ----------------
+const tooltipState = {
+  el: null,
+  visible: false,
+  w: 0,
+  h: 0,
+  x: 0,
+  y: 0,
+  rafId: 0,
+};
+
+function applyChartTooltipPos() {
+  tooltipState.rafId = 0;
+  const el = tooltipState.el;
+  if (!el || !tooltipState.visible) return;
+  const pad = 14;
+  let x = tooltipState.x + pad;
+  let y = tooltipState.y - tooltipState.h - 12;
+  if (x + tooltipState.w > window.innerWidth - 10) x = tooltipState.x - tooltipState.w - pad;
+  if (y < 10) y = tooltipState.y + 16;
+  el.style.transform = `translate3d(${Math.round(Math.max(8, x))}px, ${Math.round(Math.max(8, y))}px, 0)`;
+}
+
 function showChartTooltip(html, ev) {
-  const el = document.getElementById("chartTooltip");
+  const el = tooltipState.el || (tooltipState.el = document.getElementById("chartTooltip"));
   if (!el) return;
   el.innerHTML = html;
   el.classList.remove("hidden");
-  positionChartTooltip(ev);
+  tooltipState.visible = true;
+  tooltipState.w = el.offsetWidth;
+  tooltipState.h = el.offsetHeight;
+  if (ev) {
+    tooltipState.x = ev.clientX;
+    tooltipState.y = ev.clientY;
+    applyChartTooltipPos();
+  }
 }
+
 function positionChartTooltip(ev) {
-  const el = document.getElementById("chartTooltip");
-  if (!el || el.classList.contains("hidden") || !ev) return;
-  const pad = 14;
-  const rect = el.getBoundingClientRect();
-  let x = ev.clientX + pad;
-  let y = ev.clientY - rect.height - 12;
-  if (x + rect.width > window.innerWidth - 10) x = ev.clientX - rect.width - pad;
-  if (y < 10) y = ev.clientY + 16;
-  el.style.left = `${Math.max(8, x)}px`;
-  el.style.top = `${Math.max(8, y)}px`;
+  if (!tooltipState.visible || !ev) return;
+  tooltipState.x = ev.clientX;
+  tooltipState.y = ev.clientY;
+  if (!tooltipState.rafId) {
+    tooltipState.rafId = requestAnimationFrame(applyChartTooltipPos);
+  }
 }
+
 function hideChartTooltip() {
-  document.getElementById("chartTooltip")?.classList.add("hidden");
+  tooltipState.visible = false;
+  if (tooltipState.rafId) {
+    cancelAnimationFrame(tooltipState.rafId);
+    tooltipState.rafId = 0;
+  }
+  const el = tooltipState.el || (tooltipState.el = document.getElementById("chartTooltip"));
+  el?.classList.add("hidden");
 }
 
 // ---------------- VISUAL SVG CHARTS ----------------
+function measureChartSize(container, fallbackW, fallbackH) {
+  const cw = container?.clientWidth || 0;
+  const ch = container?.clientHeight || 0;
+  const W = cw > 260 ? Math.round(cw) : fallbackW;
+  const H = ch > 100 ? Math.round(ch) : fallbackH;
+  return { W, H };
+}
+
 function renderLineChart(container, points, opts) {
-  const W = opts.width || 1140;
-  const H = opts.height || 275;
+  const measured = measureChartSize(container, opts.width || 1140, opts.height || 240);
+  const W = measured.W;
+  const H = opts.height ? Math.min(measured.H, opts.height + 20) : measured.H;
   const padL = 62, padR = 40, padT = 22, padB = 38;
   const valid = points.filter(p => p[opts.key] !== null && p[opts.key] !== undefined);
   if (valid.length === 0) {
@@ -571,7 +690,8 @@ function renderLineChart(container, points, opts) {
 }
 
 function renderFatigueChart(container, curve, mode = "misses", peakWindow = null) {
-  const W = 1140, H = 290, padL = 62, padR = 64, padT = 24, padB = 54;
+  const { W, H } = measureChartSize(container, 1320, 230);
+  const padL = 62, padR = 78, padT = 22, padB = 50;
   const valid = (curve || []).filter(b => b.plays > 0);
   const legEl = document.getElementById("fatigueLegend");
   if (!valid.length) {
@@ -702,7 +822,8 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
 }
 
 function renderDriftChart(container, drift) {
-  const W = 560, H = 250, padL = 44, padR = 14, padT = 14, padB = 34;
+  const { W, H } = measureChartSize(container, 720, 225);
+  const padL = 44, padR = 14, padT = 14, padB = 34;
   if (!drift.length) {
     container.innerHTML = `<div class="empty-msg">${esc(tr("trends.no_drift_data"))}</div>`;
     return;
@@ -711,7 +832,8 @@ function renderDriftChart(container, drift) {
   const pw = W - padL - padR, ph = H - padT - padB;
   const barW = Math.max(10, Math.min(36, (pw / drift.length) * 0.72));
   const step = pw / drift.length;
-  const lblStep = Math.max(1, Math.ceil(drift.length / 6));
+  const lblStep = Math.max(1, Math.ceil(drift.length / Math.max(6, Math.floor(pw / 82))));
+  let lastLblIdx = -999;
 
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   for (const pct of [0, 50, 100]) {
@@ -730,7 +852,10 @@ function renderDriftChart(container, drift) {
       yCur -= h;
       svg += `<rect x="${x.toFixed(1)}" y="${yCur.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${FAM_COLORS[f]}" opacity="0.90" pointer-events="none"/>`;
     });
-    if (i % lblStep === 0 || i === drift.length - 1) {
+    const isLast = i === drift.length - 1;
+    const farEnough = (i - lastLblIdx) >= Math.max(1, Math.ceil(lblStep * 0.65));
+    if ((i % lblStep === 0 && (drift.length - 1 - i) >= Math.ceil(lblStep * 0.65)) || (isLast && farEnough)) {
+      lastLblIdx = i;
       const lbl = d.period.length === 10 && d.period[4] === "-" ? fmtRuDate(d.period).slice(0, 5) : d.period;
       svg += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#9a95ab" font-size="11">${esc(lbl)}</text>`;
     }
@@ -754,8 +879,9 @@ function renderDriftChart(container, drift) {
   });
 }
 
-function renderHistogram(hist, meanOffset) {
-  const W = 640, H = 155, padL = 22, padR = 22, padT = 12, padB = 28;
+function renderHistogram(hist, meanOffset, widthPx = 640) {
+  const W = Math.max(560, Math.round(widthPx || 640));
+  const H = 145, padL = 22, padR = 22, padT = 12, padB = 26;
   if (!hist || !hist.length) return "";
   const msUnit = tr("common.ms_unit");
   const maxC = Math.max(1, ...hist.map(b => b.count));
@@ -1282,7 +1408,7 @@ async function selectSession(sid) {
   const mShort = tr("common.min_short");
   const cardsEl = document.getElementById("sessionPlaysCards");
   cardsEl.innerHTML = data.plays.map(p => `
-    <div class="map-card" style="${bgStyle(p.md5)}" data-scid="${esc(p.score_id)}">
+    <div class="map-card" ${bgLazyAttr(p.md5, 512)} data-scid="${esc(p.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
           ${renderAudioPreviewBtn(p.md5)}
@@ -1310,6 +1436,7 @@ async function selectSession(sid) {
   cardsEl.querySelectorAll("[data-open-score]").forEach(btn => {
     btn.addEventListener("click", ev => openScoreInGame(btn.dataset.openScore, ev));
   });
+  observeLazyBackgrounds(cardsEl);
 }
 
 async function loadScores() {
@@ -1327,7 +1454,7 @@ async function loadScores() {
   }
 
   listEl.innerHTML = data.scores.map(s => `
-    <div class="map-card replay-list-card ${state.selectedScoreId === s.score_id ? "selected" : ""}" style="${bgStyle(s.md5)}" data-scid="${esc(s.score_id)}">
+    <div class="map-card replay-list-card ${state.selectedScoreId === s.score_id ? "selected" : ""}" ${bgLazyAttr(s.md5, 512)} data-scid="${esc(s.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
           ${renderAudioPreviewBtn(s.md5)}
@@ -1356,6 +1483,7 @@ async function loadScores() {
       selectReplay(el.dataset.scid);
     });
   });
+  observeLazyBackgrounds(listEl);
 
   // Keep pinned replay when switching tabs; auto-select first matching replay if current one fell out of filter
   const inList = state.selectedScoreId && data.scores.some(s => s.score_id === state.selectedScoreId);
@@ -1430,7 +1558,7 @@ async function selectReplay(scoreId) {
       </div>
 
       <div class="section-label">${esc(tr("replays.hist_label"))}</div>
-      ${renderHistogram(a.histogram, a.mean_offset_ms)}
+      ${renderHistogram(a.histogram, a.mean_offset_ms, (box?.clientWidth || 720) - 48)}
 
       <div class="section-label">${esc(tr("replays.ts_label"))}</div>
       <div class="err-list">
@@ -1482,6 +1610,10 @@ let seenAutoSyncSeq = null;
 let seenSyncedScoreId = null;
 let seenLatestPassId = null;
 let lastSetupCardSig = "";
+let lastLiveAlertsSig = "";
+let lastLiveMapSig = "";
+let lastLiveSessionSig = "";
+let lastNavDotState = "";
 
 function renderSetupSvg(mode, percent) {
   const r = 56, circ = 2 * Math.PI * r;
@@ -1564,15 +1696,23 @@ function renderLiveSnapshot(snap) {
     }
   }
 
-  // Update top nav live dot
-  const dot = document.getElementById("navLiveDot");
-  if (dot) {
-    dot.classList.remove("online", "busy");
-    if (snap.tosu_connected) dot.classList.add("online");
-    else if (inst.active || tosu.running) dot.classList.add("busy");
+  // Update top nav live dot only when its state actually changes
+  const dotState = snap.tosu_connected ? "online" : ((inst.active || tosu.running) ? "busy" : "offline");
+  if (dotState !== lastNavDotState) {
+    lastNavDotState = dotState;
+    const dot = document.getElementById("navLiveDot");
+    if (dot) {
+      dot.classList.toggle("online", dotState === "online");
+      dot.classList.toggle("busy", dotState === "busy");
+    }
   }
 
-  // Only render DOM of Live tab when visible (or when first loaded)
+  if (state.tab === "similar") {
+    updateSimilarLiveButton();
+  }
+
+  // Only touch Live tab DOM when the page is visible and the Live tab is active!
+  if (document.hidden || state.tab !== "live") return;
   const livePanel = document.getElementById("tab-live");
   if (!livePanel) return;
 
@@ -1690,126 +1830,142 @@ function renderLiveSnapshot(snap) {
     }
   }
 
-  // 2. Alerts (Mindblock / Tilt / Fatigue)
+  // 2. Alerts (Mindblock / Tilt / Fatigue) — skip DOM rebuild when unchanged
   const alertsEl = document.getElementById("liveAlertsBox");
   const alerts = snap.alerts || [];
-  if (alerts.length) {
-    alertsEl.classList.remove("hidden");
-    alertsEl.innerHTML = alerts.map(a => `
-      <div class="alert-card alert-${esc(a.level || "info")}">
-        <div>
-          <div class="alert-title">${esc(a.title)}</div>
-          <div class="alert-text">${esc(a.text)}</div>
-        </div>
-      </div>
-    `).join("");
-  } else {
-    alertsEl.classList.add("hidden");
-  }
-
-  // 3. Live Active Map Card
-  const mapPanel = document.getElementById("liveMapPanel");
-  if (snap.tosu_connected && snap.beatmap && snap.beatmap.title) {
-    mapPanel.classList.remove("hidden");
-    const bm = snap.beatmap;
-    const pl = snap.play || {};
-    const isPlaying = snap.game_state === "playing";
-    const stateLabels = {
-      playing: tr("live.state_playing").toUpperCase(),
-      replay: tr("live.state_replay").toUpperCase(),
-      song_select: tr("live.state_song_select").toUpperCase(),
-      results: tr("live.state_results").toUpperCase(),
-      menu: tr("live.state_menu").toUpperCase(),
-    };
-    const heTicks = (pl.recent_hit_errors || []).map(e => {
-      const pct = Math.max(2, Math.min(98, 50 + (e / 65) * 48));
-      const col = Math.abs(e) <= 18 ? "#5ea9e6" : (e < 0 ? "#e866a0" : "#deb24c");
-      return `<div class="live-he-tick" style="left:${pct.toFixed(1)}%;background:${col}"></div>`;
-    }).join("");
-
-    mapPanel.innerHTML = `
-      <div class="live-hero" style="${bgStyle(bm.md5)}">
-        <div class="live-top-row">
+  const alertsSig = `${window.I18N?.lang() || "en"}|` + JSON.stringify(alerts);
+  if (alertsSig !== lastLiveAlertsSig) {
+    lastLiveAlertsSig = alertsSig;
+    if (alerts.length) {
+      alertsEl.classList.remove("hidden");
+      alertsEl.innerHTML = alerts.map(a => `
+        <div class="alert-card alert-${esc(a.level || "info")}">
           <div>
-            <div class="rh-title">${esc(bm.title)}</div>
-            <div class="rh-diff">${metaRowHtml([
-              esc(bm.artist),
-              `[${esc(bm.diff_name)}]`,
-              modBadgesHtml(pl.mods || "NM", null, { compact: true, showNm: true }),
-              `<span class="inline-sr">${bm.star_rating}${uiIcon("star", 11)}</span>`,
-              `${Math.round(bm.bpm || 0)} BPM`,
-            ])}</div>
+            <div class="alert-title">${esc(a.title)}</div>
+            <div class="alert-text">${esc(a.text)}</div>
           </div>
-          <span class="live-state-badge ${isPlaying ? "" : "idle"}">${esc(stateLabels[snap.game_state] || snap.game_state)}</span>
         </div>
-
-        <div class="live-metrics-row">
-          <div class="lm-cell"><div class="v" style="color:var(--data-green)">${(pl.acc ?? 0).toFixed(2)}%</div><div class="l">${esc(tr("live.metric_acc"))}</div></div>
-          <div class="lm-cell"><div class="v" style="color:var(--accent)">${pl.ur ?? "—"}</div><div class="l">${esc(tr("live.metric_ur"))}</div></div>
-          <div class="lm-cell"><div class="v">${pl.combo ?? 0}x</div><div class="l">${esc(tr("live.metric_combo", { max: `${pl.max_combo ?? 0}x` }))}</div></div>
-          <div class="lm-cell"><div class="v" style="color:${pl.misses ? "var(--data-red)" : "#fff"}">${pl.misses ?? 0}</div><div class="l">${esc(tr("live.metric_misses"))}</div></div>
-          <div class="lm-cell"><div class="v">${Math.round(pl.pp ?? 0)} <span style="font-size:13px;color:var(--text-muted)">/ ${Math.round(pl.pp_fc ?? 0)} pp</span></div><div class="l">${esc(tr("live.att_live_pp"))}</div></div>
-        </div>
-
-        <div class="live-he-bar">
-          <div class="live-he-mid"></div>
-          ${heTicks}
-        </div>
-
-        <div class="song-prog-track"><div class="song-prog-fill" style="width:${(bm.progress_pct || 0).toFixed(1)}%"></div></div>
-      </div>
-    `;
-  } else {
-    mapPanel.classList.add("hidden");
+      `).join("");
+    } else {
+      alertsEl.classList.add("hidden");
+    }
   }
-  updateSimilarLiveButton();
 
-  // 4. Live Session Phase & Counters (REAL dynamic peak_window!)
+  // 3. Live Active Map Card — skip DOM rebuild when unchanged (prevents idle repaints!)
+  const mapPanel = document.getElementById("liveMapPanel");
+  const bm = snap.beatmap || {};
+  const pl = snap.play || {};
+  const hasMap = !!(snap.tosu_connected && bm.title);
+  const heArr = pl.recent_hit_errors || [];
+  const mapSig = hasMap
+    ? `${window.I18N?.lang() || "en"}|${snap.game_state}|${bm.md5}|${bm.title}|${bm.diff_name}|${bm.star_rating}|${Math.round(bm.bpm || 0)}|${(bm.progress_pct || 0).toFixed(1)}|${pl.mods || "NM"}|${(pl.acc ?? 0).toFixed(2)}|${pl.ur ?? ""}|${pl.combo ?? 0}|${pl.max_combo ?? 0}|${pl.misses ?? 0}|${Math.round(pl.pp ?? 0)}|${Math.round(pl.pp_fc ?? 0)}|${heArr.length}:${heArr.slice(-4).join(",")}`
+    : "hidden";
+
+  if (mapSig !== lastLiveMapSig) {
+    lastLiveMapSig = mapSig;
+    if (hasMap) {
+      mapPanel.classList.remove("hidden");
+      const isPlaying = snap.game_state === "playing";
+      const stateLabels = {
+        playing: tr("live.state_playing").toUpperCase(),
+        replay: tr("live.state_replay").toUpperCase(),
+        song_select: tr("live.state_song_select").toUpperCase(),
+        results: tr("live.state_results").toUpperCase(),
+        menu: tr("live.state_menu").toUpperCase(),
+      };
+      const heTicks = heArr.map(e => {
+        const pct = Math.max(2, Math.min(98, 50 + (e / 65) * 48));
+        const col = Math.abs(e) <= 18 ? "#5ea9e6" : (e < 0 ? "#e866a0" : "#deb24c");
+        return `<div class="live-he-tick" style="left:${pct.toFixed(1)}%;background:${col}"></div>`;
+      }).join("");
+
+      mapPanel.innerHTML = `
+        <div class="live-hero" style="${bgStyle(bm.md5)}">
+          <div class="live-top-row">
+            <div>
+              <div class="rh-title">${esc(bm.title)}</div>
+              <div class="rh-diff">${metaRowHtml([
+                esc(bm.artist),
+                `[${esc(bm.diff_name)}]`,
+                modBadgesHtml(pl.mods || "NM", null, { compact: true, showNm: true }),
+                `<span class="inline-sr">${bm.star_rating}${uiIcon("star", 11)}</span>`,
+                `${Math.round(bm.bpm || 0)} BPM`,
+              ])}</div>
+            </div>
+            <span class="live-state-badge ${isPlaying ? "" : "idle"}">${esc(stateLabels[snap.game_state] || snap.game_state)}</span>
+          </div>
+
+          <div class="live-metrics-row">
+            <div class="lm-cell"><div class="v" style="color:var(--data-green)">${(pl.acc ?? 0).toFixed(2)}%</div><div class="l">${esc(tr("live.metric_acc"))}</div></div>
+            <div class="lm-cell"><div class="v" style="color:var(--accent)">${pl.ur ?? "—"}</div><div class="l">${esc(tr("live.metric_ur"))}</div></div>
+            <div class="lm-cell"><div class="v">${pl.combo ?? 0}x</div><div class="l">${esc(tr("live.metric_combo", { max: `${pl.max_combo ?? 0}x` }))}</div></div>
+            <div class="lm-cell"><div class="v" style="color:${pl.misses ? "var(--data-red)" : "#fff"}">${pl.misses ?? 0}</div><div class="l">${esc(tr("live.metric_misses"))}</div></div>
+            <div class="lm-cell"><div class="v">${Math.round(pl.pp ?? 0)} <span style="font-size:13px;color:var(--text-muted)">/ ${Math.round(pl.pp_fc ?? 0)} pp</span></div><div class="l">${esc(tr("live.att_live_pp"))}</div></div>
+          </div>
+
+          <div class="live-he-bar">
+            <div class="live-he-mid"></div>
+            ${heTicks}
+          </div>
+
+          <div class="song-prog-track"><div class="song-prog-fill" style="width:${(bm.progress_pct || 0).toFixed(1)}%"></div></div>
+        </div>
+      `;
+    } else {
+      mapPanel.classList.add("hidden");
+    }
+  }
+
+  // 4. Live Session Phase & Counters (REAL dynamic peak_window!) — skip DOM writes when unchanged
   const sess = snap.session || {};
   const counts = sess.counts || {};
   const pw = sess.peak_window || { warmup_end: 30, peak_end: 90, scale_max: 120 };
   const wEnd = Math.max(10, Number(pw.warmup_end || 30));
   const pEnd = Math.max(wEnd + 15, Number(pw.peak_end || 90));
   const scaleMax = Math.max(pEnd + 20, Number(pw.scale_max || 120));
-
-  document.getElementById("cntPass").textContent = counts.pass ?? 0;
-  document.getElementById("cntRetry").textContent = counts.retry ?? 0;
-  document.getElementById("cntQuit").textContent = counts.quit ?? 0;
-  document.getElementById("cntFail").textContent = counts.fail ?? 0;
-
-  const segWarm = document.getElementById("phaseSegWarmup");
-  const segPeak = document.getElementById("phaseSegPeak");
-  const segFat = document.getElementById("phaseSegFatigue");
-  if (segWarm && segPeak && segFat) {
-    const wPct = (wEnd / scaleMax) * 100;
-    const pPct = ((pEnd - wEnd) / scaleMax) * 100;
-    const fPct = Math.max(10, 100 - wPct - pPct);
-    segWarm.style.width = wPct.toFixed(1) + "%";
-    segPeak.style.width = pPct.toFixed(1) + "%";
-    segFat.style.width = fPct.toFixed(1) + "%";
-    segWarm.textContent = tr("live.seg_warmup", { end: wEnd });
-    segPeak.textContent = tr("live.seg_peak", { start: wEnd, end: pEnd });
-    segFat.textContent = tr("live.seg_fatigue", { start: pEnd });
-  }
-
-  const phaseLabels = {
-    idle: tr("live.phase_idle"),
-    warmup: tr("live.phase_warmup"),
-    peak: tr("live.phase_peak"),
-    fatigue: tr("live.phase_fatigue"),
-  };
   const elapsed = sess.elapsed_min || 0;
-  document.getElementById("livePhasePill").textContent = elapsed > 0
-    ? tr("live.phase_pill", { phase: phaseLabels[sess.phase] || "", mins: Math.round(elapsed) })
-    : tr("live.phase_idle");
+  const sessSig = `${window.I18N?.lang() || "en"}|${counts.pass ?? 0}|${counts.retry ?? 0}|${counts.quit ?? 0}|${counts.fail ?? 0}|${wEnd}|${pEnd}|${scaleMax}|${sess.phase || ""}|${Math.round(elapsed)}`;
 
-  const marker = document.getElementById("livePhaseMarker");
-  if (elapsed > 0) {
-    marker.classList.remove("hidden");
-    const posPct = Math.max(1, Math.min(98, (elapsed / scaleMax) * 100));
-    marker.style.left = posPct.toFixed(1) + "%";
-  } else {
-    marker.classList.add("hidden");
+  if (sessSig !== lastLiveSessionSig) {
+    lastLiveSessionSig = sessSig;
+    document.getElementById("cntPass").textContent = counts.pass ?? 0;
+    document.getElementById("cntRetry").textContent = counts.retry ?? 0;
+    document.getElementById("cntQuit").textContent = counts.quit ?? 0;
+    document.getElementById("cntFail").textContent = counts.fail ?? 0;
+
+    const segWarm = document.getElementById("phaseSegWarmup");
+    const segPeak = document.getElementById("phaseSegPeak");
+    const segFat = document.getElementById("phaseSegFatigue");
+    if (segWarm && segPeak && segFat) {
+      const wPct = (wEnd / scaleMax) * 100;
+      const pPct = ((pEnd - wEnd) / scaleMax) * 100;
+      const fPct = Math.max(10, 100 - wPct - pPct);
+      segWarm.style.width = wPct.toFixed(1) + "%";
+      segPeak.style.width = pPct.toFixed(1) + "%";
+      segFat.style.width = fPct.toFixed(1) + "%";
+      segWarm.textContent = tr("live.seg_warmup", { end: wEnd });
+      segPeak.textContent = tr("live.seg_peak", { start: wEnd, end: pEnd });
+      segFat.textContent = tr("live.seg_fatigue", { start: pEnd });
+    }
+
+    const phaseLabels = {
+      idle: tr("live.phase_idle"),
+      warmup: tr("live.phase_warmup"),
+      peak: tr("live.phase_peak"),
+      fatigue: tr("live.phase_fatigue"),
+    };
+    document.getElementById("livePhasePill").textContent = elapsed > 0
+      ? tr("live.phase_pill", { phase: phaseLabels[sess.phase] || "", mins: Math.round(elapsed) })
+      : tr("live.phase_idle");
+
+    const marker = document.getElementById("livePhaseMarker");
+    if (elapsed > 0) {
+      marker.classList.remove("hidden");
+      const posPct = Math.max(1, Math.min(98, (elapsed / scaleMax) * 100));
+      marker.style.left = posPct.toFixed(1) + "%";
+    } else {
+      marker.classList.add("hidden");
+    }
   }
 
   // 5. Recent Attempts Feed (clickable to expand full details; skip DOM rebuild if unchanged!)
@@ -1847,7 +2003,7 @@ function renderLiveSnapshot(snap) {
 
         return `
           <div class="live-att-wrap ${isOpen ? "expanded" : ""}" data-att-key="${esc(key)}">
-            <div class="map-card live-att-card" style="${bgStyle(a.md5)}" data-toggle-att="${esc(key)}">
+            <div class="map-card live-att-card" ${bgLazyAttr(a.md5, 512)} data-toggle-att="${esc(key)}">
               <div class="map-card-inner">
                 <div class="mc-left">
                   <span class="oc-dot oc-${esc(a.outcome)}" title="${esc(ocText[a.outcome] || a.outcome)}" aria-label="${esc(ocText[a.outcome] || a.outcome)}"></span>
@@ -1907,6 +2063,7 @@ function renderLiveSnapshot(snap) {
           if (liveSnapshot) renderLiveSnapshot(liveSnapshot);
         });
       });
+      observeLazyBackgrounds(attList);
       attList.querySelectorAll("[data-att-map]").forEach(btn => {
         btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.attMap, ev));
       });
@@ -2091,7 +2248,7 @@ async function loadCoachDebrief(sessionId = null) {
   const d = data.deltas || {};
   const bp = data.best_play;
   const bestHtml = bp ? `
-    <div class="map-card" style="${bgStyle(bp.md5)}" data-open-replay="${esc(bp.score_id)}">
+    <div class="map-card" ${bgLazyAttr(bp.md5, 512)} data-open-replay="${esc(bp.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
           ${renderAudioPreviewBtn(bp.md5)}
@@ -2117,7 +2274,7 @@ async function loadCoachDebrief(sessionId = null) {
 
   const moments = data.top_moments || [];
   const momentsHtml = moments.length ? moments.map(m => `
-    <div class="map-card" style="${bgStyle(m.md5)}" data-open-replay="${esc(m.score_id)}">
+    <div class="map-card" ${bgLazyAttr(m.md5, 512)} data-open-replay="${esc(m.score_id)}">
       <div class="map-card-inner">
         <div class="mc-left">
           ${renderAudioPreviewBtn(m.md5)}
@@ -2186,6 +2343,7 @@ async function loadCoachDebrief(sessionId = null) {
   box.querySelectorAll("[data-open-replay]").forEach(card => {
     card.addEventListener("click", () => openReplayFromElsewhere(card.dataset.openReplay));
   });
+  observeLazyBackgrounds(box);
 }
 
 function mountModPicker(containerEl, activeMods, onChange, label) {
@@ -2371,7 +2529,7 @@ function renderCoachWorkout(w) {
           const baseTip = baseStatsTooltip(m);
 
           return `
-          <div class="map-card wo-card ${cardCls}" style="${bgStyle(m.md5)}" data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
+          <div class="map-card wo-card ${cardCls}" ${bgLazyAttr(m.md5, 512)} data-wo-card="${esc(m.md5)}" data-wo-score="${esc(pr?.score_id || "")}">
             <div class="map-card-inner wo-card-inner">
               <div class="wo-top">
                 <div class="wo-head-left">
@@ -2444,6 +2602,7 @@ function renderCoachWorkout(w) {
       }
     });
   });
+  observeLazyBackgrounds(phasesEl);
 }
 
 async function exportWorkoutToRealm() {
@@ -2747,7 +2906,7 @@ function renderFarm(data) {
             : `<span class="farm-reason-txt" title="${esc(m.reason || "")}">${esc(m.reason || "")}</span>`;
 
           return `
-          <div class="map-card wo-card ${cardCls}" style="${bgStyle(m.md5)}" data-farm-card="${esc(m.md5)}" data-farm-score="${esc(pr?.score_id || "")}">
+          <div class="map-card wo-card ${cardCls}" ${bgLazyAttr(m.md5, 512)} data-farm-card="${esc(m.md5)}" data-farm-score="${esc(pr?.score_id || "")}">
             <div class="map-card-inner wo-card-inner">
               <div class="wo-top">
                 <div class="wo-head-left">
@@ -2828,13 +2987,18 @@ function renderFarm(data) {
     pill.addEventListener("mousemove", positionChartTooltip);
     pill.addEventListener("mouseleave", hideChartTooltip);
   });
+  observeLazyBackgrounds(secEl);
 }
 
 // ---------------- SIMILAR BEATMAPS FINDER ----------------
+let lastSimilarLiveSig = null;
 function updateSimilarLiveButton() {
   const btn = document.getElementById("btnSimilarFromLive");
   if (!btn) return;
   const bm = liveSnapshot?.tosu_connected ? liveSnapshot?.beatmap : null;
+  const sig = bm && bm.md5 ? `${bm.md5}|${bm.title || ""}|${bm.diff_name || ""}` : "hidden";
+  if (sig === lastSimilarLiveSig) return;
+  lastSimilarLiveSig = sig;
   if (bm && bm.md5) {
     btn.classList.remove("hidden");
     const label = bm.title ? `${bm.title}${bm.diff_name ? ` [${bm.diff_name}]` : ""}` : tr("similar.from_live");
@@ -2870,7 +3034,7 @@ function renderSimilarDropdown(items, query) {
   dd.innerHTML = items.map((m, idx) => `
     <div class="sim-dd-item" role="option" data-sim-pick-idx="${idx}">
       <div class="sim-dd-left">
-        <div class="sim-dd-thumb" style="${bgStyle(m.md5)}"></div>
+        <div class="sim-dd-thumb" ${bgLazyAttr(m.md5, 160)}></div>
         <div class="sim-dd-text">
           <div class="sim-dd-title">${esc(m.title || "?")}</div>
           <div class="sim-dd-sub">${metaRowHtml([
@@ -2897,6 +3061,7 @@ function renderSimilarDropdown(items, query) {
       }
     });
   });
+  observeLazyBackgrounds(dd);
 }
 
 function highlightSimilarDropdownIdx(idx) {
@@ -2939,7 +3104,7 @@ async function loadSimilarRecent() {
       return;
     }
     grid.innerHTML = items.map(m => `
-      <div class="map-card sim-recent-card" style="${bgStyle(m.md5)}" data-sim-recent-md5="${esc(m.md5)}" data-sim-recent-mods="${esc(m.last_mods || "NM")}">
+      <div class="map-card sim-recent-card" ${bgLazyAttr(m.md5, 512)} data-sim-recent-md5="${esc(m.md5)}" data-sim-recent-mods="${esc(m.last_mods || "NM")}">
         <div class="map-card-inner">
           <div class="mc-left">
             ${renderAudioPreviewBtn(m.md5)}
@@ -2965,6 +3130,7 @@ async function loadSimilarRecent() {
         selectSimilarSeed(card.dataset.simRecentMd5, card.dataset.simRecentMods || "NM");
       });
     });
+    observeLazyBackgrounds(grid);
   } catch {
     grid.innerHTML = `<div class="empty-msg">${esc(tr("similar.recent_empty"))}</div>`;
   }
@@ -3081,25 +3247,79 @@ function renderSimilarSeed(seed, hl) {
   );
 }
 
+function renderSimilarCardHtml(m, hl) {
+  const pct = Number(m.similarity_pct || 0);
+  const pctCls = pct >= 84 ? "high" : (pct >= 72 ? "mid" : "low");
+  const mapModHtml = m.mods && m.mods !== "NM" ? modBadgesHtml(m.mods, null, { compact: true }) : "";
+  const baseTip = baseStatsTooltip(m);
+  const reasonsHtml = (m.reasons || []).map(r => `<span class="sim-reason-chip">${esc(r)}</span>`).join("");
+  const bp = m.best_play;
+  const bpHtml = bp
+    ? `<span class="sim-played-pill" title="${esc(tr("similar.best_play_title"))}">${Number(bp.acc || 0).toFixed(1)}% ${esc(fmtMisses(bp.nmiss || 0))}</span>`
+    : "";
+
+  return `
+    <div class="map-card wo-card" ${bgLazyAttr(m.md5, 512)} data-sim-card="${esc(m.md5)}">
+      <div class="map-card-inner wo-card-inner">
+        <div class="wo-top">
+          <div class="wo-head-left">
+            ${renderAudioPreviewBtn(m.md5)}
+            <div class="mc-text">
+              <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
+              <div class="mc-sub wo-sub-row">
+                <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
+                ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                ${mapModHtml}
+              </div>
+            </div>
+          </div>
+          <div class="wo-head-actions">
+            <span class="sim-match-pill ${pctCls}" title="${esc(tr("similar.match_title"))}">${pct}%</span>
+            <button class="sim-pivot-btn" data-sim-pivot="${esc(m.md5)}" data-sim-pivot-mods="${esc(m.mods || "NM")}" title="${esc(tr("similar.pivot_title"))}" aria-label="${esc(tr("similar.pivot_title"))}">${uiIcon("radar", 14)}</button>
+            <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="${esc(tr("common.in_game_title"))}">${uiIcon("external", 12)}<span>${esc(tr("common.in_game"))}</span></button>
+          </div>
+        </div>
+        <div class="wo-mid" ${baseTip ? `title="${esc(baseTip)}"` : ""}>
+          ${renderStatChips(m, { highlight: hl })}
+        </div>
+        <div class="wo-foot">
+          <div class="sim-reason-pills">${reasonsHtml}</div>
+          <div class="wo-foot-right">
+            ${bpHtml}
+            ${!bp && m.creator ? `<span class="sim-mapper-txt" title="${esc(m.creator)}">${esc(m.creator)}</span>` : ""}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function renderSimilarResults(data, append = false) {
   state.similarData = data;
   const hl = data.highlight || {};
   const newItems = data.items || [];
+  let addedItems = [];
   if (append) {
     const existing = new Set(state.similarItems.map(x => x.md5));
     for (const it of newItems) {
-      if (!existing.has(it.md5)) state.similarItems.push(it);
+      if (!existing.has(it.md5)) {
+        state.similarItems.push(it);
+        addedItems.push(it);
+      }
     }
   } else {
     state.similarItems = newItems.slice();
+    addedItems = state.similarItems;
   }
   state.similarHasMore = !!data.has_more;
   state.similarTotal = Number(data.total_matches || state.similarItems.length);
 
-  renderSimilarSeed(data.seed, hl);
-  document.getElementById("similarRecentPanel")?.classList.add("hidden");
-  document.getElementById("similarFiltersBar")?.classList.remove("hidden");
-  syncSimilarFilterUi();
+  if (!append) {
+    renderSimilarSeed(data.seed, hl);
+    document.getElementById("similarRecentPanel")?.classList.add("hidden");
+    document.getElementById("similarFiltersBar")?.classList.remove("hidden");
+    syncSimilarFilterUi();
+  }
 
   const resPanel = document.getElementById("similarResultsPanel");
   const grid = document.getElementById("similarResultsGrid");
@@ -3110,14 +3330,14 @@ function renderSimilarResults(data, append = false) {
 
   resPanel?.classList.remove("hidden");
   if (cntPill) cntPill.textContent = `${state.similarItems.length} / ${state.similarTotal}`;
-  if (subEl) {
+  if (!append && subEl) {
     const modTag = data.target_mods && data.target_mods !== "NM" ? ` +${data.target_mods}` : "";
     subEl.textContent = tr("similar.results_sub", {
       count: state.similarTotal,
       mods: modTag,
     });
   }
-  if (expBtn) {
+  if (!append && expBtn) {
     expBtn.classList.toggle("hidden", state.similarItems.length === 0);
     expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: data.export_collection_name || "*coach/similar" }))}</span>`;
   }
@@ -3126,71 +3346,42 @@ function renderSimilarResults(data, append = false) {
   }
 
   if (!grid) return;
+  if (!grid.dataset.simDelegated) {
+    grid.dataset.simDelegated = "1";
+    grid.addEventListener("click", ev => {
+      const openBtn = ev.target.closest("[data-open-map]");
+      if (openBtn) {
+        openBeatmapInGame(openBtn.dataset.openMap, ev);
+        return;
+      }
+      const pivotBtn = ev.target.closest("[data-sim-pivot]");
+      if (pivotBtn) {
+        ev.stopPropagation();
+        selectSimilarSeed(pivotBtn.dataset.simPivot, pivotBtn.dataset.simPivotMods || "NM");
+        document.getElementById("similarHeaderPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      if (ev.target.closest(".audio-prev-btn")) return;
+      const card = ev.target.closest("[data-sim-card]");
+      if (card) openBeatmapInGame(card.dataset.simCard, ev);
+    });
+  }
+
   if (!state.similarItems.length) {
     grid.innerHTML = `<div class="empty-msg" style="grid-column:1/-1">${esc(tr("similar.no_matches"))}</div>`;
     return;
   }
 
-  grid.innerHTML = state.similarItems.map(m => {
-    const pct = Number(m.similarity_pct || 0);
-    const pctCls = pct >= 84 ? "high" : (pct >= 72 ? "mid" : "low");
-    const mapModHtml = m.mods && m.mods !== "NM" ? modBadgesHtml(m.mods, null, { compact: true }) : "";
-    const baseTip = baseStatsTooltip(m);
-    const reasonsHtml = (m.reasons || []).map(r => `<span class="sim-reason-chip">${esc(r)}</span>`).join("");
-    const bp = m.best_play;
-    const bpHtml = bp
-      ? `<span class="sim-played-pill" title="${esc(tr("similar.best_play_title"))}">${Number(bp.acc || 0).toFixed(1)}% ${esc(fmtMisses(bp.nmiss || 0))}</span>`
-      : "";
+  if (append && grid.children.length > 0) {
+    if (addedItems.length) {
+      grid.insertAdjacentHTML("beforeend", addedItems.map(m => renderSimilarCardHtml(m, hl)).join(""));
+      observeLazyBackgrounds(grid);
+    }
+    return;
+  }
 
-    return `
-      <div class="map-card wo-card" style="${bgStyle(m.md5)}" data-sim-card="${esc(m.md5)}">
-        <div class="map-card-inner wo-card-inner">
-          <div class="wo-top">
-            <div class="wo-head-left">
-              ${renderAudioPreviewBtn(m.md5)}
-              <div class="mc-text">
-                <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
-                <div class="mc-sub wo-sub-row">
-                  <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                  ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
-                  ${mapModHtml}
-                </div>
-              </div>
-            </div>
-            <div class="wo-head-actions">
-              <span class="sim-match-pill ${pctCls}" title="${esc(tr("similar.match_title"))}">${pct}%</span>
-              <button class="sim-pivot-btn" data-sim-pivot="${esc(m.md5)}" data-sim-pivot-mods="${esc(m.mods || "NM")}" title="${esc(tr("similar.pivot_title"))}" aria-label="${esc(tr("similar.pivot_title"))}">${uiIcon("radar", 14)}</button>
-              <button class="play-game-btn btn-with-ic" data-open-map="${esc(m.md5)}" title="${esc(tr("common.in_game_title"))}">${uiIcon("external", 12)}<span>${esc(tr("common.in_game"))}</span></button>
-            </div>
-          </div>
-          <div class="wo-mid" ${baseTip ? `title="${esc(baseTip)}"` : ""}>
-            ${renderStatChips(m, { highlight: hl })}
-          </div>
-          <div class="wo-foot">
-            <div class="sim-reason-pills">${reasonsHtml}</div>
-            <div class="wo-foot-right">
-              ${bpHtml}
-              ${!bp && m.creator ? `<span class="sim-mapper-txt" title="${esc(m.creator)}">${esc(m.creator)}</span>` : ""}
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join("");
-
-  grid.querySelectorAll("[data-open-map]").forEach(btn => {
-    btn.addEventListener("click", ev => openBeatmapInGame(btn.dataset.openMap, ev));
-  });
-  grid.querySelectorAll("[data-sim-pivot]").forEach(btn => {
-    btn.addEventListener("click", ev => {
-      ev.stopPropagation();
-      selectSimilarSeed(btn.dataset.simPivot, btn.dataset.simPivotMods || "NM");
-      document.getElementById("similarHeaderPanel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  });
-  grid.querySelectorAll("[data-sim-card]").forEach(card => {
-    card.addEventListener("click", ev => openBeatmapInGame(card.dataset.simCard, ev));
-  });
+  grid.innerHTML = state.similarItems.map(m => renderSimilarCardHtml(m, hl)).join("");
+  observeLazyBackgrounds(grid);
 }
 
 async function loadSimilarResults(append = false) {
@@ -4037,6 +4228,9 @@ async function applyLanguageChange() {
   state.farmData = null;
   state.similarRecentLoaded = false;
   lastSetupCardSig = "";
+  lastLiveAlertsSig = "";
+  lastLiveMapSig = "";
+  lastLiveSessionSig = "";
   state.lastLiveAttemptsSig = "";
   if (liveSnapshot) {
     pollLiveOnce();
@@ -4116,7 +4310,10 @@ async function refreshPeriodHeaderChips() {
 
 function reloadCurrentTab() {
   if (state.tab === "overview") loadOverview();
-  if (state.tab === "live") pollLiveOnce();
+  if (state.tab === "live") {
+    if (liveSnapshot) renderLiveSnapshot(liveSnapshot);
+    pollLiveOnce();
+  }
   if (state.tab === "coach") loadCoach();
   if (state.tab === "farm") loadFarm();
   if (state.tab === "similar") loadSimilarTab();
@@ -4127,9 +4324,11 @@ function reloadCurrentTab() {
 
 function switchTab(tab) {
   state.tab = tab;
+  hideChartTooltip();
   document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + tab));
   syncPeriodBarVisibility();
+  observeLazyBackgrounds(document.getElementById("tab-" + tab));
   reloadCurrentTab();
 }
 
@@ -4492,6 +4691,40 @@ document.addEventListener("DOMContentLoaded", async () => {
   };
   document.addEventListener("visibilitychange", onReturnToTab);
   window.addEventListener("focus", onReturnToTab);
+
+  // Suppress hover repaints while actively scrolling lists/grids (zero pointer-events blocking!)
+  let isScrollingFlag = false;
+  let scrollEndTimer = null;
+  window.addEventListener("scroll", () => {
+    if (!isScrollingFlag) {
+      isScrollingFlag = true;
+      document.body.classList.add("is-scrolling");
+      hideChartTooltip();
+    }
+    clearTimeout(scrollEndTimer);
+    scrollEndTimer = setTimeout(() => {
+      isScrollingFlag = false;
+      document.body.classList.remove("is-scrolling");
+    }, 120);
+  }, { passive: true, capture: true });
+  let resizeChartTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeChartTimer);
+    resizeChartTimer = setTimeout(() => {
+      if (state.tab === "overview" && state.lastFatigueCurve?.length) {
+        renderFatigueChart(
+          document.getElementById("fatigueChart"),
+          state.lastFatigueCurve,
+          state.fatigueMode,
+          state.lastPeakWindow
+        );
+      } else if (state.tab === "trends") {
+        loadTrends().catch(() => {});
+      } else if (state.tab === "sessions" && state.currentSessionPlays?.length) {
+        renderSessionChart();
+      }
+    }, 180);
+  });
   loadTrends().catch(() => {});
   apiGet("/api/health").then(h => {
     const notices = Array.isArray(h?.notices) ? h.notices : [];

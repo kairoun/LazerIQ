@@ -224,7 +224,7 @@
   "coach.rising_label": "На подъёме:",
   "coach.declining_label": "Просело:",
   "coach.apply_priority_title": "Нажми, чтобы собрать тренировку под этот приоритет",
-  "coach.priority_cta": "Собрать тренировку →",
+  "coach.priority_cta": "Собрать тренировку",
   "coach.debrief_title": "Разбор сессии",
   "coach.debrief_empty": "Пока нет завершённых сессий для разбора.",
   "coach.debrief_session_opt": "{date} — {plays} карт ({mins}м)",

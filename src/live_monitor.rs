@@ -144,6 +144,7 @@ pub struct LiveMonitor {
     pub realm_bridge_bin: PathBuf,
     running: AtomicBool,
     inner: Mutex<LiveInner>,
+    last_broadcast_payload: Mutex<String>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     ws_tx: broadcast::Sender<String>,
 }
@@ -207,6 +208,7 @@ impl LiveMonitor {
             realm_bridge_bin,
             running: AtomicBool::new(false),
             inner: Mutex::new(inner),
+            last_broadcast_payload: Mutex::new(String::new()),
             tasks: Mutex::new(Vec::new()),
             ws_tx,
         }
@@ -296,8 +298,20 @@ impl LiveMonitor {
         if self.ws_tx.receiver_count() == 0 {
             return;
         }
-        let payload = self.get_snapshot().to_string();
-        let _ = self.ws_tx.send(payload);
+        let snap = self.get_snapshot();
+        let mut fingerprint_val = snap.clone();
+        if let Some(obj) = fingerprint_val.as_object_mut() {
+            obj.remove("ts");
+        }
+        let fingerprint = fingerprint_val.to_string();
+        {
+            let mut last = self.last_broadcast_payload.lock();
+            if *last == fingerprint {
+                return;
+            }
+            *last = fingerprint;
+        }
+        let _ = self.ws_tx.send(snap.to_string());
     }
 
     pub fn refresh_peak_window(&self) -> Value {
@@ -1536,7 +1550,7 @@ impl LiveMonitor {
                 let gs = &self.inner.lock().game_state;
                 gs == "playing" || gs == "replay"
             };
-            tokio::time::sleep(Duration::from_millis(if fast { 250 } else { 1000 })).await;
+            tokio::time::sleep(Duration::from_millis(if fast { 250 } else { 1500 })).await;
         }
     }
 

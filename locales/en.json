@@ -224,7 +224,7 @@
   "coach.rising_label": "Trending Up:",
   "coach.declining_label": "Needs Attention:",
   "coach.apply_priority_title": "Click to build a workout for this priority",
-  "coach.priority_cta": "Build workout →",
+  "coach.priority_cta": "Build workout",
   "coach.debrief_title": "Session Debrief",
   "coach.debrief_empty": "No completed sessions to review yet.",
   "coach.debrief_session_opt": "{date} — {plays} plays ({mins}m)",
