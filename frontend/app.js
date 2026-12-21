@@ -3577,55 +3577,59 @@ function renderSettingsBody() {
     const detName = detCode === "ru" ? tr("settings.lang_detected_ru") : tr("settings.lang_detected_en");
     const loc = localeTag();
     body.innerHTML = `
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.lang_group"))}</div>
-        <div class="s-field">
-          <label>${esc(tr("settings.lang_label"))}</label>
-          <select id="sLanguage" class="s-input">
-            <option value="auto" ${(uiCfg.language || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.lang_auto", { detected: detName }))}</option>
-            <option value="en" ${uiCfg.language === "en" ? "selected" : ""}>${esc(tr("settings.lang_en"))}</option>
-            <option value="ru" ${uiCfg.language === "ru" ? "selected" : ""}>${esc(tr("settings.lang_ru"))}</option>
-          </select>
+      <div class="s-cols-2">
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.profile_group"))}</div>
+          <div class="s-hint">${tr("settings.profile_hint")}</div>
+          <div class="s-input-row">
+            <input id="sProfileQuery" class="s-input" placeholder="${esc(tr("settings.profile_placeholder"))}" value="${esc(p.username || (p.user_id || ""))}"/>
+            <button id="btnCheckProfile" class="btn-subtle" style="white-space:nowrap">${esc(tr("settings.profile_check"))}</button>
+          </div>
+          ${settingsUI.profileCheckMsg ? `<div id="sProfileStatus">${settingsUI.profileCheckMsg}</div>` : `<div id="sProfileStatus"></div>`}
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.profile_userid"))}</label>
+              <input id="sUserId" type="number" class="s-input" value="${esc(p.user_id || "")}" placeholder="0"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.profile_nick_lbl"))}</label>
+              <input id="sUsername" type="text" class="s-input" value="${esc(p.username || "")}" placeholder="${esc(tr("settings.profile_nick_ph"))}"/>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.profile_group"))}</div>
-        <div class="s-hint">${tr("settings.profile_hint")}</div>
-        <div class="s-input-row">
-          <input id="sProfileQuery" class="s-input" placeholder="${esc(tr("settings.profile_placeholder"))}" value="${esc(p.username || (p.user_id || ""))}"/>
-          <button id="btnCheckProfile" class="btn-subtle" style="white-space:nowrap">${esc(tr("settings.profile_check"))}</button>
-        </div>
-        ${settingsUI.profileCheckMsg ? `<div id="sProfileStatus">${settingsUI.profileCheckMsg}</div>` : `<div id="sProfileStatus"></div>`}
-        <div class="s-grid-2">
-          <div class="s-field">
-            <label>${esc(tr("settings.profile_userid"))}</label>
-            <input id="sUserId" type="number" class="s-input" value="${esc(p.user_id || "")}" placeholder="0"/>
+        <div class="s-col-stack">
+          <div class="s-group">
+            <div class="s-group-title">${esc(tr("settings.lang_group"))}</div>
+            <div class="s-field">
+              <label>${esc(tr("settings.lang_label"))}</label>
+              <select id="sLanguage" class="s-input">
+                <option value="auto" ${(uiCfg.language || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.lang_auto", { detected: detName }))}</option>
+                <option value="en" ${uiCfg.language === "en" ? "selected" : ""}>${esc(tr("settings.lang_en"))}</option>
+                <option value="ru" ${uiCfg.language === "ru" ? "selected" : ""}>${esc(tr("settings.lang_ru"))}</option>
+              </select>
+            </div>
           </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.profile_nick_lbl"))}</label>
-            <input id="sUsername" type="text" class="s-input" value="${esc(p.username || "")}" placeholder="${esc(tr("settings.profile_nick_ph"))}"/>
-          </div>
-        </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-row">
-          <div>
-            <div class="s-group-title">${esc(tr("settings.profile_sync_title"))}</div>
-            <div class="s-hint">${esc(tr("settings.profile_sync_hint"))}</div>
+          <div class="s-group">
+            <div class="s-row s-toggle-row">
+              <div>
+                <div class="s-group-title">${esc(tr("settings.profile_sync_title"))}</div>
+                <div class="s-hint">${esc(tr("settings.profile_sync_hint"))}</div>
+              </div>
+              <button class="sys-toggle ${p.online_sync ? "on" : ""}" id="tOnlineSync"></button>
+            </div>
           </div>
-          <button class="sys-toggle ${p.online_sync ? "on" : ""}" id="tOnlineSync"></button>
-        </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-row">
-          <div>
-            <div class="s-group-title">${esc(tr("settings.onboarding_group"))}</div>
-            <div class="s-hint">${esc(tr("settings.onboarding_hint"))}</div>
+          <div class="s-group">
+            <div class="s-row">
+              <div>
+                <div class="s-group-title">${esc(tr("settings.onboarding_group"))}</div>
+                <div class="s-hint">${esc(tr("settings.onboarding_hint"))}</div>
+              </div>
+              <button class="btn-subtle" id="btnReplayOnboarding">${esc(tr("settings.onboarding_replay"))}</button>
+            </div>
           </div>
-          <button class="btn-subtle" id="btnReplayOnboarding">${esc(tr("settings.onboarding_replay"))}</button>
         </div>
       </div>
     `;
@@ -3676,37 +3680,39 @@ function renderSettingsBody() {
     const st = settingsUI.stats || {};
     const loc = localeTag();
     body.innerHTML = `
-      <div class="s-group">
-        <div class="s-row">
-          <div class="s-group-title">${esc(tr("settings.paths_group"))}</div>
-          <button id="btnAutodetectPaths" class="btn-subtle">${esc(tr("settings.paths_autodetect"))}</button>
+      <div class="s-cols-2">
+        <div class="s-group">
+          <div class="s-row">
+            <div class="s-group-title">${esc(tr("settings.paths_group"))}</div>
+            <button id="btnAutodetectPaths" class="btn-subtle">${esc(tr("settings.paths_autodetect"))}</button>
+          </div>
+          <div class="s-field">
+            <label>${esc(tr("settings.paths_dir_label"))}</label>
+            <input id="sOsuDir" class="s-input" value="${esc(pa.osu_dir || "")}" placeholder="${env.platform === "windows" ? "%APPDATA%\\osu" : "~/.local/share/osu"}"/>
+          </div>
+          <div class="s-row">
+            ${env.realm_exists
+              ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>${esc(tr("settings.paths_realm_ok", { mb: env.realm_size_mb, maps: (st.beatmaps || 0).toLocaleString(loc) }))}</span></span>`
+              : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(tr("settings.paths_realm_missing"))}</span></span>`}
+          </div>
+          <div class="s-field">
+            <label>${esc(tr("settings.paths_launcher_label"))}</label>
+            <input id="sOsuLauncher" class="s-input" value="${esc(pa.osu_launcher || "")}" placeholder="${env.platform === "windows" ? "auto / C:\\...\\osu!.exe" : "osu-lazer / /path/to/osu.AppImage"}"/>
+          </div>
+          <div>
+            ${env.launcher_ok
+              ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>${esc(tr("settings.paths_launcher_ok"))}</span></span>`
+              : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(tr("settings.paths_launcher_missing"))}</span></span>`}
+          </div>
         </div>
-        <div class="s-field">
-          <label>${esc(tr("settings.paths_dir_label"))}</label>
-          <input id="sOsuDir" class="s-input" value="${esc(pa.osu_dir || "")}" placeholder="${env.platform === "windows" ? "%APPDATA%\\osu" : "~/.local/share/osu"}"/>
-        </div>
-        <div class="s-row">
-          ${env.realm_exists
-            ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>${esc(tr("settings.paths_realm_ok", { mb: env.realm_size_mb, maps: (st.beatmaps || 0).toLocaleString(loc) }))}</span></span>`
-            : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(tr("settings.paths_realm_missing"))}</span></span>`}
-        </div>
-        <div class="s-field">
-          <label>${esc(tr("settings.paths_launcher_label"))}</label>
-          <input id="sOsuLauncher" class="s-input" value="${esc(pa.osu_launcher || "")}" placeholder="${env.platform === "windows" ? "auto / C:\\...\\osu!.exe" : "osu-lazer / /path/to/osu.AppImage"}"/>
-        </div>
-        <div>
-          ${env.launcher_ok
-            ? `<span class="s-pill-ok btn-with-ic">${uiIcon("check", 13)}<span>${esc(tr("settings.paths_launcher_ok"))}</span></span>`
-            : `<span class="s-pill-warn btn-with-ic">${uiIcon("alert", 13)}<span>${esc(tr("settings.paths_launcher_missing"))}</span></span>`}
-        </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.tagging_group"))}</div>
-        <div class="s-hint">${esc(tr("settings.tagging_hint"))}</div>
-        <div class="s-row">
-          <button id="btnTagSkillsets" class="btn-subtle">${esc(tr("settings.tagging_btn"))}</button>
-          <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : esc(tr("settings.tagging_count", { count: settingsUI.collections.length }))}</span>
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.tagging_group"))}</div>
+          <div class="s-hint">${esc(tr("settings.tagging_hint"))}</div>
+          <div class="s-row">
+            <button id="btnTagSkillsets" class="btn-subtle">${esc(tr("settings.tagging_btn"))}</button>
+            <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : esc(tr("settings.tagging_count", { count: settingsUI.collections.length }))}</span>
+          </div>
         </div>
       </div>
     `;
@@ -3747,82 +3753,84 @@ function renderSettingsBody() {
     const exclSet = new Set(w.excluded_collections || []);
     const vStr = v => (v === null || v === undefined ? "" : String(v));
     body.innerHTML = `
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.wo_bounds_group"))}</div>
-        <div class="s-hint">${esc(tr("settings.wo_bounds_hint"))}</div>
-        <div class="s-grid-2">
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_ar"))}</label>
-            <div class="s-range-pair">
-              <input id="sArMin" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(w.ar_min))}"/>
-              <span class="date-dash">—</span>
-              <input id="sArMax" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(w.ar_max))}"/>
+      <div class="s-cols-2">
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.wo_bounds_group"))}</div>
+          <div class="s-hint">${esc(tr("settings.wo_bounds_hint"))}</div>
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_ar"))}</label>
+              <div class="s-range-pair">
+                <input id="sArMin" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(w.ar_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sArMax" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(w.ar_max))}"/>
+              </div>
             </div>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_cs"))}</label>
-            <div class="s-range-pair">
-              <input id="sCsMin" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(w.cs_min))}"/>
-              <span class="date-dash">—</span>
-              <input id="sCsMax" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(w.cs_max))}"/>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_cs"))}</label>
+              <div class="s-range-pair">
+                <input id="sCsMin" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(w.cs_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sCsMax" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(w.cs_max))}"/>
+              </div>
             </div>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_bpm"))}</label>
-            <div class="s-range-pair">
-              <input id="sBpmMin" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_from"))}" value="${esc(vStr(w.bpm_min))}"/>
-              <span class="date-dash">—</span>
-              <input id="sBpmMax" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_to"))}" value="${esc(vStr(w.bpm_max))}"/>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_bpm"))}</label>
+              <div class="s-range-pair">
+                <input id="sBpmMin" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_from"))}" value="${esc(vStr(w.bpm_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sBpmMax" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_to"))}" value="${esc(vStr(w.bpm_max))}"/>
+              </div>
             </div>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_len"))}</label>
-            <div class="s-range-pair">
-              <input id="sLenMin" type="number" step="15" min="15" max="1800" class="s-input" placeholder="${esc(tr("settings.wo_from"))} (75)" value="${esc(vStr(w.len_min_sec))}"/>
-              <span class="date-dash">—</span>
-              <input id="sLenMax" type="number" step="15" min="30" max="3600" class="s-input" placeholder="${esc(tr("settings.wo_to"))} (270)" value="${esc(vStr(w.len_max_sec))}"/>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_len"))}</label>
+              <div class="s-range-pair">
+                <input id="sLenMin" type="number" step="15" min="15" max="1800" class="s-input" placeholder="${esc(tr("settings.wo_from"))} (75)" value="${esc(vStr(w.len_min_sec))}"/>
+                <span class="date-dash">—</span>
+                <input id="sLenMax" type="number" step="15" min="30" max="3600" class="s-input" placeholder="${esc(tr("settings.wo_to"))} (270)" value="${esc(vStr(w.len_max_sec))}"/>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.wo_hl_group"))}</div>
-        <div class="s-grid-3">
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_warn_ar"))}</label>
-            <input id="sWarnAr" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_ar_below))}"/>
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.wo_hl_group"))}</div>
+          <div class="s-grid-3">
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_warn_ar"))}</label>
+              <input id="sWarnAr" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_ar_below))}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_warn_cs_hi"))}</label>
+              <input id="sWarnCsHi" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_cs_above))}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_warn_cs_lo"))}</label>
+              <input id="sWarnCsLo" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_cs_below))}"/>
+            </div>
           </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_warn_cs_hi"))}</label>
-            <input id="sWarnCsHi" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_cs_above))}"/>
+          <div class="s-grid-3">
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_sr_offset"))}</label>
+              <input id="sSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(w.sr_offset ?? 0)}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_fresh_days"))}</label>
+              <input id="sFreshDays" type="number" step="1" min="0" max="90" class="s-input" value="${esc(w.fresh_days ?? 5)}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_export_col"))}</label>
+              <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
+            </div>
           </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_warn_cs_lo"))}</label>
-            <input id="sWarnCsLo" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_cs_below))}"/>
+          <div class="s-field" style="margin-top:4px">
+            <label>${esc(tr("settings.wo_chal_mode"))}</label>
+            <select id="sChallengeMode" class="s-input">
+              <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
+              <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
+              <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
+            </select>
           </div>
-        </div>
-        <div class="s-grid-3">
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_sr_offset"))}</label>
-            <input id="sSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(w.sr_offset ?? 0)}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_fresh_days"))}</label>
-            <input id="sFreshDays" type="number" step="1" min="0" max="90" class="s-input" value="${esc(w.fresh_days ?? 5)}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.wo_export_col"))}</label>
-            <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
-          </div>
-        </div>
-        <div class="s-field" style="margin-top:4px">
-          <label>${esc(tr("settings.wo_chal_mode"))}</label>
-          <select id="sChallengeMode" class="s-input">
-            <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
-            <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
-            <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
-          </select>
         </div>
       </div>
 
@@ -3853,73 +3861,77 @@ function renderSettingsBody() {
     const skins = settingsUI.skins || [];
     const msUnit = tr("common.ms_unit");
     body.innerHTML = `
-      <div class="s-group">
-        <div class="s-row">
-          <div class="s-group-title">${esc(tr("settings.player_skin_group"))}</div>
-          <div class="head-actions">
-            <button id="btnRefreshSkins" class="btn-ghost btn-with-ic" title="${esc(tr("settings.player_skin_refresh_title"))}">${uiIcon("refresh", 13)}<span>${esc(tr("settings.player_skin_refresh"))}</span></button>
-            <label class="btn-subtle btn-with-ic" style="cursor:pointer">
-              ${uiIcon("upload", 14)}<span>${esc(tr("settings.player_skin_import"))}</span>
-              <input id="sOskUpload" type="file" accept=".osk,.zip" class="hidden"/>
-            </label>
+      <div class="s-cols-2 s-cols-player">
+        <div class="s-group">
+          <div class="s-row">
+            <div class="s-group-title">${esc(tr("settings.player_skin_group"))}</div>
+            <div class="head-actions">
+              <button id="btnRefreshSkins" class="btn-ghost btn-with-ic" title="${esc(tr("settings.player_skin_refresh_title"))}">${uiIcon("refresh", 13)}<span>${esc(tr("settings.player_skin_refresh"))}</span></button>
+              <label class="btn-subtle btn-with-ic" style="cursor:pointer">
+                ${uiIcon("upload", 14)}<span>${esc(tr("settings.player_skin_import"))}</span>
+                <input id="sOskUpload" type="file" accept=".osk,.zip" class="hidden"/>
+              </label>
+            </div>
           </div>
+          <select id="sSkinSelect" class="s-input">
+            ${skins.map(sk => {
+              const tag = sk.source === "lazer" ? tr("settings.player_skin_src_lazer") : (sk.source === "custom" ? tr("settings.player_skin_src_custom") : tr("settings.player_skin_src_builtin"));
+              return `<option value="${esc(sk.id)}" ${pl.skin_id === sk.id ? "selected" : ""}>${esc(sk.name)} (${esc(tag)})</option>`;
+            }).join("")}
+          </select>
+          ${settingsUI.skinImportMsg ? `<div class="s-hint">${settingsUI.skinImportMsg}</div>` : ""}
+          <canvas id="sSkinPreview" class="skin-preview-canvas"></canvas>
         </div>
-        <select id="sSkinSelect" class="s-input">
-          ${skins.map(sk => {
-            const tag = sk.source === "lazer" ? tr("settings.player_skin_src_lazer") : (sk.source === "custom" ? tr("settings.player_skin_src_custom") : tr("settings.player_skin_src_builtin"));
-            return `<option value="${esc(sk.id)}" ${pl.skin_id === sk.id ? "selected" : ""}>${esc(sk.name)} (${esc(tag)})</option>`;
-          }).join("")}
-        </select>
-        ${settingsUI.skinImportMsg ? `<div class="s-hint">${settingsUI.skinImportMsg}</div>` : ""}
-        <canvas id="sSkinPreview" class="skin-preview-canvas"></canvas>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.player_av_group"))}</div>
-        <div class="s-grid-2">
-          <div class="s-field">
-            <label>${esc(tr("settings.player_bg_dim"))} <span id="lblBgDim" class="s-range-val">${pl.bg_dim ?? 82}%</span></label>
-            <input id="sBgDim" type="range" min="0" max="100" step="2" class="s-slider" value="${pl.bg_dim ?? 82}"/>
+        <div class="s-col-stack">
+          <div class="s-group">
+            <div class="s-group-title">${esc(tr("settings.player_av_group"))}</div>
+            <div class="s-grid-2">
+              <div class="s-field">
+                <label>${esc(tr("settings.player_bg_dim"))} <span id="lblBgDim" class="s-range-val">${pl.bg_dim ?? 82}%</span></label>
+                <input id="sBgDim" type="range" min="0" max="100" step="2" class="s-slider" value="${pl.bg_dim ?? 82}"/>
+              </div>
+              <div class="s-field">
+                <label>${esc(tr("settings.player_cursor_size"))} <span id="lblCurSize" class="s-range-val">${Number(pl.cursor_size ?? 1.0).toFixed(2)}×</span></label>
+                <input id="sCurSize" type="range" min="0.5" max="2.0" step="0.05" class="s-slider" value="${pl.cursor_size ?? 1.0}"/>
+              </div>
+              <div class="s-field">
+                <label>${esc(tr("settings.player_music_vol"))} <span id="lblMusicVol" class="s-range-val">${pl.music_volume ?? 45}%</span></label>
+                <input id="sMusicVol" type="range" min="0" max="100" step="5" class="s-slider" value="${pl.music_volume ?? 45}"/>
+              </div>
+              <div class="s-field">
+                <label>${esc(tr("settings.player_hs_vol"))} <span id="lblHsVol" class="s-range-val">${pl.hitsound_volume ?? 65}%</span></label>
+                <input id="sHsVol" type="range" min="0" max="100" step="5" class="s-slider" value="${pl.hitsound_volume ?? 65}"/>
+              </div>
+            </div>
+            <div class="s-grid-2">
+              <div class="s-field">
+                <label>${esc(tr("settings.player_offset"))} <span id="lblAudioOff" class="s-range-val">${(pl.audio_offset_ms ?? 0) > 0 ? "+" : ""}${pl.audio_offset_ms ?? 0} ${esc(msUnit)}</span></label>
+                <input id="sAudioOff" type="range" min="-150" max="150" step="5" class="s-slider" value="${pl.audio_offset_ms ?? 0}"/>
+              </div>
+              <div class="s-field">
+                <label>${esc(tr("settings.player_speed"))}</label>
+                <select id="sDefSpeed" class="s-input">
+                  <option value="0.25" ${Number(pl.default_speed) === 0.25 ? "selected" : ""}>${esc(tr("settings.player_speed_025"))}</option>
+                  <option value="0.5" ${Number(pl.default_speed ?? 0.5) === 0.5 ? "selected" : ""}>${esc(tr("settings.player_speed_050"))}</option>
+                  <option value="0.75" ${Number(pl.default_speed) === 0.75 ? "selected" : ""}>${esc(tr("settings.player_speed_075"))}</option>
+                  <option value="1" ${Number(pl.default_speed) === 1 ? "selected" : ""}>${esc(tr("settings.player_speed_100"))}</option>
+                </select>
+              </div>
+            </div>
           </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.player_cursor_size"))} <span id="lblCurSize" class="s-range-val">${Number(pl.cursor_size ?? 1.0).toFixed(2)}×</span></label>
-            <input id="sCurSize" type="range" min="0.5" max="2.0" step="0.05" class="s-slider" value="${pl.cursor_size ?? 1.0}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.player_music_vol"))} <span id="lblMusicVol" class="s-range-val">${pl.music_volume ?? 45}%</span></label>
-            <input id="sMusicVol" type="range" min="0" max="100" step="5" class="s-slider" value="${pl.music_volume ?? 45}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.player_hs_vol"))} <span id="lblHsVol" class="s-range-val">${pl.hitsound_volume ?? 65}%</span></label>
-            <input id="sHsVol" type="range" min="0" max="100" step="5" class="s-slider" value="${pl.hitsound_volume ?? 65}"/>
-          </div>
-        </div>
-        <div class="s-grid-2">
-          <div class="s-field">
-            <label>${esc(tr("settings.player_offset"))} <span id="lblAudioOff" class="s-range-val">${(pl.audio_offset_ms ?? 0) > 0 ? "+" : ""}${pl.audio_offset_ms ?? 0} ${esc(msUnit)}</span></label>
-            <input id="sAudioOff" type="range" min="-150" max="150" step="5" class="s-slider" value="${pl.audio_offset_ms ?? 0}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.player_speed"))}</label>
-            <select id="sDefSpeed" class="s-input">
-              <option value="0.25" ${Number(pl.default_speed) === 0.25 ? "selected" : ""}>${esc(tr("settings.player_speed_025"))}</option>
-              <option value="0.5" ${Number(pl.default_speed ?? 0.5) === 0.5 ? "selected" : ""}>${esc(tr("settings.player_speed_050"))}</option>
-              <option value="0.75" ${Number(pl.default_speed) === 0.75 ? "selected" : ""}>${esc(tr("settings.player_speed_075"))}</option>
-              <option value="1" ${Number(pl.default_speed) === 1 ? "selected" : ""}>${esc(tr("settings.player_speed_100"))}</option>
-            </select>
-          </div>
-        </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.player_fx_group"))}</div>
-        <div class="s-grid-2">
-          <div class="s-row"><span>${esc(tr("settings.player_fx_trail"))}</span><button class="sys-toggle ${pl.cursor_trail !== false ? "on" : ""}" data-ptog="cursor_trail"></button></div>
-          <div class="s-row"><span>${esc(tr("settings.player_fx_expand"))}</span><button class="sys-toggle ${pl.cursor_expand !== false ? "on" : ""}" data-ptog="cursor_expand"></button></div>
-          <div class="s-row"><span>${esc(tr("settings.player_fx_follow"))}</span><button class="sys-toggle ${pl.follow_points !== false ? "on" : ""}" data-ptog="follow_points"></button></div>
-          <div class="s-row"><span>${esc(tr("settings.player_fx_snaking"))}</span><button class="sys-toggle ${pl.snaking_sliders !== false ? "on" : ""}" data-ptog="snaking_sliders"></button></div>
-          <div class="s-row"><span>${esc(tr("settings.player_fx_lighting"))}</span><button class="sys-toggle ${pl.hit_lighting !== false ? "on" : ""}" data-ptog="hit_lighting"></button></div>
-          <div class="s-row"><span>${esc(tr("settings.player_fx_coach"))}</span><button class="sys-toggle ${pl.coach_overlay !== false ? "on" : ""}" data-ptog="coach_overlay"></button></div>
+          <div class="s-group">
+            <div class="s-group-title">${esc(tr("settings.player_fx_group"))}</div>
+            <div class="s-grid-2">
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_trail"))}</span><button class="sys-toggle ${pl.cursor_trail !== false ? "on" : ""}" data-ptog="cursor_trail"></button></div>
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_expand"))}</span><button class="sys-toggle ${pl.cursor_expand !== false ? "on" : ""}" data-ptog="cursor_expand"></button></div>
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_follow"))}</span><button class="sys-toggle ${pl.follow_points !== false ? "on" : ""}" data-ptog="follow_points"></button></div>
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_snaking"))}</span><button class="sys-toggle ${pl.snaking_sliders !== false ? "on" : ""}" data-ptog="snaking_sliders"></button></div>
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_lighting"))}</span><button class="sys-toggle ${pl.hit_lighting !== false ? "on" : ""}" data-ptog="hit_lighting"></button></div>
+              <div class="s-row s-toggle-row"><span>${esc(tr("settings.player_fx_coach"))}</span><button class="sys-toggle ${pl.coach_overlay !== false ? "on" : ""}" data-ptog="coach_overlay"></button></div>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -4019,74 +4031,76 @@ function renderSettingsBody() {
       ? (tosu.running ? tr("live.sys_running") : tr("live.sys_installed"))
       : tr("live.sys_not_installed");
     body.innerHTML = `
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.live_group"))}</div>
-        <div class="s-grid-3">
-          <div class="s-field">
-            <label>${esc(tr("settings.live_gap"))}</label>
-            <input id="sSessGap" type="number" min="10" max="180" class="s-input" value="${esc(lv.session_gap_minutes ?? 35)}"/>
-          </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.live_mb"))}</label>
-            <input id="sMbRetries" type="number" min="2" max="20" class="s-input" value="${esc(lv.mindblock_retries ?? 4)}"/>
+      <div class="s-cols-2">
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.live_group"))}</div>
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.live_gap"))}</label>
+              <input id="sSessGap" type="number" min="10" max="180" class="s-input" value="${esc(lv.session_gap_minutes ?? 35)}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.live_mb"))}</label>
+              <input id="sMbRetries" type="number" min="2" max="20" class="s-input" value="${esc(lv.mindblock_retries ?? 4)}"/>
+            </div>
           </div>
           <div class="s-field">
             <label>${esc(tr("settings.live_fatigue"))}</label>
             <div class="s-input-row">
-              <select id="sFatigueMode" class="s-input" style="width:auto">
+              <select id="sFatigueMode" class="s-input" style="width:auto;flex-shrink:0">
                 <option value="auto" ${lv.fatigue_mode === "auto" ? "selected" : ""}>${esc(tr("settings.live_fatigue_auto"))}</option>
                 <option value="manual" ${lv.fatigue_mode === "manual" ? "selected" : ""}>${esc(tr("settings.live_fatigue_manual"))}</option>
               </select>
               <input id="sFatigueMin" type="number" min="20" max="300" class="s-input" value="${esc(lv.fatigue_minutes ?? 90)}"/>
             </div>
           </div>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.live_alert_mb"))}</span>
+            <button class="sys-toggle ${lv.alert_mindblock ? "on" : ""}" id="tAlertMb"></button>
+          </div>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.live_alert_tilt"))}</span>
+            <button class="sys-toggle ${lv.alert_tilt ? "on" : ""}" id="tAlertTilt"></button>
+          </div>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.live_alert_fat"))}</span>
+            <button class="sys-toggle ${lv.alert_fatigue ? "on" : ""}" id="tAlertFat"></button>
+          </div>
         </div>
-        <div class="s-row">
-          <span>${esc(tr("settings.live_alert_mb"))}</span>
-          <button class="sys-toggle ${lv.alert_mindblock ? "on" : ""}" id="tAlertMb"></button>
-        </div>
-        <div class="s-row">
-          <span>${esc(tr("settings.live_alert_tilt"))}</span>
-          <button class="sys-toggle ${lv.alert_tilt ? "on" : ""}" id="tAlertTilt"></button>
-        </div>
-        <div class="s-row">
-          <span>${esc(tr("settings.live_alert_fat"))}</span>
-          <button class="sys-toggle ${lv.alert_fatigue ? "on" : ""}" id="tAlertFat"></button>
-        </div>
-      </div>
 
-      <div class="s-group">
-        <div class="s-group-title">${esc(tr("settings.svc_group"))}</div>
-        <div class="s-row">
-          <span><strong>tosu:</strong> ${esc(tosuStateTxt)} ${tosu.version ? `(${esc(tosu.version)})` : ""}</span>
-          <div class="head-actions">
-            ${tosu.installed ? (tosu.running
-              ? `<button class="btn-ghost" id="sStopTosu">${esc(tr("live.sys_stop"))}</button>`
-              : `<button class="btn-subtle btn-with-ic" id="sStartTosu">${uiIcon("play", 12)}<span>${esc(tr("live.sys_start"))}</span></button>`) : ""}
-            ${tosu.needs_memory_permission ? `<button class="btn-ghost btn-with-ic" id="sGrantMem">${uiIcon("unlock", 14)}<span>${esc(tr("live.sys_mem"))}</span></button>` : ""}
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.svc_group"))}</div>
+          <div class="s-row">
+            <span><strong>tosu:</strong> ${esc(tosuStateTxt)} ${tosu.version ? `(${esc(tosu.version)})` : ""}</span>
+            <div class="head-actions">
+              ${tosu.installed ? (tosu.running
+                ? `<button class="btn-ghost" id="sStopTosu">${esc(tr("live.sys_stop"))}</button>`
+                : `<button class="btn-subtle btn-with-ic" id="sStartTosu">${uiIcon("play", 12)}<span>${esc(tr("live.sys_start"))}</span></button>`) : ""}
+              ${tosu.needs_memory_permission ? `<button class="btn-ghost btn-with-ic" id="sGrantMem">${uiIcon("unlock", 14)}<span>${esc(tr("live.sys_mem"))}</span></button>` : ""}
+            </div>
           </div>
-        </div>
-        <div class="s-grid-2">
-          <div class="s-field">
-            <label>${esc(tr("settings.svc_web_port"))}</label>
-            <input id="sWebPort" type="number" min="1024" max="65535" class="s-input" value="${esc(sv.web_port ?? 8765)}"/>
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.svc_web_port"))}</label>
+              <input id="sWebPort" type="number" min="1024" max="65535" class="s-input" value="${esc(sv.web_port ?? 8765)}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.svc_tosu_port"))}</label>
+              <input id="sTosuPort" type="number" min="1024" max="65535" class="s-input" value="${esc(sv.tosu_port ?? 24050)}"/>
+            </div>
           </div>
-          <div class="s-field">
-            <label>${esc(tr("settings.svc_tosu_port"))}</label>
-            <input id="sTosuPort" type="number" min="1024" max="65535" class="s-input" value="${esc(sv.tosu_port ?? 24050)}"/>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.svc_tosu_auto"))}</span>
+            <button class="sys-toggle ${sv.tosu_autostart ? "on" : ""}" id="tTosuAuto"></button>
           </div>
-        </div>
-        <div class="s-row">
-          <span>${esc(tr("settings.svc_tosu_auto"))}</span>
-          <button class="sys-toggle ${sv.tosu_autostart ? "on" : ""}" id="tTosuAuto"></button>
-        </div>
-        <div class="s-row">
-          <span>${esc(tr("settings.svc_sys_auto"))}</span>
-          <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
-        </div>
-        <div class="s-row" style="margin-top:4px">
-          <button id="sBtnRestart" class="btn-subtle btn-with-ic">${uiIcon("refresh", 13)}<span>${esc(tr("settings.svc_restart"))}</span></button>
-          <button id="sBtnReanalyze" class="btn-ghost">${esc(tr("settings.svc_reanalyze", { count: (settingsUI.stats.analyzed_replays || 0).toLocaleString(loc) }))}</button>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.svc_sys_auto"))}</span>
+            <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
+          </div>
+          <div class="s-row" style="margin-top:4px">
+            <button id="sBtnRestart" class="btn-subtle btn-with-ic">${uiIcon("refresh", 13)}<span>${esc(tr("settings.svc_restart"))}</span></button>
+            <button id="sBtnReanalyze" class="btn-ghost">${esc(tr("settings.svc_reanalyze", { count: (settingsUI.stats.analyzed_replays || 0).toLocaleString(loc) }))}</button>
+          </div>
         </div>
       </div>
     `;
@@ -4722,6 +4736,12 @@ document.addEventListener("DOMContentLoaded", async () => {
         loadTrends().catch(() => {});
       } else if (state.tab === "sessions" && state.currentSessionPlays?.length) {
         renderSessionChart();
+      }
+      if (settingsUI.tab === "player" && !document.getElementById("settingsModal")?.classList.contains("hidden")) {
+        const cv = document.getElementById("sSkinPreview");
+        if (cv && window.OsuReplayPlayer && settingsUI.draft?.player) {
+          window.OsuReplayPlayer.renderPreview(cv, settingsUI.draft.player);
+        }
       }
     }, 180);
   });
