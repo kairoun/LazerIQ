@@ -310,6 +310,85 @@ fn test_pixel_edge_miss_and_no_stream_click_stealing() {
 }
 
 #[test]
+fn test_stream_aim_ahead_cascade_not_mislabeled_understream() {
+    // Reproduces a real stream aim-ahead cascade:
+    // On note 8, cursor moves 1.5px past circle edge onto note 9 right at note 8's timestamp (+3ms).
+    // Note 9 consumes that click (-65ms early), note 10 consumes the next click, leaving an extra
+    // trailing click +140ms later. Note 8 must be diagnosed as aim_ahead (+3ms), NOT understream (+140ms)!
+    let r = 37.38; // CS 3.8
+    let mut objs = Vec::new();
+    for i in 0..15 {
+        objs.push(AnalyzerHitObject::simple(
+            1000.0 + (i as f64) * 68.0,
+            60.0 + (i as f64) * 52.0,
+            200.0,
+            false,
+            "stream",
+        ));
+    }
+    let bm = ParsedBeatmap {
+        cs: 3.8,
+        od: 9.3,
+        ar: 9.6,
+        radius: r,
+        stack_leniency: 0.7,
+        objects: objs.clone(),
+    };
+
+    let mut frames = vec![ReplayFrame {
+        t: 0.0,
+        x: 60.0,
+        y: 200.0,
+        keys: 0,
+    }];
+    for (i, o) in objs.iter().enumerate() {
+        let key = if i % 2 == 0 { 5 } else { 10 };
+        let (click_t, click_x) = if i == 8 {
+            // Cursor raced ahead by 39px (> 37.38px radius) onto note 9 (52px away -> 13px from note 9!)
+            (o.t + 3.0, o.x + 39.0)
+        } else if i == 9 {
+            // Next click lands on note 10
+            (o.t + 12.0, objs[10].x)
+        } else if i == 10 {
+            // Leftover trailing click +140ms after note 8, near note 10
+            (objs[8].t + 140.0, objs[10].x + 10.0)
+        } else {
+            (o.t, o.x)
+        };
+        frames.push(ReplayFrame {
+            t: click_t - 8.0,
+            x: click_x,
+            y: 200.0,
+            keys: 0,
+        });
+        frames.push(ReplayFrame {
+            t: click_t,
+            x: click_x,
+            y: 200.0,
+            keys: key,
+        });
+        frames.push(ReplayFrame {
+            t: click_t + 12.0,
+            x: click_x,
+            y: 200.0,
+            keys: 0,
+        });
+    }
+
+    let res = analyze_replay_data(&bm, &frames, 1.0, 0).unwrap();
+    assert!(res.ok);
+    assert_eq!(res.error_events.len(), 1);
+    let ev = &res.error_events[0];
+    assert_eq!(ev.time_ms, objs[8].t as i64);
+    assert_eq!(ev.category, "aim_miss");
+    assert_eq!(ev.subtype, "aim_ahead");
+    assert_eq!(ev.offset_ms, Some(3.0));
+    assert!((ev.dist_px - 39.0).abs() < 0.2);
+    assert_eq!(res.understream_misses, 0);
+    assert_eq!(res.aim_ahead_misses, 1);
+}
+
+#[test]
 fn test_mod_flags_and_dt_scaling() {
     let (is_hr, is_ez, rate) = extract_mod_flags("HRDT", "");
     assert!(is_hr);

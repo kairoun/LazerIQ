@@ -763,6 +763,7 @@ pub fn analyze_replay_data(
     let mut error_events: Vec<ErrorEvent> = Vec::new();
 
     let n_clicks = clicks_t.len();
+    let mut click_owner: Vec<Option<usize>> = vec![None; n_clicks];
     let mut c_ptr = 0usize;
 
     // PASS 1: Match true hits first (exact osu! radius)
@@ -788,6 +789,7 @@ pub fn analyze_replay_data(
 
         if let Some(mc) = matched_c {
             click_used[mc] = true;
+            click_owner[mc] = Some(i);
             let err_rt = (clicks_t[mc] - obj.t) / clock_rate;
             hit_errors_rt.push(err_rt);
             hit_errors_idx.push(i);
@@ -814,13 +816,28 @@ pub fn analyze_replay_data(
 
         let mut best_near_miss_c: Option<usize> = None;
         let mut best_near_miss_dist = 1e9_f64;
+        let mut best_stolen_ahead_c: Option<usize> = None;
+        let mut best_stolen_ahead_dt = 1e9_f64;
+        let mut best_stolen_ahead_dist = 1e9_f64;
         let mut j = m_ptr;
         while j < n_clicks && clicks_t[j] <= hi_t {
+            let d = (clicks_x[j] - obj.x).hypot(clicks_y[j] - obj.y);
             if !click_used[j] {
-                let d = (clicks_x[j] - obj.x).hypot(clicks_y[j] - obj.y);
                 if d < best_near_miss_dist {
                     best_near_miss_dist = d;
                     best_near_miss_c = Some(j);
+                }
+            } else if let Some(owner_i) = click_owner[j] {
+                // Stream/burst aim-ahead cascade: click was timed for THIS note,
+                // but cursor had already moved ahead onto a later note (owner_i > i).
+                if owner_i > i && d <= radius * 2.5 {
+                    let dt_self = (clicks_t[j] - obj.t).abs();
+                    let dt_owner = (clicks_t[j] - objs[owner_i].t).abs();
+                    if dt_self < dt_owner && dt_self < best_stolen_ahead_dt {
+                        best_stolen_ahead_dt = dt_self;
+                        best_stolen_ahead_dist = d;
+                        best_stolen_ahead_c = Some(j);
+                    }
                 }
             }
             j += 1;
@@ -880,6 +897,19 @@ pub fn analyze_replay_data(
                 offset_ms: Some(round1((ct - obj.t) / clock_rate)),
                 dist_px: round1(best_near_miss_dist),
             });
+        } else if let Some(sc) = best_stolen_ahead_c {
+            aim_misses += 1;
+            aim_ahead += 1;
+            let ct = clicks_t[sc];
+            error_events.push(ErrorEvent {
+                time_ms: py_round(obj.t, 0) as i64,
+                timestamp: format_timestamp(obj.t),
+                pattern: obj.pattern.to_string(),
+                category: "aim_miss".to_string(),
+                subtype: "aim_ahead".to_string(),
+                offset_ms: Some(round1((ct - obj.t) / clock_rate)),
+                dist_px: round1(best_stolen_ahead_dist),
+            });
         } else {
             tap_misses += 1;
             let mut near_err: Option<f64> = None;
@@ -887,9 +917,12 @@ pub fn analyze_replay_data(
             let mut best_dt = 1e9_f64;
             while k < n_clicks && clicks_t[k] <= obj.t + 260.0 {
                 if !click_used[k] && clicks_t[k] >= obj.t - 260.0 {
-                    let dt_k = clicks_t[k] - obj.t;
-                    if dt_k.abs() < best_dt.abs() {
-                        best_dt = dt_k;
+                    let d_k = (clicks_x[k] - obj.x).hypot(clicks_y[k] - obj.y);
+                    if d_k <= radius * 2.5 {
+                        let dt_k = clicks_t[k] - obj.t;
+                        if dt_k.abs() < best_dt.abs() {
+                            best_dt = dt_k;
+                        }
                     }
                 }
                 k += 1;
