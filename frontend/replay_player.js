@@ -1533,6 +1533,7 @@
       this.curTimeMs = 0;
       this.focusTimeMs = 0;
       this.activeErrIdx = -1;
+      this._pinnedErrIdx = -1;
       this.muted = false;
       this.disableHd = false;
       this.disableFl = false;
@@ -1659,8 +1660,9 @@
       }
 
       // Render target frame immediately (0ms perceived lag!), then attach decoded Web Audio buffer
+      this._pinnedErrIdx = this.activeErrIdx;
       this._syncHeaderAndTicks();
-      this.seekTo(Math.max(0, this.focusTimeMs - 1800));
+      this.seekTo(Math.max(0, this.focusTimeMs - 1800), { preserveActiveErr: this.activeErrIdx >= 0 });
 
       if (scene.score.has_audio) {
         const audPromise = ensureMusicBufferLoaded(scene.score.md5);
@@ -1825,6 +1827,15 @@
     _updateActiveErrorForTime() {
       const errs = this.scene?.errors || [];
       if (!errs.length) return;
+      // Keep explicitly selected miss pinned while approaching/passing it so an earlier
+      // nearby miss (e.g. 400ms before) never steals activeErrIdx and traps Next Miss in a loop.
+      if (this._pinnedErrIdx >= 0 && errs[this._pinnedErrIdx]) {
+        const dtPinned = errs[this._pinnedErrIdx].time_ms - this.curTimeMs;
+        if (dtPinned >= -900 && dtPinned <= 2600) {
+          return;
+        }
+        this._pinnedErrIdx = -1;
+      }
       // Pick closest error when approaching (within 2.6s ahead) or just passed (within 0.9s behind)
       let bestIdx = -1;
       let bestScore = 1e9;
@@ -1849,7 +1860,7 @@
       }
     }
 
-    seekTo(ms) {
+    seekTo(ms, opts = {}) {
       if (!this.scene) return;
       const dur = this.scene.meta.duration_ms || 1000;
       this.curTimeMs = clamp(ms, 0, dur);
@@ -1857,7 +1868,10 @@
       if (this.playing) {
         this._startMusicAtCurrentTime();
       }
-      this._updateActiveErrorForTime();
+      if (!opts.preserveActiveErr) {
+        this._pinnedErrIdx = -1;
+        this._updateActiveErrorForTime();
+      }
       this._updateScrubUI();
       this._renderOnce();
     }
@@ -1891,16 +1905,20 @@
       if (!errs.length) return;
       const clamped = ((idx % errs.length) + errs.length) % errs.length;
       this.activeErrIdx = clamped;
+      this._pinnedErrIdx = clamped;
       this.focusTimeMs = errs[clamped].time_ms;
-      this._syncHeaderAndTicks();
+      document.querySelectorAll("#plErrorTicks .pl-tick").forEach(el => {
+        el.classList.toggle("active", Number(el.dataset.errIdx) === clamped);
+      });
       this.pause();
-      this.seekTo(Math.max(0, this.focusTimeMs - 1800));
+      this.seekTo(Math.max(0, this.focusTimeMs - 1800), { preserveActiveErr: true });
       this.play();
     }
 
     replayMoment() {
       this.pause();
-      this.seekTo(Math.max(0, this.focusTimeMs - 1800));
+      this._pinnedErrIdx = this.activeErrIdx;
+      this.seekTo(Math.max(0, this.focusTimeMs - 1800), { preserveActiveErr: this.activeErrIdx >= 0 });
       this.play();
     }
 
