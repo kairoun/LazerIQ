@@ -38,6 +38,9 @@ pub const VISUAL_KEYS: &[&str] = &[
     "reversearrow",
     "followpoint",
     "lighting",
+    "hit100",
+    "hit50",
+    "hit0",
 ];
 
 pub const HITSOUND_KEYS: &[&str] = &[
@@ -700,6 +703,9 @@ pub fn get_skin_config(ctx: &SkinContext, skin_id: &str) -> SkinConfig {
         let mut found = pick_img(k);
         if found.is_none() && k == "sliderb0" {
             found = pick_img("sliderb");
+        }
+        if found.is_none() && matches!(k, "hit100" | "hit50" | "hit0") {
+            found = pick_img(&format!("{k}-0"));
         }
         if let Some(asset) = found {
             assets.insert(k.to_string(), asset);

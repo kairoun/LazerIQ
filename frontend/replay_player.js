@@ -273,6 +273,168 @@
     return out;
   }
 
+  function buildJudgementPopups(objects, judgements) {
+    const out = [];
+    const jList = judgements || [];
+    for (let i = 0; i < objects.length; i++) {
+      const o = objects[i];
+      if (!o || o.k === 2) continue;
+      const jd = jList[i];
+      if (!jd) continue;
+      const jv = jd.j;
+      if (jv !== 100 && jv !== 50 && jv !== 0) continue;
+
+      let x = o.x;
+      let y = o.y;
+      let t = jd.t != null ? jd.t : o.t;
+      if (o.k === 1 && jv !== 0) {
+        // Slider 100/50 appears at the slider end when completed
+        const sl = Math.max(1, o.sl || 1);
+        if (sl % 2 === 1 && Array.isArray(o.p) && o.p.length >= 2) {
+          const lastPt = o.p[o.p.length - 1];
+          x = lastPt[0];
+          y = lastPt[1];
+        }
+        t = jd.end_t != null ? jd.end_t : (o.e != null ? o.e : t);
+      }
+      out.push({ t, x, y, j: jv, idx: i });
+    }
+    out.sort((a, b) => a.t - b.t);
+    return { items: out, times: out.map(p => p.t) };
+  }
+
+  function buildDifficultyCurve(objects, durationMs, numBins = 150) {
+    const dur = Math.max(1, Number(durationMs) || 1);
+    const bins = new Float32Array(numBins);
+    const objs = (objects || []).filter(o => o && o.k !== 2);
+    if (!objs.length) return bins;
+
+    const binMs = dur / numBins;
+    let prevT = objs[0].t - 250;
+    let prevX = objs[0].x;
+    let prevY = objs[0].y;
+
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      const dt = clamp(o.t - prevT, 35, 1600);
+      const dist = Math.hypot(o.x - prevX, o.y - prevY);
+      const speedStrain = 1000 / dt; // hits/sec
+      const aimStrain = (dist / Math.max(65, dt)) * 1.35;
+      const contrib = speedStrain * 0.62 + aimStrain * 0.38;
+
+      const bi = clamp(Math.floor(o.t / binMs), 0, numBins - 1);
+      bins[bi] += contrib;
+
+      // Distribute slider hold duration across spanned bins so long fast sliders read clearly
+      if (o.k === 1 && o.e > o.t + 30) {
+        const bEnd = clamp(Math.floor(o.e / binMs), 0, numBins - 1);
+        for (let b = bi + 1; b <= bEnd; b++) {
+          bins[b] += Math.min(contrib * 0.45, 4.5);
+        }
+      }
+
+      prevT = o.t;
+      if (o.k === 1 && Math.max(1, o.sl || 1) % 2 === 1 && Array.isArray(o.p) && o.p.length >= 2) {
+        const lastPt = o.p[o.p.length - 1];
+        prevX = lastPt[0];
+        prevY = lastPt[1];
+      } else {
+        prevX = o.x;
+        prevY = o.y;
+      }
+    }
+
+    // Light 3-tap smoothing so diffspikes and streams form a clean silhouette
+    const smooth = new Float32Array(numBins);
+    for (let i = 0; i < numBins; i++) {
+      const l = i > 0 ? bins[i - 1] : bins[i];
+      const r = i + 1 < numBins ? bins[i + 1] : bins[i];
+      smooth[i] = l * 0.22 + bins[i] * 0.56 + r * 0.22;
+    }
+
+    const nonZero = [];
+    for (let i = 0; i < numBins; i++) {
+      if (smooth[i] > 0) nonZero.push(smooth[i]);
+    }
+    if (!nonZero.length) return smooth;
+    nonZero.sort((a, b) => a - b);
+    const norm = Math.max(1e-3, nonZero[Math.min(nonZero.length - 1, Math.floor(nonZero.length * 0.96))]);
+    for (let i = 0; i < numBins; i++) {
+      smooth[i] = clamp(smooth[i] / norm, 0, 1);
+    }
+    return smooth;
+  }
+
+  function renderDensityGraph(canvas, curve) {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width || canvas.clientWidth || 600));
+    const cssH = Math.max(1, Math.round(rect.height || canvas.clientHeight || 30));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(cssW * dpr);
+    const ph = Math.round(cssH * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    if (!curve || !curve.length) return;
+
+    const n = curve.length;
+    const stepX = cssW / Math.max(1, n - 1);
+    const padTop = 3;
+    const usableH = Math.max(4, cssH - padTop - 1);
+
+    const fillGrad = ctx.createLinearGradient(0, cssH, 0, padTop);
+    fillGrad.addColorStop(0, "rgba(94, 169, 230, 0.24)");
+    fillGrad.addColorStop(0.55, "rgba(232, 102, 160, 0.36)");
+    fillGrad.addColorStop(1, "rgba(255, 168, 102, 0.56)");
+
+    const strokeGrad = ctx.createLinearGradient(0, cssH, 0, padTop);
+    strokeGrad.addColorStop(0, "rgba(116, 184, 240, 0.55)");
+    strokeGrad.addColorStop(0.55, "rgba(238, 122, 174, 0.82)");
+    strokeGrad.addColorStop(1, "rgba(255, 184, 118, 0.95)");
+
+    ctx.beginPath();
+    ctx.moveTo(0, cssH);
+    for (let i = 0; i < n; i++) {
+      const x = i * stepX;
+      const y = cssH - curve[i] * usableH;
+      if (i === 0) ctx.lineTo(x, y);
+      else {
+        const px = (i - 1) * stepX;
+        const py = cssH - curve[i - 1] * usableH;
+        const mx = (px + x) * 0.5;
+        ctx.quadraticCurveTo(px, py, mx, (py + y) * 0.5);
+      }
+    }
+    ctx.lineTo(cssW, cssH - curve[n - 1] * usableH);
+    ctx.lineTo(cssW, cssH);
+    ctx.closePath();
+    ctx.fillStyle = fillGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = i * stepX;
+      const y = cssH - curve[i] * usableH;
+      if (i === 0) ctx.moveTo(x, y);
+      else {
+        const px = (i - 1) * stepX;
+        const py = cssH - curve[i - 1] * usableH;
+        const mx = (px + x) * 0.5;
+        ctx.quadraticCurveTo(px, py, mx, (py + y) * 0.5);
+      }
+    }
+    ctx.lineTo(cssW, cssH - curve[n - 1] * usableH);
+    ctx.strokeStyle = strokeGrad;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
   function playCombobreak(skinEntry, volumePct) {
     const vol = hitsoundGainFromPct(volumePct);
     if (vol <= 0.004) return;
@@ -813,6 +975,92 @@
       ctx.restore();
     }
 
+    // 3b. Hit Judgements (100, 50, Miss) from Skin (with clean built-in fallback)
+    const jpData = scene._judgementPopups;
+    if (jpData && jpData.items && jpData.items.length) {
+      const JP_LIFETIME = 620;
+      const startJ = lowerBound(jpData.times, curTimeMs - JP_LIFETIME);
+      const endJ = lowerBound(jpData.times, curTimeMs + 1);
+      for (let ji = startJ; ji < endJ; ji++) {
+        const jp = jpData.items[ji];
+        const age = curTimeMs - jp.t;
+        if (age < 0 || age > JP_LIFETIME) continue;
+
+        const key = jp.j === 100 ? "hit100" : (jp.j === 50 ? "hit50" : "hit0");
+        const rec = skinEntry?.images?.[key];
+        const hasImg = isRealSprite(rec);
+        const skinBlanked = skinEntry && skinEntry.id !== "builtin" && rec && !hasImg;
+        if (skinBlanked) continue;
+
+        let alpha = 1.0;
+        let sc = 1.0;
+        let dy = 0;
+        let rot = 0;
+        if (jp.j === 0) {
+          // Authentic osu! miss pop-in, slight tilt & downward drift
+          if (age < 90) {
+            sc = 1.38 - 0.38 * (age / 90);
+          } else {
+            sc = 1.0;
+          }
+          if (age > 300) {
+            alpha = clamp(1 - (age - 300) / (JP_LIFETIME - 300), 0, 1);
+          }
+          dy = (age / JP_LIFETIME) * 16;
+          rot = ((jp.idx % 2 === 0) ? 1 : -1) * 0.11 * (age / JP_LIFETIME);
+        } else {
+          // 100 / 50 pop-in & settle, then smooth fade
+          if (age < 80) {
+            sc = 0.62 + 0.46 * (age / 80);
+          } else if (age < 155) {
+            sc = 1.08 - 0.08 * ((age - 80) / 75);
+          }
+          if (age > 360) {
+            alpha = clamp(1 - (age - 360) / (JP_LIFETIME - 360), 0, 1);
+          }
+        }
+        if (alpha <= 0.01) continue;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(jp.x, jp.y + dy);
+        if (rot !== 0) ctx.rotate(rot);
+        ctx.scale(sc, sc);
+
+        if (hasImg) {
+          let [jw, jh] = spriteDrawSize(rec, 0.625);
+          const maxDim = 68;
+          if (jh > maxDim) {
+            const k = maxDim / jh;
+            jw *= k;
+            jh *= k;
+          }
+          ctx.drawImage(rec.img, -jw / 2, -jh / 2, jw, jh);
+        } else if (jp.j === 0) {
+          // Crisp built-in red X miss
+          ctx.strokeStyle = "#ff5c5c";
+          ctx.lineWidth = 4.2;
+          ctx.lineCap = "round";
+          const s = 11.5;
+          ctx.beginPath();
+          ctx.moveTo(-s, -s); ctx.lineTo(s, s);
+          ctx.moveTo(s, -s); ctx.lineTo(-s, s);
+          ctx.stroke();
+        } else {
+          ctx.font = `900 ${jp.j === 100 ? 20 : 19}px "Noto Sans", sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = "rgba(12, 10, 18, 0.85)";
+          const label = jp.j === 100 ? "100" : "50";
+          ctx.strokeText(label, 0, 0);
+          ctx.fillStyle = jp.j === 100 ? "#82c44c" : "#deb24c";
+          ctx.fillText(label, 0, 0);
+        }
+        ctx.restore();
+      }
+    }
+
     // 4. Cursor, Cursor Trail & Coach Overlay
     const fr = scene.frames;
     let curX = 256, curY = 192, curK = 0;
@@ -1284,6 +1532,8 @@
 
       this.scene = scene;
       this.scene._hudTimeline = buildHudTimeline(scene.judgements || []);
+      this.scene._judgementPopups = buildJudgementPopups(scene.objects || [], scene.judgements || []);
+      this.scene._densityCurve = buildDifficultyCurve(scene.objects || [], scene.meta?.duration_ms || 1);
       this.hsEvents = buildHitsoundTimeline(scene.objects || [], scene.judgements || []);
       this.skinEntry = skin;
       this.musicBuf = null;
@@ -1373,6 +1623,11 @@
       const starIc = ic ? ic.star(11) : "";
       document.getElementById("plSub").innerHTML =
         `<span class="meta-row">${modHtml}<span class="meta-item meta-sr">${s.star_rating}${starIc}</span><span class="meta-item">AR ${m.ar}</span><span class="meta-item">CS ${m.cs}</span><span class="meta-item">OD ${m.od}</span><span class="meta-item">${s.acc}%</span><span class="meta-item">${s.ur ?? "—"} UR</span></span>`;
+
+      const densityCanvas = document.getElementById("plDensityCanvas");
+      if (densityCanvas) {
+        renderDensityGraph(densityCanvas, this.scene._densityCurve);
+      }
 
       const tickBox = document.getElementById("plErrorTicks");
       const dur = Math.max(1, m.duration_ms || 1);
@@ -1805,6 +2060,11 @@
       });
       window.addEventListener("mousemove", ev => { if (dragging) seekFromEvent(ev); });
       window.addEventListener("mouseup", () => { dragging = false; });
+      window.addEventListener("resize", () => {
+        if (player.open && player.scene?._densityCurve) {
+          renderDensityGraph(document.getElementById("plDensityCanvas"), player.scene._densityCurve);
+        }
+      });
     }
   });
 })();

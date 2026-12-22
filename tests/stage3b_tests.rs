@@ -250,7 +250,20 @@ fn test_skin_ini_and_osk_import_with_traversal_guard() {
     assert!(cfg.hitsounds.contains_key("normal-hitnormal"));
 
     let asset_p = resolve_skin_asset_path(&ctx, skin_id, "hitcircle@2x.png");
-    assert!(asset_p.is_some_and(|p| p.exists()));
+    assert!(asset_p.as_ref().is_some_and(|p| p.exists()));
+
+    // Verify hit100 / hit50 / animated hit0-0 judgement sprites are resolved
+    let skin_dir = asset_p.unwrap().parent().unwrap().to_path_buf();
+    std::fs::write(skin_dir.join("hit100@2x.png"), b"\x89PNG").unwrap();
+    std::fs::write(skin_dir.join("hit50.png"), b"\x89PNG").unwrap();
+    std::fs::write(skin_dir.join("hit0-0@2x.png"), b"\x89PNG").unwrap();
+    let cfg_judg = get_skin_config(&ctx, skin_id);
+    assert_eq!(cfg_judg.assets["hit100"].file, "hit100@2x.png");
+    assert!(cfg_judg.assets["hit100"].is2x);
+    assert_eq!(cfg_judg.assets["hit50"].file, "hit50.png");
+    assert!(!cfg_judg.assets["hit50"].is2x);
+    assert_eq!(cfg_judg.assets["hit0"].file, "hit0-0@2x.png");
+    assert!(cfg_judg.assets["hit0"].is2x);
 
     // Bad zip rejection
     let bad = import_osk_bytes(&ctx, "broken.osk", b"not a zip file");
