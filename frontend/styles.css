@@ -890,11 +890,33 @@ body:not(.is-scrolling) .prio-card:hover { background: var(--bg-hover); border-c
   gap: 16px;
   align-items: start;
 }
-@container (max-width: 979px) {
+@container (max-width: 1080px) {
   .debrief-grid {
     grid-template-columns: 1fr;
     gap: 14px;
   }
+}
+.debrief-best-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.debrief-replay-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 7px 11px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+body:not(.is-scrolling) .debrief-replay-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
 }
 .debrief-grid > * {
   min-width: 0;

@@ -229,6 +229,7 @@
   "coach.debrief_empty": "No completed sessions to review yet.",
   "coach.debrief_session_opt": "{date} — {plays} plays ({mins}m)",
   "coach.debrief_best": "Best Play of Session",
+  "coach.debrief_open_replay": "Replay",
   "coach.debrief_moments": "Top 3 Key Miss Moments",
   "coach.debrief_no_moments": "Clean session — no major replay errors logged.",
   "coach.debrief_acc_sub": "Acc ({delta})",

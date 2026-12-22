@@ -2266,7 +2266,10 @@ async function loadCoachDebrief(sessionId = null) {
               `<span class="${(bp.nmiss || 0) > 0 ? "att-miss-bad" : "att-miss-fc"}">${esc(fmtMisses(bp.nmiss))}</span>`,
             ])}</div>
           </div>
-          <button class="play-game-btn btn-with-ic" data-open-score="${esc(bp.score_id)}" title="${esc(tr("common.play_score_title"))}">${uiIcon("play", 11)}<span>${esc(tr("common.in_game"))}</span></button>
+          <div class="debrief-best-actions">
+            <button class="debrief-replay-btn btn-with-ic" data-open-replay-btn="${esc(bp.score_id)}" title="${esc(tr("live.att_open_replay"))}">${uiIcon("eye", 12)}<span>${esc(tr("coach.debrief_open_replay"))}</span></button>
+            <button class="play-game-btn btn-with-ic" data-open-score="${esc(bp.score_id)}" title="${esc(tr("common.play_score_title"))}">${uiIcon("play", 11)}<span>${esc(tr("common.in_game"))}</span></button>
+          </div>
         </div>
       </div>
     </div>
@@ -2338,6 +2341,12 @@ async function loadCoachDebrief(sessionId = null) {
       if (scid && window.OsuReplayPlayer) {
         window.OsuReplayPlayer.open(scid, ms);
       }
+    });
+  });
+  box.querySelectorAll("[data-open-replay-btn]").forEach(btn => {
+    btn.addEventListener("click", ev => {
+      ev.stopPropagation();
+      openReplayFromElsewhere(btn.dataset.openReplayBtn);
     });
   });
   box.querySelectorAll("[data-open-replay]").forEach(card => {
