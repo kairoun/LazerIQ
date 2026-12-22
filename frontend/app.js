@@ -1503,10 +1503,11 @@ async function selectReplay(scoreId) {
   const box = document.getElementById("replayInspector");
 
   const tags = (s.collections || []).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
-  const hitsParts = (s.n300 != null || s.n100 != null || s.n50 != null)
-    ? `${s.n300 ?? 0} / ${s.n100 ?? 0} / ${s.n50 ?? 0} / ${s.nmiss ?? 0}`
-    : "";
-  const comboTxt = s.max_combo ? `${s.max_combo}x` : "";
+  const hasHits = s.n300 != null || s.n100 != null || s.n50 != null || s.nmiss != null;
+  const hitsHtml = hasHits
+    ? `<span class="ih-300">${s.n300 ?? 0}</span><span class="ih-sep">/</span><span class="ih-100">${s.n100 ?? 0}</span><span class="ih-sep">/</span><span class="ih-50">${s.n50 ?? 0}</span><span class="ih-sep">/</span><span class="ih-miss">${s.nmiss ?? 0}</span>`
+    : "—";
+  const comboTxt = s.max_combo ? `${s.max_combo}x` : "—";
 
   let html = `
     <div class="replay-hero" style="${bgStyle(s.md5)}">
@@ -1524,11 +1525,7 @@ async function selectReplay(scoreId) {
           ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
         </div>
         <div class="rh-actions">
-          <div class="rh-score">
-            ${s.pp ? `<span class="rh-pp">${Math.round(s.pp)} pp</span>` : ""}
-            ${comboTxt ? `<span>${esc(comboTxt)}</span>` : ""}
-          </div>
-          ${hitsParts ? `<div class="rh-sub-stats">${esc(hitsParts)}</div>` : ""}
+          ${s.pp ? `<div class="rh-score"><span class="rh-pp">${Math.round(s.pp)} pp</span></div>` : ""}
           <div class="rh-btns">
             <button class="btn-accent btn-with-ic" id="openPlayerBtn">${uiIcon("play", 13)}<span>${esc(tr("replays.watch_player"))}</span></button>
             <button class="btn-subtle" id="openScoreBtn">${esc(tr("replays.open_in_game_btn"))}</button>
@@ -1540,8 +1537,15 @@ async function selectReplay(scoreId) {
     <div class="inspector-body flex-inspector-body">
   `;
 
+  const scoreBoxesHtml = `
+    <div class="insp-box"><div class="v">${esc(comboTxt)}</div><div class="l">${esc(tr("replays.kpi_combo"))}</div></div>
+    <div class="insp-box"><div class="v insp-hits">${hitsHtml}</div><div class="l">${esc(tr("replays.kpi_hits"))}</div></div>
+  `;
+
   if (!a) {
-    html += `<div class="empty-msg">${esc(tr("replays.not_analyzed"))}</div></div>`;
+    html += `
+      <div class="insp-metrics">${scoreBoxesHtml}</div>
+      <div class="empty-msg">${esc(tr("replays.not_analyzed"))}</div></div>`;
     box.innerHTML = html;
   } else {
     const msUnit = tr("common.ms_unit");
@@ -1551,6 +1555,7 @@ async function selectReplay(scoreId) {
 
     html += `
       <div class="insp-metrics">
+        ${scoreBoxesHtml}
         <div class="insp-box"><div class="v" style="color:var(--accent)">${esc(urSplitVal)}</div><div class="l">${esc(tr("replays.kpi_ur_split"))}</div></div>
         <div class="insp-box"><div class="v">${esc(offStr)}</div><div class="l">${esc(tr("replays.kpi_timing"))}</div></div>
         <div class="insp-box"><div class="v">${a.aim_misses} / ${a.tap_misses}</div><div class="l">${esc(tr("replays.kpi_aim_tap"))}</div></div>

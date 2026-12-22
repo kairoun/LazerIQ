@@ -41,6 +41,13 @@ pub const VISUAL_KEYS: &[&str] = &[
     "hit100",
     "hit50",
     "hit0",
+    "spinner-background",
+    "spinner-circle",
+    "spinner-approachcircle",
+    "spinner-bottom",
+    "spinner-top",
+    "spinner-middle",
+    "spinner-middle2",
 ];
 
 pub const HITSOUND_KEYS: &[&str] = &[

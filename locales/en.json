@@ -382,6 +382,8 @@
   "replays.ur_streams_lbl": "Streams UR",
   "replays.mapped_by": "mapped by {creator}",
   "replays.kpi_ur_split": "UR Jumps / Streams",
+  "replays.kpi_combo": "Max Combo",
+  "replays.kpi_hits": "300 / 100 / 50 / Miss",
 
   "player.loading": "Loading replay scene & audio...",
   "player.unavailable": "Replay is unavailable for playback",
@@ -392,7 +394,9 @@
   "player.replay_btn": "Replay",
   "player.replay_title": "Jump to -1.8s before this miss",
   "player.prev_miss": "Prev Miss",
+  "player.prev_miss_title": "Previous miss (Ctrl + ←)",
   "player.next_miss": "Next Miss",
+  "player.next_miss_title": "Next miss (Ctrl + →)",
   "player.hd_off": "HD off (NM)",
   "player.hd_on": "HD on",
   "player.hd_title": "Toggle Hidden visual effect (view as NM)",

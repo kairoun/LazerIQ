@@ -583,14 +583,20 @@ body:not(.is-scrolling) .play-game-btn:hover { background: var(--accent); color:
 
 .inspector-body { padding: 20px 24px 24px; }
 .insp-metrics {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px;
 }
 .insp-box {
   background: var(--bg-inset); border: 1px solid var(--border);
-  border-radius: 8px; padding: 12px 14px;
+  border-radius: 8px; padding: 11px 13px; min-width: 0;
 }
-.insp-box .v { font-size: 21px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.insp-box .v { font-size: 19px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .insp-box .l { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+.insp-hits { display: inline-flex; align-items: baseline; gap: 3px; font-size: 17px !important; }
+.insp-hits .ih-sep { color: var(--text-dim); font-weight: 600; }
+.insp-hits .ih-300 { color: #8cc5f2; }
+.insp-hits .ih-100 { color: #82c44c; }
+.insp-hits .ih-50 { color: #deb24c; }
+.insp-hits .ih-miss { color: #de6e6e; }
 
 .section-label {
   font-size: 12.5px; font-weight: 700; color: var(--text-muted);

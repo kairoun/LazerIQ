@@ -382,6 +382,8 @@
   "replays.ur_streams_lbl": "Streams UR",
   "replays.mapped_by": "маппер: {creator}",
   "replays.kpi_ur_split": "UR Джампы / Стримы",
+  "replays.kpi_combo": "Макс. комбо",
+  "replays.kpi_hits": "300 / 100 / 50 / Миссы",
 
   "player.loading": "Загружаю сцену и аудио…",
   "player.unavailable": "Реплей недоступен для просмотра",
@@ -392,7 +394,9 @@
   "player.replay_btn": "Повтор",
   "player.replay_title": "Повторить с -1.8 сек до мисса",
   "player.prev_miss": "Пред. мисс",
+  "player.prev_miss_title": "Предыдущий мисс (Ctrl + ←)",
   "player.next_miss": "След. мисс",
+  "player.next_miss_title": "Следующий мисс (Ctrl + →)",
   "player.hd_off": "HD выкл (NM)",
   "player.hd_on": "HD вкл",
   "player.hd_title": "Включить или отключить визуальный эффект Hidden (показать как NM)",

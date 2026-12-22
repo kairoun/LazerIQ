@@ -739,7 +739,107 @@
     // 3. Draw objects in REVERSE order (earliest object on top)
     for (let vi = visible.length - 1; vi >= 0; vi--) {
       const { idx: objIdx, o } = visible[vi];
-      if (o.k === 2) continue;
+      if (o.k === 2) {
+        // Draw Spinner (supports both osu! v2 bottom/top/middle and classic circle/background skins + vector fallback)
+        const sFadeIn = Math.max(120, fadeIn * 0.7);
+        const sFadeOut = 220;
+        let sAlpha = 1.0;
+        if (curTimeMs < o.t) {
+          sAlpha = clamp((curTimeMs - (o.t - sFadeIn)) / sFadeIn, 0, 1);
+        } else if (curTimeMs > o.e) {
+          sAlpha = clamp(1 - (curTimeMs - o.e) / sFadeOut, 0, 1);
+        }
+        if (sAlpha <= 0.01) continue;
+
+        const durSpin = Math.max(1, (o.e || o.t) - o.t);
+        const prog = clamp((curTimeMs - o.t) / durSpin, 0, 1);
+        const spinElapsedSec = Math.max(0, Math.min(curTimeMs, o.e) - o.t) / 1000;
+        const rotAngle = spinElapsedSec * 14.5;
+        const sx = 256;
+        const sy = 192;
+        const spinScale = 0.625;
+
+        const spBg = skinEntry?.images?.["spinner-background"];
+        const spCirc = skinEntry?.images?.["spinner-circle"];
+        const spAppr = skinEntry?.images?.["spinner-approachcircle"];
+        const spBot = skinEntry?.images?.["spinner-bottom"];
+        const spTop = skinEntry?.images?.["spinner-top"];
+        const spMid = skinEntry?.images?.["spinner-middle"];
+        const spMid2 = skinEntry?.images?.["spinner-middle2"];
+
+        const hasV2 = isRealSprite(spTop) || isRealSprite(spBot) || isRealSprite(spMid);
+        const hasClassic = isRealSprite(spCirc) || isRealSprite(spBg);
+
+        ctx.save();
+        ctx.globalAlpha = sAlpha;
+
+        const drawCentered = (rec, angle = 0, scaleMult = 1.0, extraAlpha = 1.0) => {
+          if (!isRealSprite(rec)) return;
+          const [dw, dh] = spriteDrawSize(rec, spinScale * scaleMult);
+          ctx.save();
+          ctx.globalAlpha = sAlpha * extraAlpha;
+          ctx.translate(sx, sy);
+          if (angle !== 0) ctx.rotate(angle);
+          ctx.drawImage(rec.img, -dw / 2, -dh / 2, dw, dh);
+          ctx.restore();
+        };
+
+        if (hasV2) {
+          drawCentered(spBot, rotAngle * 0.45, 0.92 + prog * 0.08, 0.95);
+          drawCentered(spTop, rotAngle, 0.92 + prog * 0.08, 1.0);
+          drawCentered(spMid, 0, 0.92 + prog * 0.08, 1.0);
+          drawCentered(spMid2, rotAngle * 0.3, 0.92 + prog * 0.08, 1.0);
+        } else if (hasClassic) {
+          drawCentered(spBg, 0, 1.0, 0.65);
+          drawCentered(spCirc, rotAngle, 1.0, 1.0);
+        } else {
+          // Clean built-in vector spinner
+          const outerR = 148;
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(18, 15, 28, 0.52)";
+          ctx.fill();
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.stroke();
+
+          ctx.rotate(rotAngle);
+          for (let k = 0; k < 6; k++) {
+            const ang = (k * Math.PI) / 3;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ang) * 20, Math.sin(ang) * 20);
+            ctx.lineTo(Math.cos(ang) * (outerR - 8), Math.sin(ang) * (outerR - 8));
+            ctx.strokeStyle = k % 2 === 0 ? "rgba(232, 102, 160, 0.55)" : "rgba(94, 169, 230, 0.45)";
+            ctx.lineWidth = 2.6;
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(0, 0, 16, 0, Math.PI * 2);
+          ctx.fillStyle = "#e866a0";
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Approach ring shrinking from 1.0 -> 0.0 over spinner duration
+        const apprMult = Math.max(0.02, 1 - prog);
+        if (isRealSprite(spAppr)) {
+          drawCentered(spAppr, 0, apprMult, 0.92);
+        } else if (!hasV2 || !isRealSprite(spAppr)) {
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(4, 152 * apprMult), 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+        continue;
+      }
 
       const rgb = palette[o.col % palette.length];
       let alpha = 1.0;
@@ -1922,10 +2022,18 @@
         this.togglePlay();
       } else if (ev.key === "ArrowLeft") {
         ev.preventDefault();
-        this.stepMs(ev.shiftKey ? -50 : -10);
+        if (ev.ctrlKey || ev.metaKey) {
+          this.jumpToError(this.activeErrIdx - 1);
+        } else {
+          this.stepMs(ev.shiftKey ? -50 : -10);
+        }
       } else if (ev.key === "ArrowRight") {
         ev.preventDefault();
-        this.stepMs(ev.shiftKey ? 50 : 10);
+        if (ev.ctrlKey || ev.metaKey) {
+          this.jumpToError(this.activeErrIdx + 1);
+        } else {
+          this.stepMs(ev.shiftKey ? 50 : 10);
+        }
       } else if (ev.key === "Escape") {
         this.close();
       }
