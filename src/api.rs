@@ -1337,6 +1337,34 @@ fn launch_osu_lazer(state: &AppState, arg: &str) -> Result<(), ApiError> {
         ));
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&argv[0]) {
+            if meta.permissions().mode() & 0o111 == 0 {
+                return Err(ApiError::internal(format!(
+                    "File is not executable (chmod +x needed): {}",
+                    argv[0]
+                )));
+            }
+        }
+    }
+
+    tracing::info!(
+        exe = %argv[0],
+        args = ?&argv[1..],
+        target = %arg,
+        extra_env = ?extra_env,
+        "Launching osu!lazer"
+    );
+
+    // Redirect stderr to a small temp file (never a pipe, avoiding SIGPIPE on long-lived AppImage)
+    // so if the launcher exits immediately we can surface the exact reason instead of silent failure.
+    let err_log_path = env::temp_dir().join("lazeriq_osu_launch.stderr");
+    let stderr_stdio = fs::File::create(&err_log_path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .arg(arg)
@@ -1344,9 +1372,37 @@ fn launch_osu_lazer(state: &AppState, arg: &str) -> Result<(), ApiError> {
         .envs(clean_subprocess_env(Some(&extra_env)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_stdio);
     configure_detached_command(&mut cmd);
-    cmd.spawn().map_err(|e| ApiError::internal(e.to_string()))?;
+    let mut child = cmd.spawn().map_err(|e| ApiError::internal(e.to_string()))?;
+
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(40));
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let err_buf = fs::read_to_string(&err_log_path).unwrap_or_default();
+                    let msg = err_buf
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("process exited immediately")
+                        .trim()
+                        .to_string();
+                    tracing::warn!(exe = %argv[0], code = ?status.code(), stderr = %msg, "osu!lazer launcher failed");
+                    return Err(ApiError::internal(format!(
+                        "osu!lazer exited ({}): {}",
+                        status.code().map(|c| c.to_string()).unwrap_or_else(|| "signal".into()),
+                        msg
+                    )));
+                }
+                // Exit code 0 right away is normal when forwarding `osu://` or `.osr` to an already-running instance.
+                return Ok(());
+            }
+            Ok(None) => continue,
+            Err(_) => break,
+        }
+    }
     Ok(())
 }
 

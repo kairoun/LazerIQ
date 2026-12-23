@@ -111,15 +111,25 @@ pub fn clean_env_map(
         env_map.remove(key);
     }
     if !is_windows && !appdir.is_empty() {
-        if let Some(ld) = env_map.get("LD_LIBRARY_PATH").cloned() {
-            let kept: Vec<&str> = ld
-                .split(':')
-                .filter(|p| !p.is_empty() && !p.starts_with(&appdir))
-                .collect();
-            if kept.is_empty() {
-                env_map.remove("LD_LIBRARY_PATH");
-            } else {
-                env_map.insert("LD_LIBRARY_PATH".to_string(), kept.join(":"));
+        for list_var in ["LD_LIBRARY_PATH", "PATH", "XDG_DATA_DIRS", "QT_PLUGIN_PATH", "GSETTINGS_SCHEMA_DIR", "GI_TYPELIB_PATH"] {
+            if let Some(val) = env_map.get(list_var).cloned() {
+                let kept: Vec<&str> = val
+                    .split(':')
+                    .filter(|p| !p.is_empty() && !p.starts_with(&appdir))
+                    .collect();
+                if kept.is_empty() {
+                    env_map.remove(list_var);
+                } else {
+                    env_map.insert(list_var.to_string(), kept.join(":"));
+                }
+            }
+        }
+        for single_var in ["DOTNET_ROOT", "DOTNET_BUNDLE_EXTRACT_BASE_DIR", "GTK_PATH"] {
+            if env_map
+                .get(single_var)
+                .is_some_and(|v| v.starts_with(&appdir))
+            {
+                env_map.remove(single_var);
             }
         }
     }

@@ -327,7 +327,23 @@ pub fn parse_launcher_command_for_platform(
         );
     }
 
-    let tokens: Vec<String> = split_command_tokens(raw, is_windows)
+    // If the entire command (e.g. `"PIPEWIRE_LATENCY=32/44100 /home/user/Загрузки/osu.AppImage"`)
+    // was pasted wrapped in outer quotes, unwrap them before splitting tokens so the command
+    // isn't collapsed into a single KEY=VALUE token.
+    let effective_raw = if (raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2)
+        || (raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2)
+    {
+        let inner = &raw[1..raw.len() - 1];
+        if inner.contains(' ') {
+            inner.trim()
+        } else {
+            raw
+        }
+    } else {
+        raw
+    };
+
+    let tokens: Vec<String> = split_command_tokens(effective_raw, is_windows)
         .into_iter()
         .filter(|t| !DESKTOP_PLACEHOLDERS.contains(&t.as_str()))
         .collect();
@@ -505,13 +521,42 @@ fn detect_launcher_from_proc() -> Option<String> {
     None
 }
 
+fn read_xdg_user_dir(var_name: &str) -> Option<PathBuf> {
+    let home = home_dir();
+    let cfg_root = env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let text = fs::read_to_string(cfg_root.join("user-dirs.dirs")).ok()?;
+    let prefix = format!("{var_name}=");
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || !trimmed.starts_with(&prefix) {
+            continue;
+        }
+        let val = trimmed[prefix.len()..].trim().trim_matches('"').trim_matches('\'');
+        if let Some(rest) = val.strip_prefix("$HOME/") {
+            return Some(home.join(rest));
+        }
+        if !val.is_empty() {
+            return Some(PathBuf::from(val));
+        }
+    }
+    None
+}
+
 fn detect_launcher_from_desktop_files() -> Option<String> {
     let home = home_dir();
-    let dirs = [
+    let mut dirs = vec![
         (home.join(".local").join("share").join("applications"), true),
         (PathBuf::from("/usr/local/share/applications"), false),
         (PathBuf::from("/usr/share/applications"), false),
     ];
+    if let Some(desk) = read_xdg_user_dir("XDG_DESKTOP_DIR") {
+        dirs.push((desk, true));
+    }
+    dirs.push((home.join("Desktop"), true));
     let mut candidates: Vec<(i32, String)> = Vec::new();
 
     for (dir, is_user) in dirs {
@@ -646,17 +691,21 @@ pub fn detect_osu_launcher() -> String {
     }
 
     let home = home_dir();
-    let appimage_candidates = [
+    let mut appimage_candidates = vec![
         PathBuf::from("/usr/bin/osu-lazer"),
         home.join(".local").join("bin").join("osu.AppImage"),
         home.join("Applications").join("osu.AppImage"),
         home.join("Downloads").join("osu.AppImage"),
+        home.join("Загрузки").join("osu.AppImage"),
         home.join("Games").join("osu.AppImage"),
         home.join("osu").join("osu.AppImage"),
         home.join("osu.AppImage"),
     ];
+    if let Some(dl) = read_xdg_user_dir("XDG_DOWNLOAD_DIR") {
+        appimage_candidates.insert(3, dl.join("osu.AppImage"));
+    }
     for p in appimage_candidates {
-        if p.exists() {
+        if p.is_file() {
             return p.to_string_lossy().into_owned();
         }
     }

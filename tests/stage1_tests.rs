@@ -231,6 +231,23 @@ fn test_parse_launcher_command_env_vars_and_appimage_env_cleanup() {
     assert_eq!(argv2, vec![fake_app_str.clone()]);
     assert_eq!(res2.as_deref(), Some(fake_app_str.as_str()));
 
+    // 2b. Outer-quoted command with env var and Cyrillic path
+    // e.g. `"PIPEWIRE_LATENCY=32/44100 /home/mpkal/Загрузки/osu.AppImage"`
+    let cyr_dir = tmp.path().join("Загрузки");
+    fs::create_dir_all(&cyr_dir).unwrap();
+    let cyr_app = cyr_dir.join("osu.AppImage");
+    fs::write(&cyr_app, "#!/bin/sh\n").unwrap();
+    let cyr_app_str = cyr_app.to_string_lossy().into_owned();
+    let (env2b, argv2b, res2b) = settings::parse_launcher_command(&format!(
+        "\"PIPEWIRE_LATENCY=32/44100 {cyr_app_str}\""
+    ));
+    assert_eq!(
+        env2b.get("PIPEWIRE_LATENCY").map(String::as_str),
+        Some("32/44100")
+    );
+    assert_eq!(argv2b, vec![cyr_app_str.clone()]);
+    assert_eq!(res2b.as_deref(), Some(cyr_app_str.as_str()));
+
     // 3. Direct path with spaces
     let spaced_dir = tmp.path().join("My Games");
     fs::create_dir_all(&spaced_dir).unwrap();
