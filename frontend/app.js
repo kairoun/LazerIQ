@@ -2636,16 +2636,6 @@ function renderCoachWorkout(w) {
     btn.disabled = true;
     expandWorkoutPool(null).finally(() => { btn.disabled = false; });
   });
-  phasesEl.querySelectorAll("[data-wo-card]").forEach(card => {
-    card.addEventListener("click", ev => {
-      const scid = card.dataset.woScore;
-      if (scid) {
-        openReplayFromElsewhere(scid);
-      } else {
-        openBeatmapInGame(card.dataset.woCard, ev);
-      }
-    });
-  });
   observeLazyBackgrounds(phasesEl);
 }
 
@@ -3006,13 +2996,6 @@ function renderFarm(data) {
       ev.stopPropagation();
       btn.disabled = true;
       expandFarmPool(btn.dataset.farmExpand).finally(() => { btn.disabled = false; });
-    });
-  });
-  secEl.querySelectorAll("[data-farm-card]").forEach(card => {
-    card.addEventListener("click", ev => {
-      const scid = card.dataset.farmScore;
-      if (scid) openReplayFromElsewhere(scid);
-      else openBeatmapInGame(card.dataset.farmCard, ev);
     });
   });
   secEl.querySelectorAll(".farm-pp-pill").forEach(pill => {
@@ -3410,8 +3393,6 @@ function renderSimilarResults(data, append = false) {
         return;
       }
       if (ev.target.closest(".audio-prev-btn")) return;
-      const card = ev.target.closest("[data-sim-card]");
-      if (card) openBeatmapInGame(card.dataset.simCard, ev);
     });
   }
 
@@ -3561,18 +3542,18 @@ async function openTagEditorModal(md5) {
     ov.id = "tagEditorModal";
     ov.className = "modal-overlay hidden";
     ov.innerHTML = `
-      <div class="modal-card tag-edit-modal" role="dialog" aria-modal="true">
+      <div class="modal-card tag-edit-modal" role="dialog" aria-modal="true" aria-labelledby="tagEditorTitle">
         <div class="modal-head">
           <div>
-            <div class="modal-title" id="tagEditorTitle"></div>
+            <h2 id="tagEditorTitle"></h2>
             <div class="modal-sub" id="tagEditorSub"></div>
           </div>
-          <button type="button" class="modal-close" id="closeTagEditorBtn" aria-label="Close">×</button>
+          <button type="button" class="btn-icon" id="closeTagEditorBtn" aria-label="Close"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
-        <div class="modal-body" id="tagEditorBody"></div>
+        <div class="modal-body tag-edit-body" id="tagEditorBody"></div>
         <div class="modal-foot">
-          <div class="modal-foot-right" style="margin-left:auto">
-            <button type="button" class="btn-ghost" id="cancelTagEditorBtn"></button>
+          <div class="head-actions" style="margin-left:auto">
+            <button type="button" class="btn-subtle" id="cancelTagEditorBtn"></button>
             <button type="button" class="btn-accent" id="saveTagEditorBtn"></button>
           </div>
         </div>
@@ -3587,7 +3568,7 @@ async function openTagEditorModal(md5) {
   }
 
   document.getElementById("tagEditorTitle").textContent = tr("tagger.modal_title");
-  document.getElementById("tagEditorSub").textContent = tr("settings.loading");
+  document.getElementById("tagEditorSub").textContent = tr("tagger.modal_hint");
   document.getElementById("tagEditorBody").innerHTML = `<div class="empty-msg">${esc(tr("settings.loading"))}</div>`;
   document.getElementById("cancelTagEditorBtn").textContent = tr("common.cancel");
   const saveBtn = document.getElementById("saveTagEditorBtn");
@@ -3600,14 +3581,30 @@ async function openTagEditorModal(md5) {
     const m = info.map || {};
     const selected = new Set(m.current_tags || []);
     const allSkills = info.canonical_skillsets || [];
-
-    document.getElementById("tagEditorSub").textContent = m.title
-      ? `${m.title}${m.diff_name ? ` [${m.diff_name}]` : ""} (${Number(m.star_rating || 0).toFixed(2)}★, ${Math.round(Number(m.bpm || 0))} BPM)`
-      : md5;
+    const lenSec = Math.max(0, Math.round(Number(m.length_ms || 0) / 1000));
+    const lenStr = lenSec > 0 ? `${String(Math.floor(lenSec / 60)).padStart(2, "0")}:${String(lenSec % 60).padStart(2, "0")}` : "";
 
     const body = document.getElementById("tagEditorBody");
     body.innerHTML = `
-      <div class="s-hint" style="margin-bottom:12px">${esc(tr("tagger.modal_hint"))}</div>
+      <div class="tag-edit-map-hero" style="${bgStyle(md5)}">
+        <div class="tag-edit-map-inner">
+          <div class="tag-edit-map-title">${esc(m.title || md5)}</div>
+          <div class="tag-edit-map-sub">
+            ${m.diff_name ? `<span class="tag-edit-diff">[${esc(m.diff_name)}]</span>` : ""}
+            ${m.artist ? `<span>${esc(m.artist)}</span>` : ""}
+            ${m.creator ? `<span class="tag-edit-mapper">${esc(tr("similar.mapped_by", { mapper: m.creator }))}</span>` : ""}
+          </div>
+          <div class="tag-edit-stats">
+            <span class="stat-pill sr">${Number(m.star_rating || 0).toFixed(2)} ${uiIcon("star", 11)}</span>
+            <span class="stat-pill">${Math.round(Number(m.bpm || 0))} BPM</span>
+            <span class="stat-pill">AR ${Number(m.ar || 0).toFixed(1).replace(/\.0$/, "")}</span>
+            <span class="stat-pill">CS ${Number(m.cs || 0).toFixed(1).replace(/\.0$/, "")}</span>
+            <span class="stat-pill">OD ${Number(m.od || 0).toFixed(1).replace(/\.0$/, "")}</span>
+            <span class="stat-pill">HP ${Number(m.hp || 0).toFixed(1).replace(/\.0$/, "")}</span>
+            ${lenStr ? `<span class="stat-pill btn-with-ic">${uiIcon("clock", 11)}<span>${lenStr}</span></span>` : ""}
+          </div>
+        </div>
+      </div>
       <div class="tag-edit-chips" id="tagEditChips">
         ${allSkills.map(col => `
           <button type="button" class="goal-chip tag-edit-chip ${selected.has(col) ? "active" : ""}" data-cal-tag="${esc(col)}">
@@ -3910,10 +3907,12 @@ function renderSettingsBody() {
             <button id="btnTagSkillsets" class="btn-subtle">${esc(tr("settings.tagging_btn"))}</button>
             <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : esc(tr("settings.tagging_count", { count: settingsUI.collections.length }))}</span>
           </div>
-          <div class="s-row" style="margin-top:10px; flex-wrap:wrap; gap:8px">
-            <span class="s-hint">${esc(tr("tagger.cal_status", { count: settingsUI.calibration?.corrections_count ?? 0 }))}</span>
-            <a href="/api/skillsets/calibration/export" download="lazeriq_tagger_calibration.json" class="btn-subtle btn-with-ic" style="text-decoration:none">${uiIcon("upload", 13)}<span>${esc(tr("tagger.cal_export_btn"))}</span></a>
-            <button id="btnResetCalibration" class="btn-ghost" ${(settingsUI.calibration?.corrections_count ?? 0) === 0 ? "disabled" : ""}>${esc(tr("tagger.cal_reset_btn"))}</button>
+          <div class="s-cal-block">
+            <div class="s-hint">${esc(tr("tagger.cal_status", { count: settingsUI.calibration?.corrections_count ?? 0 }))}</div>
+            <div class="s-cal-actions">
+              <a href="/api/skillsets/calibration/export" download="lazeriq_tagger_calibration.json" class="btn-subtle btn-with-ic s-cal-btn">${uiIcon("upload", 13)}<span>${esc(tr("tagger.cal_export_btn"))}</span></a>
+              <button type="button" id="btnResetCalibration" class="btn-ghost s-cal-btn" ${(settingsUI.calibration?.corrections_count ?? 0) === 0 ? "disabled" : ""}>${esc(tr("tagger.cal_reset_btn"))}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -3949,7 +3948,22 @@ function renderSettingsBody() {
     });
     document.getElementById("btnResetCalibration")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnResetCalibration");
-      if (btn) btn.disabled = true;
+      if (!btn) return;
+      if (btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.classList.add("btn-danger-arm");
+        btn.textContent = tr("tagger.cal_reset_confirm");
+        setTimeout(() => {
+          if (btn.dataset.armed === "1") {
+            btn.dataset.armed = "";
+            btn.classList.remove("btn-danger-arm");
+            btn.textContent = tr("tagger.cal_reset_btn");
+          }
+        }, 5000);
+        return;
+      }
+      btn.disabled = true;
+      btn.dataset.armed = "";
       try {
         const r = await fetch("/api/skillsets/calibration", { method: "DELETE" });
         const res = await r.json();

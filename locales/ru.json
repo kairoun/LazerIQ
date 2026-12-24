@@ -462,6 +462,7 @@
   "tagger.cal_status": "Активных правок калибровки: {count}",
   "tagger.cal_export_btn": "Скачать калибровку (.json)",
   "tagger.cal_reset_btn": "Сбросить калибровку",
+  "tagger.cal_reset_confirm": "Подтвердить сброс?",
   "tagger.cal_reset_ok": "Калибровка сброшена, базовые теги восстановлены",
   "settings.wo_bounds_group": "Опциональные рамки характеристик для тренировок",
   "settings.wo_coach_bounds_group": "Коуч — фильтры карт",

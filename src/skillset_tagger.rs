@@ -1101,19 +1101,28 @@ pub fn get_calibration_summary(conn: &Connection, cal_path: &Path, md5: Option<&
     let cal = load_calibration(cal_path);
     let mut map_info = Value::Null;
     if let Some(m) = md5.filter(|s| !s.is_empty()) {
-        if let Ok((title, diff_name, artist, sr, bpm)) = conn.query_row(
-            "SELECT title, diff_name, artist, star_rating, bpm FROM beatmaps WHERE md5 = ?",
-            [m],
-            |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
-                    r.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
-                ))
-            },
-        ) {
+        if let Ok((title, diff_name, artist, creator, sr, bpm, ar, cs, od, hp, length_ms)) = conn
+            .query_row(
+                "SELECT title, diff_name, artist, creator, star_rating, bpm, ar, cs, od, hp, length_ms
+                 FROM beatmaps WHERE md5 = ?",
+                [m],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                        r.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(5)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(7)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(8)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
+                        r.get::<_, Option<f64>>(10)?.unwrap_or(0.0),
+                    ))
+                },
+            )
+        {
             let mut current_tags: Vec<String> = Vec::new();
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT collection_name FROM beatmap_collections
@@ -1129,8 +1138,14 @@ pub fn get_calibration_summary(conn: &Connection, cal_path: &Path, md5: Option<&
                 "title": title,
                 "diff_name": diff_name,
                 "artist": artist,
+                "creator": creator,
                 "star_rating": (sr * 100.0).round() / 100.0,
                 "bpm": (bpm * 10.0).round() / 10.0,
+                "ar": (ar * 10.0).round() / 10.0,
+                "cs": (cs * 10.0).round() / 10.0,
+                "od": (od * 10.0).round() / 10.0,
+                "hp": (hp * 10.0).round() / 10.0,
+                "length_ms": length_ms,
                 "current_tags": current_tags,
             });
         }

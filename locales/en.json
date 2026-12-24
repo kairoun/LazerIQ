@@ -462,6 +462,7 @@
   "tagger.cal_status": "Active calibration corrections: {count}",
   "tagger.cal_export_btn": "Export Calibration (.json)",
   "tagger.cal_reset_btn": "Reset Calibration",
+  "tagger.cal_reset_confirm": "Confirm Reset?",
   "tagger.cal_reset_ok": "Calibration reset and stock tags restored",
   "settings.wo_bounds_group": "Optional Beatmap Filter Bounds",
   "settings.wo_coach_bounds_group": "Coach — Beatmap Filters",

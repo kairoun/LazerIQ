@@ -960,7 +960,56 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
   color: #fff;
 }
 .tag-edit-modal {
-  max-width: 620px;
+  width: min(94vw, 660px);
+  max-width: 660px;
+  height: auto;
+  max-height: 86vh;
+}
+.tag-edit-body {
+  gap: 14px;
+}
+.tag-edit-map-hero {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background-size: cover;
+  background-position: center;
+  background-color: var(--bg-inset);
+}
+.tag-edit-map-inner {
+  padding: 14px 16px;
+  background: linear-gradient(90deg, rgba(24, 21, 31, 0.92) 0%, rgba(24, 21, 31, 0.78) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tag-edit-map-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.25;
+}
+.tag-edit-map-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.tag-edit-diff {
+  color: #f0d7e5;
+  font-weight: 600;
+}
+.tag-edit-mapper {
+  color: var(--text-dim);
+}
+.tag-edit-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
 }
 .tag-edit-chips {
   display: flex;
@@ -970,6 +1019,38 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
 .tag-edit-chip {
   padding: 7px 12px;
   font-size: 13px;
+}
+.s-cal-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.s-cal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.s-cal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+.btn-danger-arm {
+  border-color: rgba(232, 92, 108, 0.75) !important;
+  background: rgba(232, 92, 108, 0.16) !important;
+  color: #ff9aa6 !important;
+}
+.wo-card {
+  cursor: default;
 }
 
 .coach-banner {
