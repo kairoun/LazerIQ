@@ -3674,8 +3674,9 @@ document.addEventListener("click", ev => {
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
+  ev.stopImmediatePropagation();
   openTagEditorModal(btn.dataset.editTagMd5);
-});
+}, true);
 
 function numOrNull(v) {
   const s = String(v ?? "").trim();
