@@ -12,11 +12,12 @@ use tower::ServiceExt;
 
 use lazeriq::api::{build_router, AppState};
 use lazeriq::coach_engine::{
-    compute_workout_adaptation, get_or_create_workout, CoachContext,
+    compute_workout_adaptation, get_or_create_workout, list_available_coach_skillsets,
+    normalize_coach_goal, CoachContext,
 };
 use lazeriq::db;
 use lazeriq::farm_engine::{expand_farm_pool, get_or_create_farm, record_farm_feedback};
-use lazeriq::settings::WorkoutSettings;
+use lazeriq::settings::{sanitize_settings, FarmSettings, WorkoutSettings};
 
 fn make_ctx(tmp: &TempDir) -> CoachContext {
     CoachContext {
@@ -38,6 +39,7 @@ fn make_ctx(tmp: &TempDir) -> CoachContext {
             warn_cs_below: None,
             challenge_mode: "auto".to_string(),
         },
+        farm: FarmSettings::default(),
         osu_files_dir: tmp.path().join("files"),
         realm_path: tmp.path().join("client.realm"),
         realm_bridge_bin: PathBuf::from("/nonexistent"),
@@ -332,4 +334,92 @@ async fn test_farm_http_endpoints() {
     assert_eq!(body["mods"], json!("NM"));
     assert_eq!(body["sections"].as_array().unwrap().len(), 3);
     assert!(body["total_maps"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn test_coach_exact_skillset_workout_and_available_list() {
+    let tmp = TempDir::new().unwrap();
+    let conn = make_synthetic_farm_db(&tmp);
+    let ctx = make_ctx(&tmp);
+
+    assert_eq!(normalize_coach_goal("streams_push"), "streams_push");
+    assert_eq!(normalize_coach_goal("*streams/bursts"), "*streams/bursts");
+    assert_eq!(normalize_coach_goal("nonexistent"), "auto");
+
+    let avail = list_available_coach_skillsets(&conn, &ctx);
+    assert!(
+        avail.iter().any(|s| s["id"] == json!("*streams/bursts")),
+        "expected *streams/bursts in available coach skillsets: {avail:?}"
+    );
+
+    let wo = get_or_create_workout(&conn, "*streams/bursts", 30, true, Some(42), "NM", &ctx).unwrap();
+    assert_eq!(wo["goal"], json!("*streams/bursts"));
+    assert!(wo["total_maps"].as_u64().unwrap() > 0);
+    assert!(wo["available_skillsets"].as_array().unwrap().iter().any(|s| s["id"] == json!("*streams/bursts")));
+
+    for ph in wo["phases"].as_array().unwrap() {
+        for m in ph["maps"].as_array().unwrap() {
+            assert_eq!(
+                m["collection"],
+                json!("*streams/bursts"),
+                "expected exact skillset map, got {m}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_separate_coach_and_farm_filter_settings_and_engines() {
+    // 1. Legacy migration: workout present, farm absent -> farm inherits workout bounds
+    let legacy = sanitize_settings(
+        &json!({
+            "workout": { "ar_min": 9.2, "bpm_max": 210, "sr_offset": 0.3 }
+        }),
+        None,
+    );
+    assert_eq!(legacy.workout.ar_min, Some(9.2));
+    assert_eq!(legacy.farm.ar_min, Some(9.2));
+    assert_eq!(legacy.farm.bpm_max, Some(210));
+    assert_eq!(legacy.farm.sr_offset, 0.3);
+
+    // 2. Partial update to farm leaves workout untouched and vice versa
+    let updated_farm = sanitize_settings(
+        &json!({ "farm": { "ar_min": 9.8, "bpm_min": 185, "sr_offset": -0.2 } }),
+        Some(&legacy),
+    );
+    assert_eq!(updated_farm.workout.ar_min, Some(9.2));
+    assert_eq!(updated_farm.workout.bpm_min, None);
+    assert_eq!(updated_farm.farm.ar_min, Some(9.8));
+    assert_eq!(updated_farm.farm.bpm_min, Some(185));
+    assert_eq!(updated_farm.farm.sr_offset, -0.2);
+
+    let updated_wo = sanitize_settings(
+        &json!({ "workout": { "ar_min": 8.5, "bpm_min": 160 } }),
+        Some(&updated_farm),
+    );
+    assert_eq!(updated_wo.workout.ar_min, Some(8.5));
+    assert_eq!(updated_wo.workout.bpm_min, Some(160));
+    assert_eq!(updated_wo.farm.ar_min, Some(9.8));
+    assert_eq!(updated_wo.farm.bpm_min, Some(185));
+
+    // 3. Engine isolation: restrictive workout.bpm_min does not block Farm, and restrictive farm.bpm_min filters Farm
+    let tmp = TempDir::new().unwrap();
+    let conn = make_synthetic_farm_db(&tmp);
+    let mut ctx = make_ctx(&tmp);
+    ctx.workout.bpm_min = Some(350); // impossible for Coach
+    ctx.farm.bpm_min = None; // unrestricted for Farm
+
+    let farm_ok = get_or_create_farm(&conn, "NM", true, Some(11), "auto", &ctx).unwrap();
+    assert!(
+        farm_ok["total_maps"].as_u64().unwrap() > 0,
+        "Farm should ignore workout.bpm_min and use farm.bpm_min"
+    );
+
+    ctx.workout.bpm_min = None;
+    ctx.farm.bpm_min = Some(350); // impossible for Farm
+    let wo_ok = get_or_create_workout(&conn, "auto", 30, true, Some(11), "NM", &ctx).unwrap();
+    assert!(
+        wo_ok["total_maps"].as_u64().unwrap() > 0,
+        "Coach should ignore farm.bpm_min and use workout.bpm_min"
+    );
 }

@@ -51,6 +51,51 @@ pub struct WorkoutSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FarmSettings {
+    pub ar_min: Option<f64>,
+    pub ar_max: Option<f64>,
+    pub cs_min: Option<f64>,
+    pub cs_max: Option<f64>,
+    pub bpm_min: Option<i64>,
+    pub bpm_max: Option<i64>,
+    pub len_min_sec: Option<i64>,
+    pub len_max_sec: Option<i64>,
+    pub sr_offset: f64,
+}
+
+impl Default for FarmSettings {
+    fn default() -> Self {
+        Self {
+            ar_min: None,
+            ar_max: None,
+            cs_min: None,
+            cs_max: None,
+            bpm_min: None,
+            bpm_max: None,
+            len_min_sec: None,
+            len_max_sec: None,
+            sr_offset: 0.0,
+        }
+    }
+}
+
+impl FarmSettings {
+    pub fn from_workout(w: &WorkoutSettings) -> Self {
+        Self {
+            ar_min: w.ar_min,
+            ar_max: w.ar_max,
+            cs_min: w.cs_min,
+            cs_max: w.cs_max,
+            bpm_min: w.bpm_min,
+            bpm_max: w.bpm_max,
+            len_min_sec: w.len_min_sec,
+            len_max_sec: w.len_max_sec,
+            sr_offset: w.sr_offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LiveSettings {
     pub session_gap_minutes: i64,
     pub mindblock_retries: i64,
@@ -101,6 +146,8 @@ pub struct Settings {
     pub profile: ProfileSettings,
     pub paths: PathsSettings,
     pub workout: WorkoutSettings,
+    #[serde(default)]
+    pub farm: FarmSettings,
     pub live: LiveSettings,
     pub service: ServiceSettings,
     pub player: PlayerSettings,
@@ -792,6 +839,7 @@ pub fn default_settings_for_db(db_path: Option<&Path>) -> Settings {
             warn_cs_below: Some(3.0),
             challenge_mode: "auto".to_string(),
         },
+        farm: FarmSettings::default(),
         live: LiveSettings {
             session_gap_minutes: 35,
             mindblock_retries: 4,
@@ -1023,6 +1071,38 @@ pub fn sanitize_settings(raw: &Value, base: Option<&Settings>) -> Settings {
         }
     }
 
+    if let Some(f) = obj.get("farm").and_then(Value::as_object) {
+        if let Some(v) = f.get("ar_min") {
+            out.farm.ar_min = opt_float(v, 0.0, 11.0);
+        }
+        if let Some(v) = f.get("ar_max") {
+            out.farm.ar_max = opt_float(v, 0.0, 11.0);
+        }
+        if let Some(v) = f.get("cs_min") {
+            out.farm.cs_min = opt_float(v, 0.0, 10.0);
+        }
+        if let Some(v) = f.get("cs_max") {
+            out.farm.cs_max = opt_float(v, 0.0, 10.0);
+        }
+        if let Some(v) = f.get("bpm_min") {
+            out.farm.bpm_min = opt_int(v, 40, 400);
+        }
+        if let Some(v) = f.get("bpm_max") {
+            out.farm.bpm_max = opt_int(v, 40, 400);
+        }
+        if let Some(v) = f.get("len_min_sec") {
+            out.farm.len_min_sec = opt_int(v, 15, 1800);
+        }
+        if let Some(v) = f.get("len_max_sec") {
+            out.farm.len_max_sec = opt_int(v, 30, 3600);
+        }
+        if let Some(v) = f.get("sr_offset") {
+            out.farm.sr_offset = clamp_float(v, 0.0, -2.0, 2.0);
+        }
+    } else if base.is_none() && obj.contains_key("workout") {
+        out.farm = FarmSettings::from_workout(&out.workout);
+    }
+
     if let Some(lv) = obj.get("live").and_then(Value::as_object) {
         if let Some(v) = lv.get("session_gap_minutes") {
             out.live.session_gap_minutes = clamp_int(v, 35, 10, 180);
@@ -1160,7 +1240,16 @@ pub fn get_settings_with_db(path: Option<&Path>, db_path: Option<&Path>) -> Sett
             .ok()
             .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
         {
-            Some(loaded) => sanitize_settings(&loaded, Some(&base_defaults)),
+            Some(loaded) => {
+                let mut sanitized = sanitize_settings(&loaded, Some(&base_defaults));
+                if loaded
+                    .as_object()
+                    .is_some_and(|o| o.contains_key("workout") && !o.contains_key("farm"))
+                {
+                    sanitized.farm = FarmSettings::from_workout(&sanitized.workout);
+                }
+                sanitized
+            }
             None => base_defaults,
         }
     } else {

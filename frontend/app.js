@@ -29,10 +29,13 @@ const state = {
   coachSeed: null,
   coachWorkout: null,
   coachGoals: [],
+  coachSkillsets: [],
+  coachNeedsRefresh: false,
   coachDebriefSid: null,
   farmMods: "NM",
   farmSkillset: "auto",
   farmData: null,
+  farmNeedsRefresh: false,
   similarSeedMd5: "",
   similarSeedMods: "NM",
   similarTargetMods: "NM",
@@ -2144,6 +2147,7 @@ async function loadCoach() {
     try {
       const g = await apiGet("/api/coach/goals");
       state.coachGoals = g.goals || [];
+      state.coachSkillsets = g.available_skillsets || [];
       renderGoalChips();
     } catch {}
   }
@@ -2157,11 +2161,22 @@ async function loadCoach() {
 function renderGoalChips() {
   const box = document.getElementById("workoutGoalChips");
   if (!box) return;
-  box.innerHTML = state.coachGoals.map(g => `
-    <button class="goal-chip ${state.coachGoal === g.id ? "active" : ""}" data-goal="${esc(g.id)}" title="${esc(g.desc)}">
-      ${esc(g.label)}
-    </button>
-  `).join("");
+  const cur = state.coachGoal || "auto";
+  const isPreset = state.coachGoals.some(g => g.id === cur);
+  const avail = state.coachSkillsets || [];
+  box.innerHTML = `
+    ${state.coachGoals.map(g => `
+      <button class="goal-chip ${cur === g.id ? "active" : ""}" data-goal="${esc(g.id)}" title="${esc(g.desc)}">
+        ${esc(g.label)}
+      </button>
+    `).join("")}
+    ${avail.length ? `
+      <select id="coachSkillsetSelect" class="osu-select farm-skillset-select ${!isPreset ? "active" : ""}" title="${esc(tr("farm.exact_skillset_title"))}">
+        <option value="">${esc(tr("farm.exact_skillset"))}</option>
+        ${avail.map(s => `<option value="${esc(s.id)}" ${cur === s.id ? "selected" : ""}>${esc(cleanColName(s.id) || s.label)} (${s.map_count})</option>`).join("")}
+      </select>
+    ` : ""}
+  `;
   box.querySelectorAll(".goal-chip").forEach(btn => {
     btn.addEventListener("click", () => {
       state.coachGoal = btn.dataset.goal;
@@ -2169,6 +2184,13 @@ function renderGoalChips() {
       renderGoalChips();
       loadCoachWorkout(false);
     });
+  });
+  document.getElementById("coachSkillsetSelect")?.addEventListener("change", ev => {
+    const val = ev.target.value;
+    state.coachGoal = val || "auto";
+    state.coachSeed = null;
+    renderGoalChips();
+    loadCoachWorkout(false);
   });
 }
 
@@ -2446,6 +2468,10 @@ async function expandWorkoutPool(phaseId = null) {
 }
 
 async function loadCoachWorkout(refresh = false) {
+  if (state.coachNeedsRefresh) {
+    refresh = true;
+    state.coachNeedsRefresh = false;
+  }
   const pickerEl = document.getElementById("coachModPicker");
   mountModPicker(pickerEl, state.coachMods, nextMods => {
     state.coachMods = nextMods;
@@ -2463,6 +2489,10 @@ async function loadCoachWorkout(refresh = false) {
 
 function renderCoachWorkout(w) {
   state.coachWorkout = w;
+  if (Array.isArray(w.available_skillsets)) {
+    state.coachSkillsets = w.available_skillsets;
+    renderGoalChips();
+  }
 
   const doneCnt = Number(w.completed_maps || 0);
   const playedCnt = Number(w.played_maps || 0);
@@ -2709,6 +2739,10 @@ function renderFarmSkillsetControls(data) {
 }
 
 async function loadFarm(refresh = false) {
+  if (state.farmNeedsRefresh) {
+    refresh = true;
+    state.farmNeedsRefresh = false;
+  }
   const pickerEl = document.getElementById("farmModPicker");
   mountModPicker(pickerEl, state.farmMods, nextMods => {
     state.farmMods = nextMods;
@@ -3543,13 +3577,25 @@ function captureCurrentSettingsTabInputs() {
       d.workout.bpm_max = numOrNull(getVal("sBpmMax"));
       d.workout.len_min_sec = numOrNull(getVal("sLenMin"));
       d.workout.len_max_sec = numOrNull(getVal("sLenMax"));
+      d.workout.sr_offset = Number(getVal("sSrOffset") || 0) || 0;
       d.workout.warn_ar_below = numOrNull(getVal("sWarnAr"));
       d.workout.warn_cs_above = numOrNull(getVal("sWarnCsHi"));
       d.workout.warn_cs_below = numOrNull(getVal("sWarnCsLo"));
-      d.workout.sr_offset = Number(getVal("sSrOffset") || 0) || 0;
       d.workout.fresh_days = Number(getVal("sFreshDays") || 5);
       d.workout.export_collection_name = (getVal("sExportCol") || "*coach/today").trim() || "*coach/today";
       d.workout.challenge_mode = getVal("sChallengeMode") || "auto";
+    }
+    if (document.getElementById("sFarmArMin")) {
+      d.farm = d.farm || {};
+      d.farm.ar_min = numOrNull(getVal("sFarmArMin"));
+      d.farm.ar_max = numOrNull(getVal("sFarmArMax"));
+      d.farm.cs_min = numOrNull(getVal("sFarmCsMin"));
+      d.farm.cs_max = numOrNull(getVal("sFarmCsMax"));
+      d.farm.bpm_min = numOrNull(getVal("sFarmBpmMin"));
+      d.farm.bpm_max = numOrNull(getVal("sFarmBpmMax"));
+      d.farm.len_min_sec = numOrNull(getVal("sFarmLenMin"));
+      d.farm.len_max_sec = numOrNull(getVal("sFarmLenMax"));
+      d.farm.sr_offset = Number(getVal("sFarmSrOffset") || 0) || 0;
     }
   } else if (settingsUI.tab === "player") {
     if (document.getElementById("sSkinSelect")) {
@@ -3764,12 +3810,13 @@ function renderSettingsBody() {
 
   if (settingsUI.tab === "workout") {
     const w = d.workout;
+    const f = d.farm || (d.farm = {});
     const exclSet = new Set(w.excluded_collections || []);
     const vStr = v => (v === null || v === undefined ? "" : String(v));
     body.innerHTML = `
       <div class="s-cols-2">
         <div class="s-group">
-          <div class="s-group-title">${esc(tr("settings.wo_bounds_group"))}</div>
+          <div class="s-group-title">${esc(tr("settings.wo_coach_bounds_group"))}</div>
           <div class="s-hint">${esc(tr("settings.wo_bounds_hint"))}</div>
           <div class="s-grid-2">
             <div class="s-field">
@@ -3805,10 +3852,81 @@ function renderSettingsBody() {
               </div>
             </div>
           </div>
+          <div class="s-field" style="margin-top:8px">
+            <label>${esc(tr("settings.wo_sr_offset"))}</label>
+            <input id="sSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(w.sr_offset ?? 0)}"/>
+          </div>
         </div>
 
         <div class="s-group">
-          <div class="s-group-title">${esc(tr("settings.wo_hl_group"))}</div>
+          <div class="s-group-title">${esc(tr("settings.wo_farm_bounds_group"))}</div>
+          <div class="s-hint">${esc(tr("settings.wo_bounds_hint"))}</div>
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_ar"))}</label>
+              <div class="s-range-pair">
+                <input id="sFarmArMin" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(f.ar_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sFarmArMax" type="number" step="0.1" min="0" max="11" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(f.ar_max))}"/>
+              </div>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_cs"))}</label>
+              <div class="s-range-pair">
+                <input id="sFarmCsMin" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_from_any"))}" value="${esc(vStr(f.cs_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sFarmCsMax" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_to_any"))}" value="${esc(vStr(f.cs_max))}"/>
+              </div>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_bpm"))}</label>
+              <div class="s-range-pair">
+                <input id="sFarmBpmMin" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_from"))}" value="${esc(vStr(f.bpm_min))}"/>
+                <span class="date-dash">—</span>
+                <input id="sFarmBpmMax" type="number" step="5" min="40" max="400" class="s-input" placeholder="${esc(tr("settings.wo_to"))}" value="${esc(vStr(f.bpm_max))}"/>
+              </div>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_len"))}</label>
+              <div class="s-range-pair">
+                <input id="sFarmLenMin" type="number" step="15" min="15" max="1800" class="s-input" placeholder="${esc(tr("settings.wo_from"))} (45)" value="${esc(vStr(f.len_min_sec))}"/>
+                <span class="date-dash">—</span>
+                <input id="sFarmLenMax" type="number" step="15" min="30" max="3600" class="s-input" placeholder="${esc(tr("settings.wo_to"))} (300)" value="${esc(vStr(f.len_max_sec))}"/>
+              </div>
+            </div>
+          </div>
+          <div class="s-field" style="margin-top:8px">
+            <label>${esc(tr("settings.wo_sr_offset"))}</label>
+            <input id="sFarmSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(f.sr_offset ?? 0)}"/>
+          </div>
+        </div>
+      </div>
+
+      <div class="s-cols-2">
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.wo_coach_opts_group"))}</div>
+          <div class="s-grid-2">
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_fresh_days"))}</label>
+              <input id="sFreshDays" type="number" step="1" min="0" max="90" class="s-input" value="${esc(w.fresh_days ?? 5)}"/>
+            </div>
+            <div class="s-field">
+              <label>${esc(tr("settings.wo_export_col"))}</label>
+              <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
+            </div>
+          </div>
+          <div class="s-field" style="margin-top:8px">
+            <label>${esc(tr("settings.wo_chal_mode"))}</label>
+            <select id="sChallengeMode" class="s-input">
+              <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
+              <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
+              <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="s-group">
+          <div class="s-group-title">${esc(tr("settings.wo_hl_only_group"))}</div>
           <div class="s-grid-3">
             <div class="s-field">
               <label>${esc(tr("settings.wo_warn_ar"))}</label>
@@ -3822,28 +3940,6 @@ function renderSettingsBody() {
               <label>${esc(tr("settings.wo_warn_cs_lo"))}</label>
               <input id="sWarnCsLo" type="number" step="0.1" min="0" max="10" class="s-input" placeholder="${esc(tr("settings.wo_off_ph"))}" value="${esc(vStr(w.warn_cs_below))}"/>
             </div>
-          </div>
-          <div class="s-grid-3">
-            <div class="s-field">
-              <label>${esc(tr("settings.wo_sr_offset"))}</label>
-              <input id="sSrOffset" type="number" step="0.1" min="-2" max="2" class="s-input" value="${esc(w.sr_offset ?? 0)}"/>
-            </div>
-            <div class="s-field">
-              <label>${esc(tr("settings.wo_fresh_days"))}</label>
-              <input id="sFreshDays" type="number" step="1" min="0" max="90" class="s-input" value="${esc(w.fresh_days ?? 5)}"/>
-            </div>
-            <div class="s-field">
-              <label>${esc(tr("settings.wo_export_col"))}</label>
-              <input id="sExportCol" type="text" class="s-input" value="${esc(w.export_collection_name || "*coach/today")}"/>
-            </div>
-          </div>
-          <div class="s-field" style="margin-top:4px">
-            <label>${esc(tr("settings.wo_chal_mode"))}</label>
-            <select id="sChallengeMode" class="s-input">
-              <option value="auto" ${(w.challenge_mode || "auto") === "auto" ? "selected" : ""}>${esc(tr("settings.wo_chal_auto"))}</option>
-              <option value="relaxed" ${w.challenge_mode === "relaxed" ? "selected" : ""}>${esc(tr("settings.wo_chal_relaxed"))}</option>
-              <option value="strict" ${w.challenge_mode === "strict" ? "selected" : ""}>${esc(tr("settings.wo_chal_strict"))}</option>
-            </select>
           </div>
         </div>
       </div>
@@ -4252,6 +4348,7 @@ async function applyLanguageChange() {
   }
   // Reset cached localized UI lists so they re-fetch in the new language
   state.coachGoals = [];
+  state.coachSkillsets = [];
   state.collections = [];
   state.farmData = null;
   state.similarRecentLoaded = false;
@@ -4290,10 +4387,16 @@ async function saveSettingsModal() {
       window.OsuReplayPlayer?.refreshSkin();
       if (res.restart_recommended) {
         showToast(tr("settings.saved_restart"));
-      } else if (res.workout_filters_changed) {
+      } else if (res.workout_filters_changed || res.farm_filters_changed) {
         showToast(tr("settings.saved_workout"));
-        if (state.tab === "coach") loadCoachWorkout(true);
-        if (state.tab === "farm") loadFarm(true);
+        if (res.workout_filters_changed) {
+          if (state.tab === "coach") loadCoachWorkout(true);
+          else state.coachNeedsRefresh = true;
+        }
+        if (res.farm_filters_changed) {
+          if (state.tab === "farm") loadFarm(true);
+          else state.farmNeedsRefresh = true;
+        }
       } else {
         showToast(tr("settings.saved"));
         if (!res.language_changed) reloadCurrentTab();

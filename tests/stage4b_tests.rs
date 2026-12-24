@@ -18,7 +18,7 @@ use lazeriq::coach_engine::{
     WORKOUT_GOALS,
 };
 use lazeriq::db;
-use lazeriq::settings::WorkoutSettings;
+use lazeriq::settings::{FarmSettings, WorkoutSettings};
 use lazeriq::sync;
 
 fn make_test_ctx(tmp: &TempDir) -> CoachContext {
@@ -41,6 +41,7 @@ fn make_test_ctx(tmp: &TempDir) -> CoachContext {
             warn_cs_below: None,
             challenge_mode: "auto".to_string(),
         },
+        farm: FarmSettings::default(),
         osu_files_dir: tmp.path().join("files"),
         realm_path: tmp.path().join("client.realm"),
         realm_bridge_bin: PathBuf::from("/nonexistent"),

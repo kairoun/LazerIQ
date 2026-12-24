@@ -933,7 +933,7 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
 }
 
 .goal-chips {
-  display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
 }
 .goal-chip {
   background: var(--bg-inset);

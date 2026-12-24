@@ -936,6 +936,7 @@ fn collect_farm_candidates(
     selected_skillset_label: Option<&str>,
 ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
     let wcfg = &ctx.workout;
+    let fcfg = &ctx.farm;
     let excluded_cols: HashSet<&str> = wcfg.excluded_collections.iter().map(String::as_str).collect();
     let hot_cols: Vec<String> = form
         .hot_collections
@@ -946,7 +947,7 @@ fn collect_farm_candidates(
         .collect();
     let hot_col_set: HashSet<String> = hot_cols.iter().cloned().collect();
 
-    let center_sr = (form.sweet_sr + wcfg.sr_offset).clamp(1.2, 11.5);
+    let center_sr = (form.sweet_sr + fcfg.sr_offset).clamp(1.2, 11.5);
 
     let mut pp_mod_factor = 1.0_f64;
     if mods_list.iter().any(|m| m == "HD") {
@@ -975,9 +976,9 @@ fn collect_farm_candidates(
         let sr_med_est = sr_for_pp(shelf.pp_median.max(shelf.pp_floor * 1.05));
         let sr_top_est = sr_for_pp((shelf.pp_max * 1.08).max(shelf.pp_top15 * 1.12));
         (
-            ((center_sr - 0.2).min(sr_floor_est - 0.35) + wcfg.sr_offset).max(1.0),
-            ((center_sr + 1.0).max(sr_top_est + 0.45) + wcfg.sr_offset).min(12.0),
-            center_sr.max(sr_med_est) + wcfg.sr_offset,
+            ((center_sr - 0.2).min(sr_floor_est - 0.35) + fcfg.sr_offset).max(1.0),
+            ((center_sr + 1.0).max(sr_top_est + 0.45) + fcfg.sr_offset).min(12.0),
+            center_sr.max(sr_med_est) + fcfg.sr_offset,
         )
     } else {
         (
@@ -988,14 +989,14 @@ fn collect_farm_candidates(
     };
 
     let filter = ReverseSqlWorkoutFilter {
-        ar_min: wcfg.ar_min,
-        ar_max: wcfg.ar_max,
-        cs_min: wcfg.cs_min,
-        cs_max: wcfg.cs_max,
-        bpm_min: wcfg.bpm_min.map(|v| v as f64),
-        bpm_max: wcfg.bpm_max.map(|v| v as f64),
-        len_min_s: Some(wcfg.len_min_sec.unwrap_or(45) as f64),
-        len_max_s: Some(wcfg.len_max_sec.unwrap_or(300) as f64),
+        ar_min: fcfg.ar_min,
+        ar_max: fcfg.ar_max,
+        cs_min: fcfg.cs_min,
+        cs_max: fcfg.cs_max,
+        bpm_min: fcfg.bpm_min.map(|v| v as f64),
+        bpm_max: fcfg.bpm_max.map(|v| v as f64),
+        len_min_s: Some(fcfg.len_min_sec.unwrap_or(45) as f64),
+        len_max_s: Some(fcfg.len_max_sec.unwrap_or(300) as f64),
     };
     let bnds = pp_mods::reverse_sql_bounds(target_sr_lo, target_sr_hi, mods_list, Some(&filter));
 
@@ -1323,12 +1324,12 @@ fn collect_farm_candidates(
     let mod_stats =
         pp_mods::compute_or_get_mod_stats_batch(conn, &ctx.osu_files_dir, &bm_rows, mods_key, 155);
 
-    let ar_min = wcfg.ar_min;
-    let ar_max = wcfg.ar_max;
-    let cs_min = wcfg.cs_min;
-    let cs_max = wcfg.cs_max;
-    let bpm_min = wcfg.bpm_min.map(|v| v as f64);
-    let bpm_max = wcfg.bpm_max.map(|v| v as f64);
+    let ar_min = fcfg.ar_min;
+    let ar_max = fcfg.ar_max;
+    let cs_min = fcfg.cs_min;
+    let cs_max = fcfg.cs_max;
+    let bpm_min = fcfg.bpm_min.map(|v| v as f64);
+    let bpm_max = fcfg.bpm_max.map(|v| v as f64);
 
     let mut comfortable_pool: Vec<(f64, Value)> = Vec::new();
     let mut chokes_pool: Vec<(f64, Value)> = Vec::new();

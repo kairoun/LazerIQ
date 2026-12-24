@@ -18,7 +18,7 @@ use crate::platform_utils::{self, configure_hidden_command};
 use crate::pp_mods::{
     self, py_round, round1, round2, round3, BeatmapBaseRow, ReverseSqlWorkoutFilter,
 };
-use crate::settings::WorkoutSettings;
+use crate::settings::{FarmSettings, WorkoutSettings};
 use crate::sync::{format_python_isoformat, parse_iso_dt};
 
 /// Deterministic fast PRNG (SplitMix64) used for controlled variety jitter in workouts & farm picks.
@@ -112,9 +112,60 @@ pub fn find_goal_def(goal: &str) -> &'static WorkoutGoalDef {
         .unwrap_or(&WORKOUT_GOALS[0])
 }
 
+pub fn normalize_coach_goal(goal_in: &str) -> String {
+    let raw = goal_in.trim();
+    if WORKOUT_GOALS.iter().any(|g| g.id == raw) {
+        return raw.to_string();
+    }
+    if raw.starts_with('*') && raw.len() > 1 {
+        return raw.to_string();
+    }
+    "auto".to_string()
+}
+
+fn goal_label_for(goal: &str, ctx: &CoachContext) -> String {
+    if goal.starts_with('*') {
+        ctx.localize_skillset(goal)
+    } else {
+        ctx.t(&format!("be.coach.goal_{goal}_label"), &[])
+    }
+}
+
+pub fn list_available_coach_skillsets(conn: &Connection, ctx: &CoachContext) -> Vec<Value> {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT bc.collection_name AS name, COUNT(DISTINCT b.md5) AS cnt
+         FROM beatmap_collections bc
+         JOIN beatmaps b ON b.md5 = bc.md5
+         WHERE b.star_rating > 0.5
+           AND bc.collection_name LIKE '*%'
+           AND LOWER(bc.collection_name) NOT LIKE '*coach/%'
+           AND bc.collection_name NOT LIKE '*low-star%'
+           AND bc.collection_name NOT LIKE '*other/%'
+         GROUP BY bc.collection_name
+         HAVING COUNT(DISTINCT b.md5) >= 3
+         ORDER BY cnt DESC, name ASC",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) else {
+        return Vec::new();
+    };
+    rows.flatten()
+        .map(|(name, cnt)| {
+            let lbl = ctx.localize_skillset(&name);
+            json!({
+                "id": name,
+                "label": lbl,
+                "map_count": cnt,
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct CoachContext {
     pub workout: WorkoutSettings,
+    pub farm: FarmSettings,
     pub osu_files_dir: PathBuf,
     pub realm_path: PathBuf,
     pub realm_bridge_bin: PathBuf,
@@ -1538,7 +1589,7 @@ fn resolve_phase_specs(
     base_sr: f64,
     ctx: &CoachContext,
 ) -> Result<(HashMap<&'static str, PhaseSpec>, String), String> {
-    let def = find_goal_def(goal);
+    let norm_goal = normalize_coach_goal(goal);
     let excluded_cols: HashSet<&str> = ctx
         .workout
         .excluded_collections
@@ -1546,107 +1597,124 @@ fn resolve_phase_specs(
         .map(String::as_str)
         .collect();
 
-    let mut core_cols: Vec<String> = def.core.iter().map(|s| (*s).to_string()).collect();
-    let mut auto_reason = ctx.t(&format!("be.coach.goal_{}_desc", def.id), &[]);
-
-    if def.id == "auto" {
-        let tr = ctx.analytics_i18n();
-        let ov = analytics::get_overview(conn, 30, None, None, &tr)?;
-        let form_all: Vec<&Value> = ov
-            .get("form")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter(|f| {
-                        let col = f.get("collection").and_then(Value::as_str).unwrap_or("");
-                        !excluded_cols.contains(col)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let cold: Vec<String> = form_all
-            .iter()
-            .filter(|f| f.get("status").and_then(Value::as_str) == Some("cold"))
-            .filter_map(|f| f.get("collection").and_then(Value::as_str).map(String::from))
-            .take(2)
-            .collect();
-        let rusty: Vec<String> = ov
-            .get("neglected")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|f| f.get("collection").and_then(Value::as_str))
-                    .filter(|c| !excluded_cols.contains(*c))
-                    .take(1)
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let mut seen = HashSet::new();
-        core_cols = Vec::new();
-        for c in cold.into_iter().chain(rusty) {
-            if seen.insert(c.clone()) {
-                core_cols.push(c);
-            }
-        }
-
-        if !core_cols.is_empty() {
-            let joined = core_cols
-                .iter()
-                .map(|c| ctx.localize_skillset(c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            auto_reason = ctx.t("be.coach.auto_reason", &[("cols", &joined)]);
+    let (warmup_cols, core_cols, push_cols, is_marathon, auto_reason) =
+        if norm_goal.starts_with('*') {
+            let single = vec![norm_goal.clone()];
+            let label = ctx.localize_skillset(&norm_goal);
+            let reason = ctx.t("be.coach.goal_skillset_desc", &[("skillset", &label)]);
+            let marathon = norm_goal.to_lowercase().contains("marathon");
+            (single.clone(), single.clone(), single, marathon, reason)
         } else {
-            let mut sorted_form = form_all;
-            sorted_form.sort_by(|a, b| {
-                let pa = a
-                    .get("recent")
-                    .and_then(|r| r.get("plays"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let pb = b
-                    .get("recent")
-                    .and_then(|r| r.get("plays"))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                pb.cmp(&pa)
-            });
-            let active_cols: Vec<String> = sorted_form
-                .into_iter()
-                .filter_map(|f| f.get("collection").and_then(Value::as_str).map(String::from))
-                .take(3)
-                .collect();
-            if !active_cols.is_empty() {
-                core_cols = active_cols;
-            } else {
-                let defaults: Vec<String> = [
-                    "*jumps/wide & geometric",
-                    "*streams/bursts",
-                    "*skillset/alt",
-                ]
-                .iter()
-                .filter(|c| !excluded_cols.contains(**c))
-                .map(|s| (*s).to_string())
-                .collect();
-                core_cols = if defaults.is_empty() {
-                    vec!["*jumps/wide & geometric".to_string()]
-                } else {
-                    defaults
-                };
-            }
-            let joined = core_cols
-                .iter()
-                .map(|c| ctx.localize_skillset(c))
-                .collect::<Vec<_>>()
-                .join(", ");
-            auto_reason = ctx.t("be.coach.auto_reason_balanced", &[("cols", &joined)]);
-        }
-    }
+            let def = find_goal_def(&norm_goal);
+            let mut core_cols: Vec<String> = def.core.iter().map(|s| (*s).to_string()).collect();
+            let mut auto_reason = ctx.t(&format!("be.coach.goal_{}_desc", def.id), &[]);
 
-    let is_marathon = def.id == "consistency";
+            if def.id == "auto" {
+                let tr = ctx.analytics_i18n();
+                let ov = analytics::get_overview(conn, 30, None, None, &tr)?;
+                let form_all: Vec<&Value> = ov
+                    .get("form")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter(|f| {
+                                let col = f.get("collection").and_then(Value::as_str).unwrap_or("");
+                                !excluded_cols.contains(col)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let cold: Vec<String> = form_all
+                    .iter()
+                    .filter(|f| f.get("status").and_then(Value::as_str) == Some("cold"))
+                    .filter_map(|f| f.get("collection").and_then(Value::as_str).map(String::from))
+                    .take(2)
+                    .collect();
+                let rusty: Vec<String> = ov
+                    .get("neglected")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|f| f.get("collection").and_then(Value::as_str))
+                            .filter(|c| !excluded_cols.contains(*c))
+                            .take(1)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                let mut seen = HashSet::new();
+                core_cols = Vec::new();
+                for c in cold.into_iter().chain(rusty) {
+                    if seen.insert(c.clone()) {
+                        core_cols.push(c);
+                    }
+                }
+
+                if !core_cols.is_empty() {
+                    let joined = core_cols
+                        .iter()
+                        .map(|c| ctx.localize_skillset(c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    auto_reason = ctx.t("be.coach.auto_reason", &[("cols", &joined)]);
+                } else {
+                    let mut sorted_form = form_all;
+                    sorted_form.sort_by(|a, b| {
+                        let pa = a
+                            .get("recent")
+                            .and_then(|r| r.get("plays"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        let pb = b
+                            .get("recent")
+                            .and_then(|r| r.get("plays"))
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        pb.cmp(&pa)
+                    });
+                    let active_cols: Vec<String> = sorted_form
+                        .into_iter()
+                        .filter_map(|f| f.get("collection").and_then(Value::as_str).map(String::from))
+                        .take(3)
+                        .collect();
+                    if !active_cols.is_empty() {
+                        core_cols = active_cols;
+                    } else {
+                        let defaults: Vec<String> = [
+                            "*jumps/wide & geometric",
+                            "*streams/bursts",
+                            "*skillset/alt",
+                        ]
+                        .iter()
+                        .filter(|c| !excluded_cols.contains(**c))
+                        .map(|s| (*s).to_string())
+                        .collect();
+                        core_cols = if defaults.is_empty() {
+                            vec!["*jumps/wide & geometric".to_string()]
+                        } else {
+                            defaults
+                        };
+                    }
+                    let joined = core_cols
+                        .iter()
+                        .map(|c| ctx.localize_skillset(c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    auto_reason = ctx.t("be.coach.auto_reason_balanced", &[("cols", &joined)]);
+                }
+            }
+
+            (
+                def.warmup.iter().map(|s| (*s).to_string()).collect(),
+                core_cols,
+                def.push.iter().map(|s| (*s).to_string()).collect(),
+                def.id == "consistency",
+                auto_reason,
+            )
+        };
+
     let w_lo = (base_sr - 1.25).max(0.8);
     let w_hi = (base_sr - 0.45).max(w_lo + 0.45);
     let c_lo = (base_sr - 0.55).max(0.9);
@@ -1659,7 +1727,7 @@ fn resolve_phase_specs(
         "warmup",
         PhaseSpec {
             title: ctx.t("be.coach.phase_warmup", &[]),
-            collections: def.warmup.iter().map(|s| (*s).to_string()).collect(),
+            collections: warmup_cols,
             sr_lo: w_lo,
             sr_hi: w_hi,
             target_sr: format!("{w_lo:.1}–{w_hi:.1}"),
@@ -1683,7 +1751,7 @@ fn resolve_phase_specs(
         "push",
         PhaseSpec {
             title: ctx.t("be.coach.phase_push", &[]),
-            collections: def.push.iter().map(|s| (*s).to_string()).collect(),
+            collections: push_cols,
             sr_lo: p_lo,
             sr_hi: p_hi,
             target_sr: format!("{p_lo:.1}–{p_hi:.1}"),
@@ -1703,8 +1771,7 @@ pub fn generate_workout(
     mods: &str,
     ctx: &CoachContext,
 ) -> Result<Value, String> {
-    let def = find_goal_def(goal_in);
-    let goal = def.id;
+    let goal = normalize_coach_goal(goal_in);
     let (mods_key, mods_list) = pp_mods::normalize_mods(mods);
     let mut rng = SimpleRng::new(seed);
 
@@ -1725,8 +1792,8 @@ pub fn generate_workout(
         .unwrap_or(4.5);
 
     let base_sr = (raw_sr + ctx.workout.sr_offset).clamp(1.2, 11.5);
-    let (specs, auto_reason) = resolve_phase_specs(conn, goal, base_sr, ctx)?;
-    let fb_profile = load_feedback_profile(conn, goal)?;
+    let (specs, auto_reason) = resolve_phase_specs(conn, &goal, base_sr, ctx)?;
+    let fb_profile = load_feedback_profile(conn, &goal)?;
 
     let fresh_days = ctx.workout.fresh_days;
     let mut recent_md5s: HashSet<String> = HashSet::new();
@@ -1787,7 +1854,7 @@ pub fn generate_workout(
 
     Ok(json!({
         "goal": goal,
-        "goal_label": ctx.t(&format!("be.coach.goal_{goal}_label"), &[]),
+        "goal_label": goal_label_for(&goal, ctx),
         "lang": ctx.lang,
         "mods": mods_key,
         "mods_list": mods_list,
@@ -2484,13 +2551,16 @@ pub fn annotate_workout_progress(
             .unwrap_or("auto")
             .to_string();
         wo_obj.insert("lang".to_string(), json!(active_lang));
-        wo_obj.insert(
-            "goal_label".to_string(),
-            json!(ctx.t(&format!("be.coach.goal_{g}_label"), &[])),
-        );
+        wo_obj.insert("goal_label".to_string(), json!(goal_label_for(&g, ctx)));
         if g == "auto" {
             let (_, reason) = resolve_phase_specs(conn, &g, base_sr, ctx)?;
             wo_obj.insert("reason".to_string(), json!(reason));
+        } else if g.starts_with('*') {
+            let lbl = ctx.localize_skillset(&g);
+            wo_obj.insert(
+                "reason".to_string(),
+                json!(ctx.t("be.coach.goal_skillset_desc", &[("skillset", &lbl)])),
+            );
         } else {
             wo_obj.insert(
                 "reason".to_string(),
@@ -2953,6 +3023,13 @@ pub fn annotate_workout_progress(
         }
     }
 
+    if let Some(wo_obj) = workout.as_object_mut() {
+        wo_obj.insert(
+            "available_skillsets".to_string(),
+            json!(list_available_coach_skillsets(conn, ctx)),
+        );
+    }
+
     Ok(workout)
 }
 
@@ -2973,13 +3050,13 @@ pub fn get_or_create_workout(
     mods: &str,
     ctx: &CoachContext,
 ) -> Result<Value, String> {
-    let goal = find_goal_def(goal_in).id;
+    let goal = normalize_coach_goal(goal_in);
     let (mods_key, _) = pp_mods::normalize_mods(mods);
     let dur = duration_min.clamp(20, 120);
     ensure_active_workouts_table(conn)?;
 
     let today_local = Local::now().format("%Y-%m-%d").to_string();
-    let wkey = workout_storage_key(&today_local, goal, dur, &mods_key);
+    let wkey = workout_storage_key(&today_local, &goal, dur, &mods_key);
 
     if !refresh && seed.is_none() {
         let row: Option<(String, String)> = conn
@@ -3009,7 +3086,7 @@ pub fn get_or_create_workout(
         }
     }
 
-    let workout = generate_workout(conn, goal, dur, seed, &mods_key, ctx)?;
+    let workout = generate_workout(conn, &goal, dur, seed, &mods_key, ctx)?;
     let now_utc = format_python_isoformat(Utc::now().fixed_offset());
     let annotated = annotate_workout_progress(conn, workout, &now_utc, None, ctx)?;
     let total_maps = annotated
@@ -3039,7 +3116,7 @@ pub fn record_workout_feedback(
     mods: &str,
     ctx: &CoachContext,
 ) -> Result<Value, String> {
-    let goal = find_goal_def(goal_in).id;
+    let goal = normalize_coach_goal(goal_in);
     let (mods_key, _) = pp_mods::normalize_mods(mods);
     let dur = duration_min.clamp(20, 120);
     ensure_feedback_table(conn)?;
@@ -3049,7 +3126,7 @@ pub fn record_workout_feedback(
     let existing: Option<i64> = conn
         .query_row(
             "SELECT vote FROM workout_feedback WHERE md5 = ? AND goal = ?",
-            params![md5, goal],
+            params![md5, &goal],
             |r| r.get(0),
         )
         .optional()
@@ -3064,7 +3141,7 @@ pub fn record_workout_feedback(
     if final_vote == 0 {
         conn.execute(
             "DELETE FROM workout_feedback WHERE md5 = ? AND goal = ?",
-            params![md5, goal],
+            params![md5, &goal],
         )
         .map_err(|e| format!("Feedback delete failed: {e}"))?;
     } else {
@@ -3094,7 +3171,7 @@ pub fn record_workout_feedback(
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 md5,
-                goal,
+                &goal,
                 collection,
                 if final_vote > 0 { 1i64 } else { -1i64 },
                 sr,
@@ -3111,7 +3188,7 @@ pub fn record_workout_feedback(
     }
 
     let today_local = Local::now().format("%Y-%m-%d").to_string();
-    let wkey = workout_storage_key(&today_local, goal, dur, &mods_key);
+    let wkey = workout_storage_key(&today_local, &goal, dur, &mods_key);
     let row: Option<String> = conn
         .query_row(
             "SELECT workout_json FROM active_workouts WHERE workout_key = ?",
@@ -3157,7 +3234,7 @@ pub fn record_workout_feedback(
         }
     }
 
-    let workout = get_or_create_workout(conn, goal, dur, false, None, &mods_key, ctx)?;
+    let workout = get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)?;
     Ok(json!({
         "ok": true,
         "vote": final_vote,
@@ -3175,14 +3252,14 @@ pub fn expand_workout_pool(
     mods: &str,
     ctx: &CoachContext,
 ) -> Result<Value, String> {
-    let goal = find_goal_def(goal_in).id;
+    let goal = normalize_coach_goal(goal_in);
     let (mods_key, _) = pp_mods::normalize_mods(mods);
     let dur = duration_min.clamp(20, 120);
     let cnt = count.clamp(1, 6) as usize;
 
-    let workout = get_or_create_workout(conn, goal, dur, false, None, &mods_key, ctx)?;
+    let workout = get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)?;
     let today_local = Local::now().format("%Y-%m-%d").to_string();
-    let wkey = workout_storage_key(&today_local, goal, dur, &mods_key);
+    let wkey = workout_storage_key(&today_local, &goal, dur, &mods_key);
     let row: Option<(String, String)> = conn
         .query_row(
             "SELECT created_at, workout_json FROM active_workouts WHERE workout_key = ?",
@@ -3203,8 +3280,8 @@ pub fn expand_workout_pool(
         .and_then(Value::as_f64)
         .filter(|&v| v > 0.0)
         .unwrap_or(6.0);
-    let (specs, _) = resolve_phase_specs(conn, goal, base_sr, ctx)?;
-    let fb_profile = load_feedback_profile(conn, goal)?;
+    let (specs, _) = resolve_phase_specs(conn, &goal, base_sr, ctx)?;
+    let fb_profile = load_feedback_profile(conn, &goal)?;
 
     let mut used_md5s: HashSet<String> = HashSet::new();
     let mut seen_titles: HashSet<String> = HashSet::new();

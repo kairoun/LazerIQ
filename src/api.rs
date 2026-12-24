@@ -237,6 +237,7 @@ impl AppState {
     pub fn coach_context_for(&self, cfg: &Settings) -> coach_engine::CoachContext {
         coach_engine::CoachContext {
             workout: cfg.workout.clone(),
+            farm: cfg.farm.clone(),
             osu_files_dir: settings::get_osu_files_dir_from(cfg),
             realm_path: settings::get_client_realm_path_from(cfg),
             realm_bridge_bin: self.realm_bridge_bin.clone(),
@@ -874,6 +875,9 @@ async fn api_put_settings(
         || before.workout.fresh_days != updated.workout.fresh_days
         || before.workout.excluded_collections != updated.workout.excluded_collections;
 
+    let farm_filters_changed = before.farm != updated.farm
+        || before.workout.excluded_collections != updated.workout.excluded_collections;
+
     let port_changed = before.service.web_port != updated.service.web_port;
     if port_changed && state.autostart.get_autostart_status().enabled {
         let _ = state
@@ -891,6 +895,7 @@ async fn api_put_settings(
         "language_changed": language_changed,
         "rebuilt_sessions": rebuilt_sessions,
         "workout_filters_changed": workout_filters_changed,
+        "farm_filters_changed": farm_filters_changed,
         "restart_recommended": port_changed || tosu_port_changed,
     }))
 }
@@ -2099,8 +2104,13 @@ async fn api_coach_status(State(state): State<AppState>) -> Json<Value> {
 
 async fn api_coach_goals(State(state): State<AppState>) -> Json<Value> {
     let ctx = state.coach_context();
+    let available_skillsets = state
+        .open_db()
+        .map(|conn| coach_engine::list_available_coach_skillsets(&conn, &ctx))
+        .unwrap_or_default();
     Json(json!({
         "goals": coach_engine::get_workout_goals_list(&ctx),
+        "available_skillsets": available_skillsets,
     }))
 }
 

@@ -12,7 +12,7 @@ use tower::ServiceExt;
 use lazeriq::api::{build_router, AppState};
 use lazeriq::coach_engine::CoachContext;
 use lazeriq::db;
-use lazeriq::settings::WorkoutSettings;
+use lazeriq::settings::{FarmSettings, WorkoutSettings};
 use lazeriq::similar_engine::{
     extract_osu_features, find_similar_beatmaps, parse_beatmap_query_ids, recent_played_beatmaps,
     search_beatmaps, BmRow, SimilarQuery,
@@ -38,6 +38,7 @@ fn make_ctx(tmp: &TempDir) -> CoachContext {
             warn_cs_below: None,
             challenge_mode: "auto".to_string(),
         },
+        farm: FarmSettings::default(),
         osu_files_dir: tmp.path().join("files"),
         realm_path: tmp.path().join("client.realm"),
         realm_bridge_bin: PathBuf::from("/nonexistent"),
