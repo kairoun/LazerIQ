@@ -606,6 +606,102 @@ async fn test_adaptive_calibration_correct_export_and_reset() {
     assert!(!state.calibration_path().exists());
 }
 
+#[test]
+fn test_online_top100_does_not_overwrite_worse_local_score_pp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("top100_match.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+
+    let snap = RealmSnapshot {
+        beatmaps: vec![json!({
+            "md5": "map_top_1",
+            "hash": "",
+            "bgHash": "",
+            "audioHash": "",
+            "onlineId": 7777,
+            "setOnlineId": 777,
+            "status": 1,
+            "artist": "Artist",
+            "title": "Top Map",
+            "diffName": "Extra",
+            "creator": "Mapper",
+            "starRating": 6.8,
+            "bpm": 190.0,
+            "ar": 9.4,
+            "cs": 4.0,
+            "od": 9.0,
+            "hp": 5.0,
+            "sliderMult": 1.6,
+            "lengthMs": 150000.0,
+            "totalObjects": 800,
+            "userTags": [],
+        })],
+        collections: vec![],
+        scores: vec![
+            // Worse local score on the same map (94.2%, 8 misses, 210x combo)
+            json!({
+                "scoreId": "local_worse",
+                "date": "2026-12-20T12:00:00Z",
+                "bmMd5": "map_top_1",
+                "bmHash": "",
+                "bmOnlineId": 7777,
+                "mods": "[]",
+                "acc": 0.942,
+                "pp": null,
+                "rank": 3,
+                "maxCombo": 210,
+                "totalScore": 450000,
+                "stats": "{\"great\":720,\"ok\":65,\"meh\":7,\"miss\":8}",
+                "pausesCount": 0,
+            }),
+        ],
+        stdout: String::new(),
+    };
+
+    let online = lazeriq::sync::OnlineProfileAndTop {
+        profile: None,
+        top100: vec![json!({
+            "id": 999001,
+            "beatmap": { "id": 7777, "checksum": "map_top_1" },
+            "pp": 442.5,
+            "accuracy": 0.9912,
+            "max_combo": 1120,
+            "rank": "S",
+            "mods": [],
+            "statistics": { "great": 790, "ok": 10, "meh": 0, "miss": 0 },
+            "ended_at": "2026-11-10T10:00:00Z",
+        })],
+    };
+
+    sync::apply_realm_snapshot(&conn, &snap, Some(&online), 0, tmp.path(), 35, Some("en")).unwrap();
+
+    // 1. Worse local score must NOT receive Top-100 pp or online_top_rank
+    let (local_pp, local_rank, local_miss): (Option<f64>, Option<i64>, i64) = conn
+        .query_row(
+            "SELECT pp, online_top_rank, nmiss FROM scores WHERE score_id = 'local_worse'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(local_pp, None, "worse local score must not get Top-100 pp");
+    assert_eq!(local_rank, None, "worse local score must not get Top-100 rank");
+    assert_eq!(local_miss, 8);
+
+    // 2. Top-100 score must exist as its own online row with its true stats and pp
+    let (on_pp, on_rank, on_combo, on_miss): (f64, i64, i64, i64) = conn
+        .query_row(
+            "SELECT pp, online_top_rank, max_combo, nmiss FROM scores WHERE score_id = 'online_999001'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(on_pp, 442.5);
+    assert_eq!(on_rank, 1);
+    assert_eq!(on_combo, 1120);
+    assert_eq!(on_miss, 0);
+}
+
 #[tokio::test]
 async fn test_session_segmentation_dotnet_timestamps_and_gameplay_duration() {
     let tmp = tempfile::tempdir().unwrap();

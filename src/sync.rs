@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use regex::Regex;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -772,6 +772,13 @@ pub fn apply_realm_snapshot(
 
         if !online_data.top100.is_empty() {
             let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            // Heal any previously mis-attached Top-100 pp/rank on local scores before re-matching strictly
+            tx.execute(
+                "UPDATE scores SET pp = NULL, online_top_rank = NULL
+                 WHERE source = 'local' AND online_top_rank IS NOT NULL",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute("UPDATE scores SET online_top_rank = NULL", [])
                 .map_err(|e| e.to_string())?;
 
@@ -790,6 +797,19 @@ pub fn apply_realm_snapshot(
                 let pp = round2(val_f64(sc, "pp").unwrap_or(0.0));
                 let acc = val_f64(sc, "accuracy").unwrap_or(0.0) * 100.0;
                 let combo = val_i64(sc, "max_combo").unwrap_or(0);
+                let stats = sc.get("statistics").cloned().unwrap_or_else(|| json!({}));
+                let n300 = val_i64(&stats, "great")
+                    .or_else(|| val_i64(&stats, "count_300"))
+                    .unwrap_or(0);
+                let n100 = val_i64(&stats, "ok")
+                    .or_else(|| val_i64(&stats, "count_100"))
+                    .unwrap_or(0);
+                let n50 = val_i64(&stats, "meh")
+                    .or_else(|| val_i64(&stats, "count_50"))
+                    .unwrap_or(0);
+                let nmiss = val_i64(&stats, "miss")
+                    .or_else(|| val_i64(&stats, "count_miss"))
+                    .unwrap_or(0);
 
                 let mut mod_parts = Vec::new();
                 if let Some(Value::Array(marr)) = sc.get("mods") {
@@ -808,23 +828,44 @@ pub fn apply_realm_snapshot(
                         }
                     }
                 }
-                let mod_str = if mod_parts.is_empty() {
+                let raw_mod_str = if mod_parts.is_empty() {
                     "NM".to_string()
                 } else {
                     mod_parts.join("")
                 };
+                let (norm_online_mods, _) = crate::pp_mods::normalize_mods(&raw_mod_str);
 
-                let existing_sid: Option<String> = tx
-                    .query_row(
-                        "SELECT score_id FROM scores
-                         WHERE md5 = ?
-                         ORDER BY ABS(acc - ?) + ABS(max_combo - ?) * 0.01 ASC
-                         LIMIT 1",
-                        params![md5, acc, combo],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(|e| e.to_string())?;
+                // Match ONLY a local score that genuinely corresponds to the same play
+                // (same md5, same miss count, matching acc/combo within tight tolerance, and same mods).
+                let existing_sid: Option<String> = {
+                    let mut stmt = tx
+                        .prepare(
+                            "SELECT score_id, COALESCE(mods, 'NM')
+                             FROM scores
+                             WHERE source = 'local'
+                               AND md5 = ?
+                               AND ABS(acc - ?) <= 0.15
+                               AND ABS(COALESCE(max_combo, 0) - ?) <= 2
+                               AND COALESCE(nmiss, 0) = ?
+                             ORDER BY ABS(acc - ?) + ABS(COALESCE(max_combo, 0) - ?) * 0.01 ASC",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let rows = stmt
+                        .query_map(params![md5, acc, combo, nmiss, acc, combo], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    let mut matched = None;
+                    for item in rows.flatten() {
+                        let (sid, local_mods) = item;
+                        let (norm_local_mods, _) = crate::pp_mods::normalize_mods(&local_mods);
+                        if norm_local_mods == norm_online_mods {
+                            matched = Some(sid);
+                            break;
+                        }
+                    }
+                    matched
+                };
 
                 if let Some(sid) = existing_sid {
                     tx.execute(
@@ -834,19 +875,6 @@ pub fn apply_realm_snapshot(
                     .map_err(|e| e.to_string())?;
                     online_matched += 1;
                 } else {
-                    let stats = sc.get("statistics").cloned().unwrap_or_else(|| json!({}));
-                    let n300 = val_i64(&stats, "great")
-                        .or_else(|| val_i64(&stats, "count_300"))
-                        .unwrap_or(0);
-                    let n100 = val_i64(&stats, "ok")
-                        .or_else(|| val_i64(&stats, "count_100"))
-                        .unwrap_or(0);
-                    let n50 = val_i64(&stats, "meh")
-                        .or_else(|| val_i64(&stats, "count_50"))
-                        .unwrap_or(0);
-                    let nmiss = val_i64(&stats, "miss")
-                        .or_else(|| val_i64(&stats, "count_miss"))
-                        .unwrap_or(0);
                     let grade = sc
                         .get("rank")
                         .and_then(Value::as_str)
@@ -875,7 +903,7 @@ pub fn apply_realm_snapshot(
                             date_str,
                             md5,
                             bm_id,
-                            mod_str,
+                            norm_online_mods,
                             acc_round4,
                             pp,
                             (idx + 1) as i64,
