@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::i18n;
 
-pub const TAGGER_VERSION: &str = "2";
+pub const TAGGER_VERSION: &str = "3";
 
 #[derive(Debug, Clone)]
 pub struct TaggerMapInput {
@@ -157,6 +157,7 @@ struct OsuGeometrySignals {
     long_streams: usize,
     spaced_stream_notes: usize,
     cutstream_hits: usize,
+    alt_steps: usize,
     jump_count: usize,
     cross_screen_jumps: usize,
     sharp_angles: usize,
@@ -237,25 +238,66 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
         }
 
         if (20.0..=145.0).contains(&dt) {
-            run_len += 1;
-            run_dist_sum += dist;
-            if dist >= 1.9 * radius {
-                run_spaced += 1;
-            }
-            if dist >= 2.2 * radius {
-                run_jumps += 1;
-                if dist >= 280.0 {
-                    run_cross += 1;
+            // Slider-originated fast transitions (e.g. 1/4 alt sliders at 110–145ms) are alt/slidertech,
+            // NOT circle streams or bursts.
+            if prev_is_sl {
+                if run_len > 0 {
+                    let avg_dist = run_dist_sum / (run_len as f64);
+                    let jump_like_frac = (run_jump_like as f64) / (run_len as f64);
+                    let is_alt_jumps = jump_like_frac >= 0.45
+                        && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
+                    if is_alt_jumps {
+                        sig.alt_steps += run_len;
+                        sig.jump_count += run_jumps;
+                        sig.cross_screen_jumps += run_cross;
+                        sig.sharp_angles += run_sharp;
+                    } else if run_len >= 8 {
+                        sig.stream_notes += run_len + 1;
+                        sig.spaced_stream_notes += run_spaced;
+                        sig.cutstream_hits += run_jump_like;
+                        if run_len >= 16 {
+                            sig.long_streams += 1;
+                        }
+                    } else if run_len >= 3 {
+                        if avg_dist <= 2.3 * radius {
+                            sig.burst_notes += run_len + 1;
+                        } else {
+                            sig.alt_steps += run_len;
+                        }
+                    }
+                    run_len = 0;
+                    run_spaced = 0;
+                    run_jump_like = 0;
+                    run_jumps = 0;
+                    run_cross = 0;
+                    run_sharp = 0;
+                    run_flow = 0;
+                    run_dist_sum = 0.0;
                 }
-            }
-            if dist >= 3.2 * radius {
-                run_jump_like += 1;
-            }
-            if let Some(ca) = step_cos_a {
-                if ca < -0.55 {
-                    run_sharp += 1;
-                } else if ca > 0.25 {
-                    run_flow += 1;
+                if dt >= 85.0 && dist >= 1.6 * radius {
+                    sig.alt_steps += 1;
+                }
+            } else {
+                run_len += 1;
+                run_dist_sum += dist;
+                if dist >= 1.9 * radius {
+                    run_spaced += 1;
+                }
+                if dist >= 2.2 * radius {
+                    run_jumps += 1;
+                    if dist >= 280.0 {
+                        run_cross += 1;
+                    }
+                }
+                if dist >= 3.2 * radius {
+                    run_jump_like += 1;
+                }
+                if let Some(ca) = step_cos_a {
+                    if ca < -0.50 {
+                        run_sharp += 1;
+                    } else if ca > 0.25 {
+                        run_flow += 1;
+                    }
                 }
             }
             prev_vec = if dist > 20.0 { Some((dx, dy)) } else { None };
@@ -266,6 +308,7 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
                 let is_alt_jumps =
                     jump_like_frac >= 0.45 && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
                 if is_alt_jumps {
+                    sig.alt_steps += run_len;
                     sig.jump_count += run_jumps;
                     sig.cross_screen_jumps += run_cross;
                     sig.sharp_angles += run_sharp;
@@ -277,7 +320,11 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
                         sig.long_streams += 1;
                     }
                 } else if run_len >= 3 {
-                    sig.burst_notes += run_len + 1;
+                    if avg_dist <= 2.3 * radius {
+                        sig.burst_notes += run_len + 1;
+                    } else {
+                        sig.alt_steps += run_len;
+                    }
                 }
                 run_len = 0;
                 run_spaced = 0;
@@ -313,6 +360,7 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
         let is_alt_jumps =
             jump_like_frac >= 0.45 && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
         if is_alt_jumps {
+            sig.alt_steps += run_len;
             sig.jump_count += run_jumps;
             sig.cross_screen_jumps += run_cross;
             sig.sharp_angles += run_sharp;
@@ -324,7 +372,11 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
                 sig.long_streams += 1;
             }
         } else if run_len >= 3 {
-            sig.burst_notes += run_len + 1;
+            if avg_dist <= 2.3 * radius {
+                sig.burst_notes += run_len + 1;
+            } else {
+                sig.alt_steps += run_len;
+            }
         }
     }
 
@@ -377,64 +429,84 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
 
     let stream_ratio = sig.stream_notes as f64 / n;
     let burst_ratio = sig.burst_notes as f64 / n;
+    let alt_ratio = sig.alt_steps as f64 / n;
     let jump_ratio = sig.jump_count as f64 / n;
     let slider_ratio = sig.slider_count as f64 / n;
 
-    // Streams family
-    if stream_ratio >= 0.14 || sig.stream_notes >= 90 {
-        tags.insert("*streams/flow aim");
-        let spaced_thresh = 24usize.max((sig.stream_notes as f64 * 0.22) as usize);
-        if sig.spaced_stream_notes >= spaced_thresh {
-            tags.insert("*streams/spaced streams");
-        }
-        if sig.long_streams >= 3 || sig.stream_notes >= 240 {
-            tags.insert("*streams/stamina");
-        }
-        if input.bpm >= 200.0 {
-            tags.insert("*streams/speed");
-        }
-        if sig.cutstream_hits >= 14 {
-            tags.insert("*streams/cutstreams");
-        }
-    } else if burst_ratio >= 0.15 || sig.burst_notes >= 45 {
-        tags.insert("*streams/bursts");
-    }
+    let is_alt_dominant = (alt_ratio >= 0.16 && stream_ratio < 0.16)
+        || (input.bpm >= 210.0
+            && (jump_ratio >= 0.12 || slider_ratio >= 0.38)
+            && stream_ratio < 0.14);
 
-    let is_stream_dominant =
-        (stream_ratio >= 0.22 || sig.stream_notes >= 160) && sig.stream_notes >= sig.jump_count;
-
-    // Jumps family (suppressed on clearly stream-dominant maps so stream maps don't pollute jumps)
-    if !is_stream_dominant
-        && (jump_ratio >= 0.20 || (sig.jump_count >= 75 && sig.jump_count > sig.stream_notes))
-    {
-        if sig.cross_screen_jumps >= 18 {
-            tags.insert("*jumps/cross-screen");
-        }
-        let sharp_thresh = 16usize.max((sig.jump_count as f64 * 0.25) as usize);
-        if sig.sharp_angles >= sharp_thresh {
-            tags.insert("*jumps/sharp");
-        } else if jump_ratio >= 0.24 {
-            tags.insert("*jumps/wide & geometric");
-        } else {
-            tags.insert("*jumps/linear");
-        }
-        if dur_min >= 2.8 && sig.jump_count >= 160 {
-            tags.insert("*jumps/stamina");
-        }
-    }
-
-    // Tech & Alt family
-    if slider_ratio >= 0.42 {
-        tags.insert("*tech/slider tech");
-    }
-    if (0.08..=0.28).contains(&burst_ratio) && slider_ratio >= 0.30 {
-        tags.insert("*tech/finger control");
-    }
-    if input.bpm >= 210.0 && jump_ratio >= 0.12 && stream_ratio < 0.14 {
+    if is_alt_dominant {
         tags.insert("*skillset/alt");
-    }
-    if slider_ratio >= 0.32 && sig.sharp_angles >= 12 {
-        tags.insert("*tech/aim control");
+        if slider_ratio >= 0.38 {
+            tags.insert("*tech/aim control");
+            if slider_ratio >= 0.46 {
+                tags.insert("*tech/slider tech");
+            }
+        } else if jump_ratio >= 0.30 {
+            let sharp_thresh = 16usize.max((sig.jump_count as f64 * 0.25) as usize);
+            if sig.sharp_angles >= sharp_thresh {
+                tags.insert("*jumps/sharp");
+            } else {
+                tags.insert("*jumps/wide & geometric");
+            }
+        }
+    } else {
+        // Streams family
+        if stream_ratio >= 0.14 || sig.stream_notes >= 90 {
+            tags.insert("*streams/flow aim");
+            let spaced_thresh = 24usize.max((sig.stream_notes as f64 * 0.22) as usize);
+            if sig.spaced_stream_notes >= spaced_thresh {
+                tags.insert("*streams/spaced streams");
+            }
+            if sig.long_streams >= 3 || sig.stream_notes >= 240 {
+                tags.insert("*streams/stamina");
+            }
+            if input.bpm >= 200.0 {
+                tags.insert("*streams/speed");
+            }
+            if sig.cutstream_hits >= 14 {
+                tags.insert("*streams/cutstreams");
+            }
+        } else if burst_ratio >= 0.15 || sig.burst_notes >= 50 {
+            tags.insert("*streams/bursts");
+        }
+
+        let is_stream_dominant =
+            (stream_ratio >= 0.22 || sig.stream_notes >= 160) && sig.stream_notes >= sig.jump_count;
+
+        // Jumps family (suppressed on clearly stream-dominant maps so stream maps don't pollute jumps)
+        if !is_stream_dominant
+            && (jump_ratio >= 0.20 || (sig.jump_count >= 75 && sig.jump_count > sig.stream_notes))
+        {
+            if sig.cross_screen_jumps >= 18 {
+                tags.insert("*jumps/cross-screen");
+            }
+            let sharp_thresh = 16usize.max((sig.jump_count as f64 * 0.25) as usize);
+            if sig.sharp_angles >= sharp_thresh {
+                tags.insert("*jumps/sharp");
+            } else if jump_ratio >= 0.24 {
+                tags.insert("*jumps/wide & geometric");
+            } else {
+                tags.insert("*jumps/linear");
+            }
+            if dur_min >= 2.8 && sig.jump_count >= 160 {
+                tags.insert("*jumps/stamina");
+            }
+        }
+
+        // Tech family
+        if slider_ratio >= 0.44 {
+            tags.insert("*tech/slider tech");
+        }
+        if (0.08..=0.28).contains(&burst_ratio) && slider_ratio >= 0.32 {
+            tags.insert("*tech/finger control");
+        }
+        if slider_ratio >= 0.34 && sig.sharp_angles >= 16 && !is_stream_dominant {
+            tags.insert("*tech/aim control");
+        }
     }
 
     // Ensure every std map gets at least 1 sensible tag

@@ -413,6 +413,51 @@ fn test_tagger_v2_community_tags_and_stream_dominance() {
         !geom_tags.iter().any(|t| t.starts_with("*jumps/")),
         "stream-dominant map must not get jump tags: {geom_tags:?}"
     );
+
+    // 3. Half-BPM alt+slider map (136 BPM, 1/4 = 110ms sliders & spaced circles, like Haze Haseru Haterumade [Spiral])
+    let h_alt = "aabbccddeeff00112233445566778899";
+    let p_alt = files_dir.join(&h_alt[..1]).join(&h_alt[..2]).join(h_alt);
+    std::fs::create_dir_all(p_alt.parent().unwrap()).unwrap();
+    let mut alt_lines = vec![
+        "osu file format v14".to_string(),
+        "[HitObjects]".to_string(),
+    ];
+    let mut ta = 1000.0_f64;
+    let pts = [(100, 90), (260, 260), (410, 110), (200, 290)];
+    for i in 0..240 {
+        let (x, y) = pts[i % pts.len()];
+        let is_slider = i % 2 == 0;
+        if is_slider {
+            alt_lines.push(format!("{x},{y},{},2,0,L|{}:{},1,80", ta.round() as i64, x + 40, y + 20));
+        } else {
+            alt_lines.push(format!("{x},{y},{},1,0,0:0:0:0:", ta.round() as i64));
+        }
+        ta += 110.0; // 1/4 at 136 BPM = 272 BPM 1/2 alt
+    }
+    std::fs::write(&p_alt, alt_lines.join("\n")).unwrap();
+
+    let alt_tags = skillset_tagger::classify_single_map(
+        &skillset_tagger::TaggerMapInput {
+            md5: "haze_alt".to_string(),
+            bm_hash: h_alt.to_string(),
+            sr: 6.15,
+            bpm: 136.0,
+            ar: 9.4,
+            cs: 4.0,
+            length_ms: 237_000.0,
+            total_objects: 240,
+            user_tags_json: String::new(),
+        },
+        &files_dir,
+    );
+    assert!(
+        alt_tags.contains(&"*skillset/alt".to_string()),
+        "half-BPM alt+slider map must get *skillset/alt, got {alt_tags:?}"
+    );
+    assert!(
+        !alt_tags.contains(&"*streams/bursts".to_string()),
+        "half-BPM alt+slider map must NOT get *streams/bursts, got {alt_tags:?}"
+    );
 }
 
 #[tokio::test]
