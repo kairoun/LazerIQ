@@ -3258,7 +3258,7 @@ function renderSimilarSeed(seed, hl) {
         </div>
 
         <div class="sim-seed-bottom">
-          <div class="sim-style-pills">${styleTags}${colTags}</div>
+          <div class="sim-style-pills">${colTags || styleTags}</div>
           <div class="mod-picker-row sim-seed-mods" id="similarSeedModPicker"></div>
         </div>
       </div>
