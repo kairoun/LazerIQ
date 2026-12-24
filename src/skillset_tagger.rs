@@ -76,6 +76,13 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
 
     let radius = (54.4 - 4.48 * cs).max(12.0);
     let mut run_len = 0usize;
+    let mut run_spaced = 0usize;
+    let mut run_jump_like = 0usize;
+    let mut run_jumps = 0usize;
+    let mut run_cross = 0usize;
+    let mut run_sharp = 0usize;
+    let mut run_flow = 0usize;
+    let mut run_dist_sum = 0.0_f64;
     let mut prev_vec: Option<(f64, f64)> = None;
 
     for i in 1..sig.obj_count {
@@ -89,39 +96,77 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
         let dy = y1 - y0;
         let dist = dx.hypot(dy);
 
+        let mut step_cos_a: Option<f64> = None;
+        if let Some((pvx, pvy)) = prev_vec {
+            if dist > 20.0 {
+                let plen = pvx.hypot(pvy);
+                if plen > 20.0 {
+                    step_cos_a = Some(((dx * pvx + dy * pvy) / (dist * plen)).clamp(-1.0, 1.0));
+                }
+            }
+        }
+
         if (20.0..=145.0).contains(&dt) {
             run_len += 1;
+            run_dist_sum += dist;
             if dist >= 1.9 * radius {
-                sig.spaced_stream_notes += 1;
+                run_spaced += 1;
+            }
+            if dist >= 2.2 * radius {
+                run_jumps += 1;
+                if dist >= 280.0 {
+                    run_cross += 1;
+                }
             }
             if dist >= 3.2 * radius {
-                sig.cutstream_hits += 1;
+                run_jump_like += 1;
             }
-        } else {
-            if run_len >= 8 {
-                sig.stream_notes += run_len + 1;
-                if run_len >= 16 {
-                    sig.long_streams += 1;
+            if let Some(ca) = step_cos_a {
+                if ca < -0.55 {
+                    run_sharp += 1;
+                } else if ca > 0.25 {
+                    run_flow += 1;
                 }
-            } else if run_len >= 3 {
-                sig.burst_notes += run_len + 1;
             }
-            run_len = 0;
+            prev_vec = if dist > 20.0 { Some((dx, dy)) } else { None };
+        } else {
+            if run_len > 0 {
+                let avg_dist = run_dist_sum / (run_len as f64);
+                let jump_like_frac = (run_jump_like as f64) / (run_len as f64);
+                let is_alt_jumps =
+                    jump_like_frac >= 0.45 && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
+                if is_alt_jumps {
+                    sig.jump_count += run_jumps;
+                    sig.cross_screen_jumps += run_cross;
+                    sig.sharp_angles += run_sharp;
+                } else if run_len >= 8 {
+                    sig.stream_notes += run_len + 1;
+                    sig.spaced_stream_notes += run_spaced;
+                    sig.cutstream_hits += run_jump_like;
+                    if run_len >= 16 {
+                        sig.long_streams += 1;
+                    }
+                } else if run_len >= 3 {
+                    sig.burst_notes += run_len + 1;
+                }
+                run_len = 0;
+                run_spaced = 0;
+                run_jump_like = 0;
+                run_jumps = 0;
+                run_cross = 0;
+                run_sharp = 0;
+                run_flow = 0;
+                run_dist_sum = 0.0;
+            }
 
             if (110.0..=420.0).contains(&dt) && dist >= 2.2 * radius {
                 sig.jump_count += 1;
                 if dist >= 280.0 {
                     sig.cross_screen_jumps += 1;
                 }
-                if let Some((pvx, pvy)) = prev_vec {
-                    if dist > 20.0 {
-                        let plen = pvx.hypot(pvy);
-                        if plen > 20.0 {
-                            let cos_a = ((dx * pvx + dy * pvy) / (dist * plen)).clamp(-1.0, 1.0);
-                            if cos_a < -0.55 {
-                                sig.sharp_angles += 1;
-                            }
-                        }
+                if let Some(cos_a) = step_cos_a {
+                    if cos_a < -0.55 {
+                        sig.sharp_angles += 1;
                     }
                 }
                 prev_vec = Some((dx, dy));
@@ -131,13 +176,25 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
         }
     }
 
-    if run_len >= 8 {
-        sig.stream_notes += run_len + 1;
-        if run_len >= 16 {
-            sig.long_streams += 1;
+    if run_len > 0 {
+        let avg_dist = run_dist_sum / (run_len as f64);
+        let jump_like_frac = (run_jump_like as f64) / (run_len as f64);
+        let is_alt_jumps =
+            jump_like_frac >= 0.45 && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
+        if is_alt_jumps {
+            sig.jump_count += run_jumps;
+            sig.cross_screen_jumps += run_cross;
+            sig.sharp_angles += run_sharp;
+        } else if run_len >= 8 {
+            sig.stream_notes += run_len + 1;
+            sig.spaced_stream_notes += run_spaced;
+            sig.cutstream_hits += run_jump_like;
+            if run_len >= 16 {
+                sig.long_streams += 1;
+            }
+        } else if run_len >= 3 {
+            sig.burst_notes += run_len + 1;
         }
-    } else if run_len >= 3 {
-        sig.burst_notes += run_len + 1;
     }
 
     Some(sig)

@@ -422,3 +422,129 @@ async fn test_similar_http_endpoints() {
     assert_eq!(v3["items"][0]["md5"], "m2");
     assert!(v3["items"][0]["similarity_pct"].as_i64().unwrap() > 0);
 }
+
+#[test]
+fn test_triplet_alt_jumps_not_mislabeled_spaced_streams_and_nm_sr_preserved() {
+    let tmp = TempDir::new().unwrap();
+    let files_dir = tmp.path().join("files");
+
+    // 154 BPM map with 1/3-beat sharp wide jumps (like Peach Pit and Cyanide [Taste of Love])
+    let beat = 60_000.0 / 154.0;
+    let step = beat / 3.0; // ~129.9 ms
+    let mut lines = vec![
+        "osu file format v14".to_string(),
+        "[Difficulty]".to_string(),
+        "CircleSize:4".to_string(),
+        "OverallDifficulty:9.6".to_string(),
+        "ApproachRate:9.6".to_string(),
+        "HPDrainRate:5.5".to_string(),
+        "SliderMultiplier:2.4".to_string(),
+        "SliderTickRate:1".to_string(),
+        "[TimingPoints]".to_string(),
+        format!("0,{beat:.4},4,2,1,50,1,0"),
+        "[HitObjects]".to_string(),
+    ];
+    let pts = [(80, 70), (420, 310), (100, 300), (410, 80)];
+    let mut t = 1000.0_f64;
+    for i in 0..180 {
+        let (x, y) = pts[i % pts.len()];
+        lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+        t += step;
+    }
+    let osu_txt = lines.join("\n");
+    let h = "fa8e17425cecc2fffe7d6f15beb34a0008f2427eb8ccce8b72f268d7023cbb98";
+    let p = files_dir.join(&h[..1]).join(&h[..2]).join(h);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, &osu_txt).unwrap();
+
+    let bm = BmRow {
+        md5: "peach_md5".to_string(),
+        hash: h.to_string(),
+        online_id: 5405913,
+        set_online_id: 2468654,
+        artist: "Mili".to_string(),
+        title: "Peach Pit and Cyanide".to_string(),
+        diff_name: "Taste of Love".to_string(),
+        creator: "vetoed".to_string(),
+        star_rating: 7.1723,
+        bpm: 154.0,
+        ar: 9.6,
+        cs: 4.0,
+        od: 9.6,
+        hp: 5.5,
+        slider_mult: 2.4,
+        length_ms: 185_454.0,
+        total_objects: 180,
+        status: 1,
+    };
+
+    let feat = extract_osu_features(&p, &bm);
+    assert!(
+        feat.stream_ratio < 0.05 && feat.spaced_stream_ratio < 0.02,
+        "1/3 alt jumps must not be classified as streams: stream={} spaced={}",
+        feat.stream_ratio,
+        feat.spaced_stream_ratio
+    );
+    assert!(
+        feat.jump_ratio >= 0.50,
+        "1/3 alt jumps should count as jumps: jump_ratio={}",
+        feat.jump_ratio
+    );
+
+    // Also verify skillset_tagger does not assign *streams/spaced streams
+    let tags = lazeriq::skillset_tagger::classify_single_map(
+        &lazeriq::skillset_tagger::TaggerMapInput {
+            md5: bm.md5.clone(),
+            bm_hash: bm.hash.clone(),
+            sr: bm.star_rating,
+            bpm: bm.bpm,
+            ar: bm.ar,
+            cs: bm.cs,
+            length_ms: bm.length_ms,
+            total_objects: bm.total_objects,
+        },
+        &files_dir,
+    );
+    assert!(
+        !tags.iter().any(|t| t.contains("spaced streams") || t.contains("flow aim")),
+        "skillset_tagger misclassified 1/3 alt jumps as streams: {tags:?}"
+    );
+
+    // Verify NM seed card preserves exact osu!lazer SR (7.17) and has no spaced-streams style tag
+    let db_path = tmp.path().join("sim_peach.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO beatmaps (md5, hash, online_id, set_online_id, artist, title, diff_name, creator,
+            star_rating, bpm, ar, cs, od, hp, slider_mult, length_ms, total_objects, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 1)",
+        rusqlite::params![
+            bm.md5, bm.hash, bm.online_id, bm.set_online_id, bm.artist, bm.title, bm.diff_name,
+            bm.creator, bm.star_rating, bm.bpm, bm.ar, bm.cs, bm.od, bm.hp, bm.slider_mult,
+            bm.length_ms, bm.total_objects
+        ],
+    )
+    .unwrap();
+
+    let ctx = make_ctx(&tmp);
+    let res = find_similar_beatmaps(
+        &conn,
+        &SimilarQuery {
+            md5: bm.md5.clone(),
+            ..Default::default()
+        },
+        &ctx,
+    )
+    .unwrap();
+    assert_eq!(res["seed"]["star_rating"].as_f64().unwrap(), 7.17);
+    let style_tags: Vec<String> = res["seed"]["style_tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    assert!(
+        !style_tags.iter().any(|t| t.to_lowercase().contains("stream")),
+        "unexpected stream tag on 1/3 alt jump seed: {style_tags:?}"
+    );
+}

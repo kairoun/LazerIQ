@@ -18,7 +18,7 @@ use crate::pp_mods::{
     round3, BeatmapBaseRow, ModStats,
 };
 
-pub const FEATURE_SCHEMA_VER: i64 = 1;
+pub const FEATURE_SCHEMA_VER: i64 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BeatmapFeatures {
@@ -270,8 +270,13 @@ fn compute_rosu_mod_and_profile(
         round1(res.pp())
     };
 
+    let sr_val = if mods_list.is_empty() && bm.star_rating > 0.0 {
+        round3(bm.star_rating)
+    } else {
+        round3(diff.stars())
+    };
     let stats = ModStats {
-        sr: round3(diff.stars()),
+        sr: sr_val,
         ar: round2(adj.ar),
         cs: round2(f64::from(adj.cs)),
         od: round2(adj.od),
@@ -473,6 +478,13 @@ pub fn extract_osu_features(osu_path: &Path, bm: &BmRow) -> BeatmapFeatures {
     let mut cutstream_hits = 0usize;
     let mut max_stream_len = 0usize;
     let mut run_len = 0usize;
+    let mut run_spaced = 0usize;
+    let mut run_jump_like = 0usize;
+    let mut run_sharp = 0usize;
+    let mut run_flow = 0usize;
+    let mut run_dist_sum = 0.0_f64;
+    let mut run_jump_dists: Vec<f64> = Vec::new();
+    let mut run_cross = 0usize;
 
     let mut jump_count = 0usize;
     let mut cross_screen_jumps = 0usize;
@@ -565,11 +577,13 @@ pub fn extract_osu_features(osu_path: &Path, bm: &BmRow) -> BeatmapFeatures {
         }
 
         // Angle analysis for non-overlapping consecutive moves within active rhythm
+        let mut step_cos_a: Option<f64> = None;
         if dt <= beat_len * 1.15 && dist > 18.0 {
             if let Some((pvx, pvy)) = prev_vec {
                 let plen = pvx.hypot(pvy);
                 if plen > 18.0 {
                     let cos_a = ((dx * pvx + dy * pvy) / (dist * plen)).clamp(-1.0, 1.0);
+                    step_cos_a = Some(cos_a);
                     angle_total += 1;
                     if cos_a < -0.50 {
                         sharp_angles += 1;
@@ -583,27 +597,61 @@ pub fn extract_osu_features(osu_path: &Path, bm: &BmRow) -> BeatmapFeatures {
             prev_vec = None;
         }
 
-        // Beat-relative stream / burst detection (1/4 or 1/3 dense tapping, capped to plausible ms range)
+        // Beat-relative stream / burst detection (1/4 or 1/3 dense tapping, capped to plausible ms range).
+        // Distinguish real streams/bursts from 1/3-beat or half-BPM alt-jump chains using per-run geometry.
         let is_fast_tap = (0.14..=0.34).contains(&beats) && (20.0..=185.0).contains(&dt);
         if is_fast_tap {
             run_len += 1;
+            run_dist_sum += dist;
             if dist >= 1.85 * radius {
-                spaced_stream_notes += 1;
+                run_spaced += 1;
             }
             if dist >= 3.1 * radius {
-                cutstream_hits += 1;
+                run_jump_like += 1;
+            }
+            if dist >= 1.9 * radius {
+                run_jump_dists.push(dist);
+                if dist >= 270.0 {
+                    run_cross += 1;
+                }
+            }
+            if let Some(ca) = step_cos_a {
+                if ca < -0.35 {
+                    run_sharp += 1;
+                } else if ca > 0.25 {
+                    run_flow += 1;
+                }
             }
         } else {
-            if run_len >= 7 {
-                let run_notes = run_len + 1;
-                stream_notes += run_notes;
-                if run_notes > max_stream_len {
-                    max_stream_len = run_notes;
+            if run_len > 0 {
+                let avg_dist = run_dist_sum / (run_len as f64);
+                let jump_like_frac = (run_jump_like as f64) / (run_len as f64);
+                let is_alt_jumps = jump_like_frac >= 0.45
+                    && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
+                if is_alt_jumps {
+                    jump_count += run_jump_dists.len();
+                    cross_screen_jumps += run_cross;
+                    jump_dists.extend(run_jump_dists.iter().copied());
+                } else if run_len >= 7 {
+                    let run_notes = run_len + 1;
+                    stream_notes += run_notes;
+                    spaced_stream_notes += run_spaced;
+                    cutstream_hits += run_jump_like;
+                    if run_notes > max_stream_len {
+                        max_stream_len = run_notes;
+                    }
+                } else if run_len >= 2 {
+                    burst_notes += run_len + 1;
                 }
-            } else if run_len >= 2 {
-                burst_notes += run_len + 1;
+                run_len = 0;
+                run_spaced = 0;
+                run_jump_like = 0;
+                run_sharp = 0;
+                run_flow = 0;
+                run_dist_sum = 0.0;
+                run_jump_dists.clear();
+                run_cross = 0;
             }
-            run_len = 0;
 
             // Beat-relative jump detection (1/2 beat or 3/4 beat with clear spacing)
             if (0.36..=0.85).contains(&beats) && dist >= 1.9 * radius {
@@ -616,14 +664,26 @@ pub fn extract_osu_features(osu_path: &Path, bm: &BmRow) -> BeatmapFeatures {
         }
     }
 
-    if run_len >= 7 {
-        let run_notes = run_len + 1;
-        stream_notes += run_notes;
-        if run_notes > max_stream_len {
-            max_stream_len = run_notes;
+    if run_len > 0 {
+        let avg_dist = run_dist_sum / (run_len as f64);
+        let jump_like_frac = (run_jump_like as f64) / (run_len as f64);
+        let is_alt_jumps =
+            jump_like_frac >= 0.45 && (run_flow < run_sharp || avg_dist >= 2.8 * radius);
+        if is_alt_jumps {
+            jump_count += run_jump_dists.len();
+            cross_screen_jumps += run_cross;
+            jump_dists.extend(run_jump_dists.iter().copied());
+        } else if run_len >= 7 {
+            let run_notes = run_len + 1;
+            stream_notes += run_notes;
+            spaced_stream_notes += run_spaced;
+            cutstream_hits += run_jump_like;
+            if run_notes > max_stream_len {
+                max_stream_len = run_notes;
+            }
+        } else if run_len >= 2 {
+            burst_notes += run_len + 1;
         }
-    } else if run_len >= 2 {
-        burst_notes += run_len + 1;
     }
 
     jump_dists.sort_by(|a, b| a.total_cmp(b));
@@ -1620,8 +1680,12 @@ pub fn find_similar_beatmaps(
         }
     };
 
-    let seed_rosu_override = osu_path_for_hash(&ctx.osu_files_dir, &seed_bm.hash)
-        .and_then(|p| compute_rosu_mod_and_profile(&p, &seed_bm, &seed_mods_list));
+    let seed_rosu_override = if !seed_mods_list.is_empty() {
+        osu_path_for_hash(&ctx.osu_files_dir, &seed_bm.hash)
+            .and_then(|p| compute_rosu_mod_and_profile(&p, &seed_bm, &seed_mods_list))
+    } else {
+        None
+    };
     let seed_mod_cached = if seed_rosu_override.is_none() && seed_mods_key != "NM" {
         pp_mods::compute_or_get_mod_stats_batch(
             conn,
