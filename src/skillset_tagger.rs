@@ -1,14 +1,170 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use chrono::Utc;
 use rayon::prelude::*;
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::i18n;
+use crate::settings;
 
 pub const TAGGER_VERSION: &str = "3";
+pub const CALIBRATION_SCHEMA_VERSION: u32 = 1;
+
+pub const CANONICAL_SKILLSETS: &[&str] = &[
+    "*streams/flow aim",
+    "*streams/spaced streams",
+    "*streams/stamina",
+    "*streams/speed",
+    "*streams/cutstreams",
+    "*streams/bursts",
+    "*jumps/cross-screen",
+    "*jumps/sharp",
+    "*jumps/wide & geometric",
+    "*jumps/linear",
+    "*jumps/stamina",
+    "*skillset/alt",
+    "*tech/slider tech",
+    "*tech/finger control",
+    "*tech/aim control",
+    "*skillset/reading",
+    "*precision/high cs",
+    "*consistency/marathon",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaggerFeatures {
+    pub stream_ratio: f64,
+    pub burst_ratio: f64,
+    pub spaced_stream_ratio: f64,
+    pub long_stream_norm: f64,
+    pub cutstream_norm: f64,
+    pub alt_ratio: f64,
+    pub jump_ratio: f64,
+    pub cross_jump_norm: f64,
+    pub sharp_ratio: f64,
+    pub slider_ratio: f64,
+    pub bpm_norm: f64,
+}
+
+impl TaggerFeatures {
+    fn from_signals(sig: &OsuGeometrySignals, input: &TaggerMapInput) -> Self {
+        let n = if sig.obj_count > 0 {
+            sig.obj_count as f64
+        } else if input.total_objects > 0 {
+            input.total_objects as f64
+        } else {
+            1.0
+        }
+        .max(1.0);
+        let r4 = |v: f64| (v * 10000.0).round() / 10000.0;
+        let jump_denom = (sig.jump_count as f64).max(1.0);
+        Self {
+            stream_ratio: r4((sig.stream_notes as f64 / n).clamp(0.0, 1.0)),
+            burst_ratio: r4((sig.burst_notes as f64 / n).clamp(0.0, 1.0)),
+            spaced_stream_ratio: r4((sig.spaced_stream_notes as f64 / n).clamp(0.0, 1.0)),
+            long_stream_norm: r4((sig.long_streams as f64 / 5.0).clamp(0.0, 1.0)),
+            cutstream_norm: r4((sig.cutstream_hits as f64 / 25.0).clamp(0.0, 1.0)),
+            alt_ratio: r4((sig.alt_steps as f64 / n).clamp(0.0, 1.0)),
+            jump_ratio: r4((sig.jump_count as f64 / n).clamp(0.0, 1.0)),
+            cross_jump_norm: r4((sig.cross_screen_jumps as f64 / 35.0).clamp(0.0, 1.0)),
+            sharp_ratio: r4((sig.sharp_angles as f64 / jump_denom).clamp(0.0, 1.0)),
+            slider_ratio: r4((sig.slider_count as f64 / n).clamp(0.0, 1.0)),
+            bpm_norm: r4(((input.bpm - 120.0) / 140.0).clamp(0.0, 1.0)),
+        }
+    }
+
+    fn weighted_dist_sq(&self, other: &Self) -> f64 {
+        let terms = [
+            (self.stream_ratio - other.stream_ratio, 2.2),
+            (self.burst_ratio - other.burst_ratio, 1.4),
+            (self.spaced_stream_ratio - other.spaced_stream_ratio, 1.5),
+            (self.long_stream_norm - other.long_stream_norm, 0.8),
+            (self.cutstream_norm - other.cutstream_norm, 0.8),
+            (self.alt_ratio - other.alt_ratio, 2.2),
+            (self.jump_ratio - other.jump_ratio, 2.0),
+            (self.cross_jump_norm - other.cross_jump_norm, 1.0),
+            (self.sharp_ratio - other.sharp_ratio, 1.2),
+            (self.slider_ratio - other.slider_ratio, 1.8),
+            (self.bpm_norm - other.bpm_norm, 1.0),
+        ];
+        let w_sum: f64 = terms.iter().map(|(_, w)| *w).sum();
+        let num: f64 = terms.iter().map(|(d, w)| d * d * w).sum();
+        num / w_sum
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CalibrationCorrection {
+    pub md5: String,
+    pub online_id: i64,
+    pub set_online_id: i64,
+    pub artist: String,
+    pub title: String,
+    pub diff_name: String,
+    pub creator: String,
+    pub star_rating: f64,
+    pub bpm: f64,
+    pub ar: f64,
+    pub cs: f64,
+    pub length_sec: i64,
+    pub total_objects: i64,
+    pub previous_tags: Vec<String>,
+    pub user_tags: Vec<String>,
+    pub features: TaggerFeatures,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaggerCalibration {
+    pub schema_version: u32,
+    pub tagger_version: String,
+    pub updated_at: String,
+    pub corrections: Vec<CalibrationCorrection>,
+}
+
+impl Default for TaggerCalibration {
+    fn default() -> Self {
+        Self {
+            schema_version: CALIBRATION_SCHEMA_VERSION,
+            tagger_version: TAGGER_VERSION.to_string(),
+            updated_at: String::new(),
+            corrections: Vec::new(),
+        }
+    }
+}
+
+pub fn default_calibration_path() -> PathBuf {
+    settings::resolve_data_dir().join("tagger_calibration.json")
+}
+
+pub fn load_calibration(path: &Path) -> TaggerCalibration {
+    if !path.is_file() {
+        return TaggerCalibration::default();
+    }
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|txt| serde_json::from_str::<TaggerCalibration>(&txt).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_calibration(path: &Path, cal: &TaggerCalibration) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let serialized = serde_json::to_string_pretty(cal).map_err(std::io::Error::other)?;
+    fs::write(&tmp, serialized)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn is_canonical_skillset(tag: &str) -> bool {
+    CANONICAL_SKILLSETS.contains(&tag)
+}
 
 #[derive(Debug, Clone)]
 pub struct TaggerMapInput {
@@ -523,17 +679,110 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
     tags.into_iter().map(String::from).collect()
 }
 
-fn format_with_commas(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    let len = s.len();
-    for (idx, ch) in s.chars().enumerate() {
-        if idx > 0 && (len - idx) % 3 == 0 {
-            out.push(',');
+fn scan_map_signals(input: &TaggerMapInput, files_dir: &Path) -> OsuGeometrySignals {
+    if input.bm_hash.len() >= 2 {
+        let osu_path = files_dir
+            .join(&input.bm_hash[..1])
+            .join(&input.bm_hash[..2])
+            .join(&input.bm_hash);
+        if osu_path.exists() {
+            return scan_osu_geometry(&osu_path, input.cs).unwrap_or_default();
         }
-        out.push(ch);
     }
-    out
+    OsuGeometrySignals::default()
+}
+
+/// Apply user calibration (exact md5 override + Gaussian k-NN adaptation for similar maps).
+pub fn classify_single_map_with_calibration(
+    input: &TaggerMapInput,
+    files_dir: &Path,
+    cal: Option<&TaggerCalibration>,
+    exact_map: Option<&HashMap<&str, &[String]>>,
+) -> Vec<String> {
+    if let Some(em) = exact_map {
+        if let Some(override_tags) = em.get(input.md5.as_str()) {
+            if !override_tags.is_empty() {
+                return override_tags.to_vec();
+            }
+        }
+    } else if let Some(c) = cal {
+        if let Some(hit) = c.corrections.iter().find(|x| x.md5 == input.md5) {
+            if !hit.user_tags.is_empty() {
+                return hit.user_tags.clone();
+            }
+        }
+    }
+
+    let base_tags = classify_single_map(input, files_dir);
+    let Some(c) = cal else {
+        return base_tags;
+    };
+    if c.corrections.is_empty() {
+        return base_tags;
+    }
+
+    let sig = scan_map_signals(input, files_dir);
+    let feat = TaggerFeatures::from_signals(&sig, input);
+
+    let sigma = 0.28_f64;
+    let two_sig2 = 2.0 * sigma * sigma;
+    let mut total_w = 0.0_f64;
+    let mut max_w = 0.0_f64;
+    let mut votes: HashMap<&str, f64> = HashMap::new();
+    let mut best_neighbor_tags: Option<&[String]> = None;
+
+    for corr in &c.corrections {
+        let d2 = feat.weighted_dist_sq(&corr.features);
+        let w = (-d2 / two_sig2).exp();
+        if w < 0.25 {
+            continue;
+        }
+        total_w += w;
+        if w > max_w {
+            max_w = w;
+            best_neighbor_tags = Some(corr.user_tags.as_slice());
+        }
+        let prev_set: HashSet<&str> = corr.previous_tags.iter().map(String::as_str).collect();
+        let user_set: HashSet<&str> = corr.user_tags.iter().map(String::as_str).collect();
+        for t in &user_set {
+            let delta = if prev_set.contains(t) { 0.4 * w } else { w };
+            *votes.entry(*t).or_insert(0.0) += delta;
+        }
+        for t in &prev_set {
+            if !user_set.contains(t) {
+                *votes.entry(*t).or_insert(0.0) -= w;
+            }
+        }
+    }
+
+    if max_w < 0.45 || total_w <= 0.0 {
+        return base_tags;
+    }
+
+    let mut out: BTreeSet<String> = base_tags.into_iter().collect();
+    for (tag, score_sum) in &votes {
+        let norm = *score_sum / total_w;
+        if norm >= 0.45 && is_canonical_skillset(tag) {
+            out.insert((*tag).to_string());
+        } else if norm <= -0.45 {
+            out.remove(*tag);
+        }
+    }
+
+    if out.is_empty() {
+        if let Some(ntags) = best_neighbor_tags {
+            for t in ntags {
+                if is_canonical_skillset(t) {
+                    out.insert(t.clone());
+                }
+            }
+        }
+    }
+
+    if out.is_empty() {
+        out.insert("*jumps/linear".to_string());
+    }
+    out.into_iter().collect()
 }
 
 /// Classify local beatmaps into `*`-prefixed skillset collections inside SQLite only (never mutates `client.realm`).
@@ -543,6 +792,27 @@ pub fn tag_beatmaps_locally(
     lang: Option<&str>,
     overwrite_existing: bool,
 ) -> rusqlite::Result<Value> {
+    let default_cal = default_calibration_path();
+    tag_beatmaps_locally_with_calibration(conn, files_dir, Some(&default_cal), lang, overwrite_existing)
+}
+
+pub fn tag_beatmaps_locally_with_calibration(
+    conn: &Connection,
+    files_dir: &Path,
+    cal_path: Option<&Path>,
+    lang: Option<&str>,
+    overwrite_existing: bool,
+) -> rusqlite::Result<Value> {
+    let cal_opt = cal_path
+        .map(load_calibration)
+        .filter(|c| !c.corrections.is_empty());
+    let exact_map: Option<HashMap<&str, &[String]>> = cal_opt.as_ref().map(|c| {
+        c.corrections
+            .iter()
+            .map(|x| (x.md5.as_str(), x.user_tags.as_slice()))
+            .collect()
+    });
+
     let sql = if overwrite_existing {
         "SELECT md5, hash, star_rating, bpm, ar, cs, length_ms, total_objects, COALESCE(user_tags_json, '[]') FROM beatmaps"
     } else {
@@ -589,15 +859,27 @@ pub fn tag_beatmaps_locally(
         }));
     }
 
+    let cal_ref = cal_opt.as_ref();
+    let exact_ref = exact_map.as_ref();
     let results: Vec<(String, Vec<String>)> = if tasks.len() < 64 {
         tasks
             .iter()
-            .map(|t| (t.md5.clone(), classify_single_map(t, files_dir)))
+            .map(|t| {
+                (
+                    t.md5.clone(),
+                    classify_single_map_with_calibration(t, files_dir, cal_ref, exact_ref),
+                )
+            })
             .collect()
     } else {
         tasks
             .par_iter()
-            .map(|t| (t.md5.clone(), classify_single_map(t, files_dir)))
+            .map(|t| {
+                (
+                    t.md5.clone(),
+                    classify_single_map_with_calibration(t, files_dir, cal_ref, exact_ref),
+                )
+            })
             .collect()
     };
 
@@ -669,10 +951,196 @@ pub fn tag_beatmaps_locally(
         "classified": results.len(),
         "tags_added": pairs.len(),
         "collections_updated": cols_cnt,
+        "calibration_corrections": cal_opt.as_ref().map(|c| c.corrections.len()).unwrap_or(0),
         "message": i18n::t_lang(
             "be.tagger.tagged_msg",
             lang,
             &[("maps", &maps_fmt), ("cols", &cols_fmt)],
         ),
     }))
+}
+
+fn format_with_commas(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    let len = s.len();
+    for (idx, ch) in s.chars().enumerate() {
+        if idx > 0 && (len - idx) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn record_correction(
+    conn: &Connection,
+    files_dir: &Path,
+    cal_path: &Path,
+    md5: &str,
+    raw_user_tags: &[String],
+    lang: Option<&str>,
+) -> Result<Value, String> {
+    let mut clean_tags: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for t in raw_user_tags {
+        let trimmed = t.trim();
+        if is_canonical_skillset(trimmed) && seen.insert(trimmed.to_string()) {
+            clean_tags.push(trimmed.to_string());
+            if clean_tags.len() >= 4 {
+                break;
+            }
+        }
+    }
+    if clean_tags.is_empty() {
+        return Err("At least one valid skillset tag is required".to_string());
+    }
+
+    let row = conn
+        .query_row(
+            "SELECT md5, hash, online_id, set_online_id, artist, title, diff_name, creator,
+                    star_rating, bpm, ar, cs, length_ms, total_objects, COALESCE(user_tags_json, '[]')
+             FROM beatmaps WHERE md5 = ?",
+            [md5],
+            |r| {
+                let cs_raw: f64 = r.get::<_, Option<f64>>(11)?.unwrap_or(0.0);
+                let cs = if cs_raw == 0.0 { 4.0 } else { cs_raw };
+                Ok((
+                    TaggerMapInput {
+                        md5: r.get(0)?,
+                        bm_hash: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                        sr: r.get::<_, Option<f64>>(8)?.unwrap_or(0.0),
+                        bpm: r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
+                        ar: r.get::<_, Option<f64>>(10)?.unwrap_or(0.0),
+                        cs,
+                        length_ms: r.get::<_, Option<f64>>(12)?.unwrap_or(0.0),
+                        total_objects: r.get::<_, Option<i64>>(13)?.unwrap_or(0),
+                        user_tags_json: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
+                    },
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                ))
+            },
+        )
+        .map_err(|_| format!("Beatmap not found: {md5}"))?;
+
+    let (input, online_id, set_online_id, artist, title, diff_name, creator) = row;
+    let sig = scan_map_signals(&input, files_dir);
+    let features = TaggerFeatures::from_signals(&sig, &input);
+    let stock_tags = classify_single_map(&input, files_dir);
+
+    let now_iso = Utc::now().to_rfc3339();
+    let mut cal = load_calibration(cal_path);
+    cal.schema_version = CALIBRATION_SCHEMA_VERSION;
+    cal.tagger_version = TAGGER_VERSION.to_string();
+    cal.updated_at = now_iso.clone();
+
+    if let Some(existing) = cal.corrections.iter_mut().find(|c| c.md5 == md5) {
+        existing.user_tags = clean_tags.clone();
+        existing.features = features;
+        existing.updated_at = now_iso;
+    } else {
+        cal.corrections.push(CalibrationCorrection {
+            md5: input.md5.clone(),
+            online_id,
+            set_online_id,
+            artist,
+            title,
+            diff_name,
+            creator,
+            star_rating: (input.sr * 100.0).round() / 100.0,
+            bpm: (input.bpm * 10.0).round() / 10.0,
+            ar: (input.ar * 10.0).round() / 10.0,
+            cs: (input.cs * 10.0).round() / 10.0,
+            length_sec: (input.length_ms / 1000.0).round() as i64,
+            total_objects: input.total_objects,
+            previous_tags: stock_tags,
+            user_tags: clean_tags.clone(),
+            features,
+            updated_at: now_iso,
+        });
+    }
+
+    save_calibration(cal_path, &cal).map_err(|e| format!("Failed to save calibration: {e}"))?;
+    let retagged = tag_beatmaps_locally_with_calibration(conn, files_dir, Some(cal_path), lang, true)
+        .map_err(|e| format!("Failed to retag library: {e}"))?;
+
+    Ok(json!({
+        "ok": true,
+        "md5": md5,
+        "user_tags": clean_tags,
+        "corrections_count": cal.corrections.len(),
+        "calibration_path": cal_path.to_string_lossy(),
+        "retagged": retagged,
+    }))
+}
+
+pub fn reset_calibration(
+    conn: &Connection,
+    files_dir: &Path,
+    cal_path: &Path,
+    lang: Option<&str>,
+) -> Result<Value, String> {
+    if cal_path.exists() {
+        let _ = fs::remove_file(cal_path);
+    }
+    let retagged = tag_beatmaps_locally_with_calibration(conn, files_dir, Some(cal_path), lang, true)
+        .map_err(|e| format!("Failed to retag library: {e}"))?;
+    Ok(json!({
+        "ok": true,
+        "corrections_count": 0,
+        "retagged": retagged,
+    }))
+}
+
+pub fn get_calibration_summary(conn: &Connection, cal_path: &Path, md5: Option<&str>) -> Value {
+    let cal = load_calibration(cal_path);
+    let mut map_info = Value::Null;
+    if let Some(m) = md5.filter(|s| !s.is_empty()) {
+        if let Ok((title, diff_name, artist, sr, bpm)) = conn.query_row(
+            "SELECT title, diff_name, artist, star_rating, bpm FROM beatmaps WHERE md5 = ?",
+            [m],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    r.get::<_, Option<f64>>(3)?.unwrap_or(0.0),
+                    r.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
+                ))
+            },
+        ) {
+            let mut current_tags: Vec<String> = Vec::new();
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT collection_name FROM beatmap_collections
+                 WHERE md5 = ? AND collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
+                 ORDER BY collection_name ASC",
+            ) {
+                if let Ok(rows) = stmt.query_map([m], |r| r.get::<_, String>(0)) {
+                    current_tags = rows.flatten().collect();
+                }
+            }
+            map_info = json!({
+                "md5": m,
+                "title": title,
+                "diff_name": diff_name,
+                "artist": artist,
+                "star_rating": (sr * 100.0).round() / 100.0,
+                "bpm": (bpm * 10.0).round() / 10.0,
+                "current_tags": current_tags,
+            });
+        }
+    }
+    json!({
+        "ok": true,
+        "tagger_version": TAGGER_VERSION,
+        "corrections_count": cal.corrections.len(),
+        "calibration_path": cal_path.to_string_lossy(),
+        "canonical_skillsets": CANONICAL_SKILLSETS,
+        "map": map_info,
+    })
 }

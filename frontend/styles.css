@@ -949,6 +949,29 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
 .goal-chip:hover { color: #fff; background: var(--bg-hover); }
 .goal-chip.active { background: var(--accent-soft); color: #fff; border-color: var(--accent); font-weight: 700; }
 
+.tag-chip-editable {
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+.tag-chip-editable:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #fff;
+}
+.tag-edit-modal {
+  max-width: 620px;
+}
+.tag-edit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tag-edit-chip {
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
 .coach-banner {
   border-radius: 9px; padding: 13px 16px; margin-bottom: 16px;
   font-size: 14px; font-weight: 600; border: 1px solid;

@@ -1505,7 +1505,7 @@ async function selectReplay(scoreId) {
   const a = data.analysis;
   const box = document.getElementById("replayInspector");
 
-  const tags = (s.collections || []).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
+  const tags = (s.collections || []).map(c => renderEditableTagChip(c, s.md5)).join("");
   const hasHits = s.n300 != null || s.n100 != null || s.n50 != null || s.nmiss != null;
   const hitsHtml = hasHits
     ? `<span class="ih-300">${s.n300 ?? 0}</span><span class="ih-sep">/</span><span class="ih-100">${s.n100 ?? 0}</span><span class="ih-sep">/</span><span class="ih-50">${s.n50 ?? 0}</span><span class="ih-sep">/</span><span class="ih-miss">${s.nmiss ?? 0}</span>`
@@ -2582,7 +2582,7 @@ function renderCoachWorkout(w) {
                     <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
                     <div class="mc-sub wo-sub-row">
                       <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                      ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                      ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
                       ${mapModHtml}
                     </div>
                   </div>
@@ -2963,7 +2963,7 @@ function renderFarm(data) {
                     <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
                     <div class="mc-sub wo-sub-row">
                       <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                      ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                      ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
                       ${mapModHtml}
                     </div>
                   </div>
@@ -3245,7 +3245,7 @@ function renderSimilarSeed(seed, hl) {
   }
 
   const styleTags = (seed.style_tags || []).map(s => `<span class="sim-style-pill">${esc(s)}</span>`).join("");
-  const colTags = (seed.collections || []).slice(0, 3).map(c => `<span class="tag-chip">${esc(cleanColName(c))}</span>`).join("");
+  const colTags = (seed.collections || []).slice(0, 3).map(c => renderEditableTagChip(c, seed.md5)).join("");
   const baseTip = baseStatsTooltip(seed);
 
   box.innerHTML = `
@@ -3316,7 +3316,7 @@ function renderSimilarCardHtml(m, hl) {
               <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
               <div class="mc-sub wo-sub-row">
                 <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                ${m.collection ? `<span class="tag-chip">${esc(cleanColName(m.collection))}</span>` : ""}
+                ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
                 ${mapModHtml}
               </div>
             </div>
@@ -3539,7 +3539,143 @@ const settingsUI = {
   profileCheckMsg: "",
   tagMsg: "",
   skinImportMsg: "",
+  calibration: { corrections_count: 0, calibration_path: "" },
 };
+
+function renderEditableTagChip(col, md5) {
+  if (!col) return "";
+  if (!md5) return `<span class="tag-chip">${esc(cleanColName(col))}</span>`;
+  return `<button type="button" class="tag-chip tag-chip-editable" data-edit-tag-md5="${esc(md5)}" title="${esc(tr("tagger.edit_tag_title"))}">${esc(cleanColName(col))}</button>`;
+}
+
+function closeTagEditorModal() {
+  const ov = document.getElementById("tagEditorModal");
+  if (ov) ov.classList.add("hidden");
+}
+
+async function openTagEditorModal(md5) {
+  if (!md5) return;
+  let ov = document.getElementById("tagEditorModal");
+  if (!ov) {
+    ov = document.createElement("div");
+    ov.id = "tagEditorModal";
+    ov.className = "modal-overlay hidden";
+    ov.innerHTML = `
+      <div class="modal-card tag-edit-modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <div class="modal-title" id="tagEditorTitle"></div>
+            <div class="modal-sub" id="tagEditorSub"></div>
+          </div>
+          <button type="button" class="modal-close" id="closeTagEditorBtn" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body" id="tagEditorBody"></div>
+        <div class="modal-foot">
+          <div class="modal-foot-right" style="margin-left:auto">
+            <button type="button" class="btn-ghost" id="cancelTagEditorBtn"></button>
+            <button type="button" class="btn-accent" id="saveTagEditorBtn"></button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(ov);
+    ov.addEventListener("click", ev => {
+      if (ev.target === ov) closeTagEditorModal();
+    });
+    document.getElementById("closeTagEditorBtn")?.addEventListener("click", closeTagEditorModal);
+    document.getElementById("cancelTagEditorBtn")?.addEventListener("click", closeTagEditorModal);
+  }
+
+  document.getElementById("tagEditorTitle").textContent = tr("tagger.modal_title");
+  document.getElementById("tagEditorSub").textContent = tr("settings.loading");
+  document.getElementById("tagEditorBody").innerHTML = `<div class="empty-msg">${esc(tr("settings.loading"))}</div>`;
+  document.getElementById("cancelTagEditorBtn").textContent = tr("common.cancel");
+  const saveBtn = document.getElementById("saveTagEditorBtn");
+  saveBtn.textContent = tr("tagger.modal_save");
+  saveBtn.disabled = true;
+  ov.classList.remove("hidden");
+
+  try {
+    const info = await apiGet(`/api/skillsets/calibration?md5=${encodeURIComponent(md5)}`);
+    const m = info.map || {};
+    const selected = new Set(m.current_tags || []);
+    const allSkills = info.canonical_skillsets || [];
+
+    document.getElementById("tagEditorSub").textContent = m.title
+      ? `${m.title}${m.diff_name ? ` [${m.diff_name}]` : ""} (${Number(m.star_rating || 0).toFixed(2)}★, ${Math.round(Number(m.bpm || 0))} BPM)`
+      : md5;
+
+    const body = document.getElementById("tagEditorBody");
+    body.innerHTML = `
+      <div class="s-hint" style="margin-bottom:12px">${esc(tr("tagger.modal_hint"))}</div>
+      <div class="tag-edit-chips" id="tagEditChips">
+        ${allSkills.map(col => `
+          <button type="button" class="goal-chip tag-edit-chip ${selected.has(col) ? "active" : ""}" data-cal-tag="${esc(col)}">
+            ${esc(cleanColName(col))}
+          </button>
+        `).join("")}
+      </div>
+    `;
+    body.querySelectorAll("[data-cal-tag]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const t = btn.dataset.calTag;
+        if (selected.has(t)) {
+          selected.delete(t);
+          btn.classList.remove("active");
+        } else if (selected.size < 4) {
+          selected.add(t);
+          btn.classList.add("active");
+        }
+      });
+    });
+
+    saveBtn.disabled = false;
+    saveBtn.onclick = async () => {
+      const tags = Array.from(selected);
+      if (!tags.length) {
+        showToast(tr("tagger.pick_at_least_one"));
+        return;
+      }
+      saveBtn.disabled = true;
+      saveBtn.textContent = tr("tagger.modal_saving");
+      try {
+        const r = await fetch("/api/skillsets/correct", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ md5, tags }),
+        });
+        const res = await r.json();
+        if (res.ok) {
+          closeTagEditorModal();
+          state.coachGoals = [];
+          state.coachSkillsets = [];
+          state.coachNeedsRefresh = true;
+          state.farmNeedsRefresh = true;
+          state.farmData = null;
+          showToast(tr("tagger.saved_toast", { count: res.corrections_count ?? 1 }));
+          reloadCurrentTab();
+        } else {
+          showToast(res.error || tr("settings.tagging_error"));
+        }
+      } catch {
+        showToast(tr("common.server_error"));
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = tr("tagger.modal_save");
+      }
+    };
+  } catch {
+    document.getElementById("tagEditorBody").innerHTML = `<div class="empty-msg">${esc(tr("common.server_error"))}</div>`;
+  }
+}
+
+document.addEventListener("click", ev => {
+  const btn = ev.target?.closest?.("[data-edit-tag-md5]");
+  if (!btn) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  openTagEditorModal(btn.dataset.editTagMd5);
+});
 
 function numOrNull(v) {
   const s = String(v ?? "").trim();
@@ -3773,6 +3909,11 @@ function renderSettingsBody() {
             <button id="btnTagSkillsets" class="btn-subtle">${esc(tr("settings.tagging_btn"))}</button>
             <span class="s-hint">${settingsUI.tagMsg ? esc(settingsUI.tagMsg) : esc(tr("settings.tagging_count", { count: settingsUI.collections.length }))}</span>
           </div>
+          <div class="s-row" style="margin-top:10px; flex-wrap:wrap; gap:8px">
+            <span class="s-hint">${esc(tr("tagger.cal_status", { count: settingsUI.calibration?.corrections_count ?? 0 }))}</span>
+            <a href="/api/skillsets/calibration/export" download="lazeriq_tagger_calibration.json" class="btn-subtle btn-with-ic" style="text-decoration:none">${uiIcon("upload", 13)}<span>${esc(tr("tagger.cal_export_btn"))}</span></a>
+            <button id="btnResetCalibration" class="btn-ghost" ${(settingsUI.calibration?.corrections_count ?? 0) === 0 ? "disabled" : ""}>${esc(tr("tagger.cal_reset_btn"))}</button>
+          </div>
         </div>
       </div>
     `;
@@ -3804,6 +3945,24 @@ function renderSettingsBody() {
         settingsUI.tagMsg = tr("settings.tagging_error");
       }
       renderSettingsBody();
+    });
+    document.getElementById("btnResetCalibration")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btnResetCalibration");
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/skillsets/calibration", { method: "DELETE" });
+        const res = await r.json();
+        if (res.ok) {
+          settingsUI.calibration = { ...(settingsUI.calibration || {}), corrections_count: 0 };
+          state.coachNeedsRefresh = true;
+          state.farmNeedsRefresh = true;
+          state.farmData = null;
+          showToast(tr("tagger.cal_reset_ok"));
+          renderSettingsBody();
+        }
+      } catch {
+        showToast(tr("common.server_error"));
+      }
     });
     return;
   }
@@ -4313,7 +4472,10 @@ async function openSettingsModal(initialTab = "profile") {
   document.getElementById("settingsBody").innerHTML = `<div class="empty-msg">${esc(tr("settings.loading"))}</div>`;
   window.dispatchEvent(new CustomEvent("lazeriq:settings-opened"));
   try {
-    const data = await apiGet("/api/settings");
+    const [data, calData] = await Promise.all([
+      apiGet("/api/settings"),
+      apiGet("/api/skillsets/calibration").catch(() => ({ corrections_count: 0 })),
+    ]);
     settingsUI.draft = JSON.parse(JSON.stringify(data.settings));
     settingsUI.env = data.env || {};
     settingsUI.i18n = data.i18n || {};
@@ -4322,6 +4484,7 @@ async function openSettingsModal(initialTab = "profile") {
     settingsUI.autostart = data.autostart || {};
     settingsUI.tosu = data.tosu || {};
     settingsUI.stats = data.stats || {};
+    settingsUI.calibration = calData || { corrections_count: 0 };
     renderSettingsBody();
   } catch {
     document.getElementById("settingsBody").innerHTML = `<div class="empty-msg">${esc(tr("settings.load_error"))}</div>`;

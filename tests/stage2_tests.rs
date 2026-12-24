@@ -461,6 +461,152 @@ fn test_tagger_v2_community_tags_and_stream_dominance() {
 }
 
 #[tokio::test]
+async fn test_adaptive_calibration_correct_export_and_reset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(tmp.path());
+    let files_dir = tmp.path().join("osu_files");
+    {
+        let mut cfg = state.load_settings();
+        cfg.paths.osu_dir = tmp.path().to_string_lossy().to_string();
+        std::fs::create_dir_all(tmp.path().join("files")).unwrap();
+        let _ = lazeriq::settings::save_settings_with_db(
+            &serde_json::to_value(&cfg).unwrap(),
+            Some(&state.settings_path),
+            Some(&state.db_path),
+        );
+    }
+    let osu_files = tmp.path().join("files");
+    let _ = files_dir;
+
+    // Create two geometrically identical jump maps (m_a, m_b) and one unrelated 200 BPM stream map (m_c)
+    let write_osu = |h: &str, body: &str| {
+        let p = osu_files.join(&h[..1]).join(&h[..2]).join(h);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+    };
+
+    let mut jump_lines = vec!["osu file format v14".to_string(), "[HitObjects]".to_string()];
+    let mut tj = 1000.0;
+    let jpts = [(80, 70), (420, 310), (95, 300), (410, 80)];
+    for i in 0..160 {
+        let (x, y) = jpts[i % jpts.len()];
+        jump_lines.push(format!("{x},{y},{},1,0,0:0:0:0:", tj as i64));
+        tj += 180.0;
+    }
+    let jump_body = jump_lines.join("\n");
+    write_osu("aaa00011122233344455566677788899", &jump_body);
+    write_osu("bbb00011122233344455566677788899", &jump_body);
+
+    let mut stream_lines = vec!["osu file format v14".to_string(), "[HitObjects]".to_string()];
+    let mut ts = 1000.0;
+    for s in 0..16 {
+        for i in 0..16 {
+            let ang = (i as f64) * 0.25 + (s as f64) * 0.4;
+            let x = (256.0 + 65.0 * ang.cos()).round() as i32;
+            let y = (192.0 + 65.0 * ang.sin()).round() as i32;
+            stream_lines.push(format!("{x},{y},{},1,0,0:0:0:0:", ts as i64));
+            ts += 75.0;
+        }
+        ts += 500.0;
+    }
+    write_osu("ccc00011122233344455566677788899", &stream_lines.join("\n"));
+
+    {
+        let conn = state.open_db().unwrap();
+        conn.execute(
+            "INSERT INTO beatmaps (md5, hash, online_id, set_online_id, artist, title, diff_name, creator, star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, status)
+             VALUES
+             ('m_a', 'aaa00011122233344455566677788899', 101, 10, 'Art', 'Jump A', 'Extra', 'Mapper', 6.2, 166.0, 9.4, 4.0, 9.0, 5.0, 140000, 160, 1),
+             ('m_b', 'bbb00011122233344455566677788899', 102, 11, 'Art', 'Jump B', 'Extra', 'Mapper', 6.2, 166.0, 9.4, 4.0, 9.0, 5.0, 140000, 160, 1),
+             ('m_c', 'ccc00011122233344455566677788899', 103, 12, 'Art', 'Stream C', 'Extra', 'Mapper', 6.8, 200.0, 9.3, 4.0, 9.0, 5.0, 150000, 256, 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let app = build_router(state.clone());
+
+    // User corrects m_a -> *skillset/alt + *tech/aim control
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/skillsets/correct")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "md5": "m_a", "tags": ["*skillset/alt", "*tech/aim control"] }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["ok"], json!(true));
+    assert_eq!(v["corrections_count"], json!(1));
+    assert!(state.calibration_path().is_file());
+
+    // Verify m_a exact override, m_b k-NN adaptation, and m_c unaffected (still streams!)
+    {
+        let conn = state.open_db().unwrap();
+        let tags_of = |md5: &str| -> HashSet<String> {
+            let mut stmt = conn
+                .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ?")
+                .unwrap();
+            stmt.query_map([md5], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let ta = tags_of("m_a");
+        let tb = tags_of("m_b");
+        let tc = tags_of("m_c");
+        assert!(ta.contains("*skillset/alt") && ta.contains("*tech/aim control"));
+        assert!(
+            tb.contains("*skillset/alt") && tb.contains("*tech/aim control"),
+            "similar map m_b should adapt to user correction: {tb:?}"
+        );
+        assert!(
+            tc.contains("*streams/flow aim") && !tc.contains("*skillset/alt"),
+            "unrelated stream map m_c must remain untouched: {tc:?}"
+        );
+    }
+
+    // Export calibration JSON for developer
+    let exp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/skillsets/calibration/export")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exp.status(), StatusCode::OK);
+    let exp_bytes = exp.into_body().collect().await.unwrap().to_bytes();
+    let exp_json: Value = serde_json::from_slice(&exp_bytes).unwrap();
+    assert_eq!(exp_json["corrections"].as_array().unwrap().len(), 1);
+    assert_eq!(exp_json["corrections"][0]["online_id"], json!(101));
+
+    // Reset calibration restores stock tags
+    let rst = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/skillsets/calibration")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rst.status(), StatusCode::OK);
+    assert!(!state.calibration_path().exists());
+}
+
+#[tokio::test]
 async fn test_session_segmentation_dotnet_timestamps_and_gameplay_duration() {
     let tmp = tempfile::tempdir().unwrap();
     let state = AppState::for_test(tmp.path());

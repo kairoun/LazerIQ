@@ -247,6 +247,13 @@ impl AppState {
         }
     }
 
+    pub fn calibration_path(&self) -> PathBuf {
+        self.settings_path
+            .parent()
+            .unwrap_or_else(|| Path::new("data"))
+            .join("tagger_calibration.json")
+    }
+
     pub fn skin_context(&self) -> skin_manager::SkinContext {
         let cfg = self.load_settings();
         self.skin_context_for(&cfg)
@@ -332,6 +339,15 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/settings/autodetect", post(api_autodetect_paths))
         .route("/api/settings/check-profile", post(api_check_profile))
         .route("/api/maintenance/tag-skillsets", post(api_tag_skillsets))
+        .route(
+            "/api/skillsets/calibration",
+            get(api_get_skillset_calibration).delete(api_reset_skillset_calibration),
+        )
+        .route("/api/skillsets/correct", post(api_correct_skillset_tag))
+        .route(
+            "/api/skillsets/calibration/export",
+            get(api_export_skillset_calibration),
+        )
         .route(
             "/api/maintenance/reanalyze-replays",
             post(api_reanalyze_replays),
@@ -1524,19 +1540,113 @@ async fn api_tag_skillsets(
     let files_dir = settings::get_osu_files_dir_from(&cfg);
     let lang = state.active_lang();
     let db_path = state.db_path.clone();
+    let cal_path = state.calibration_path();
     let overwrite = req.overwrite;
 
     let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
         db::init_db(&conn).map_err(|e| e.to_string())?;
-        skillset_tagger::tag_beatmaps_locally(&conn, &files_dir, Some(&lang), overwrite)
-            .map_err(|e| e.to_string())
+        skillset_tagger::tag_beatmaps_locally_with_calibration(
+            &conn,
+            &files_dir,
+            Some(&cal_path),
+            Some(&lang),
+            overwrite,
+        )
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| ApiError::internal(format!("Tagger task failed: {e}")))?
     .map_err(ApiError::internal)?;
 
     Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+struct CalibrationQuery {
+    #[serde(default)]
+    md5: Option<String>,
+}
+
+async fn api_get_skillset_calibration(
+    State(state): State<AppState>,
+    Query(q): Query<CalibrationQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let conn = state.open_db()?;
+    let cal_path = state.calibration_path();
+    Ok(Json(skillset_tagger::get_calibration_summary(
+        &conn,
+        &cal_path,
+        q.md5.as_deref(),
+    )))
+}
+
+#[derive(Debug, Deserialize)]
+struct CorrectSkillsetRequest {
+    md5: String,
+    tags: Vec<String>,
+}
+
+async fn api_correct_skillset_tag(
+    State(state): State<AppState>,
+    Json(req): Json<CorrectSkillsetRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = state.load_settings();
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let lang = state.active_lang();
+    let db_path = state.db_path.clone();
+    let cal_path = state.calibration_path();
+    let md5 = req.md5;
+    let tags = req.tags;
+
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        skillset_tagger::record_correction(&conn, &files_dir, &cal_path, &md5, &tags, Some(&lang))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Calibration task failed: {e}")))?
+    .map_err(ApiError::bad_request)?;
+
+    Ok(Json(res))
+}
+
+async fn api_reset_skillset_calibration(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, ApiError> {
+    let cfg = state.load_settings();
+    let files_dir = settings::get_osu_files_dir_from(&cfg);
+    let lang = state.active_lang();
+    let db_path = state.db_path.clone();
+    let cal_path = state.calibration_path();
+
+    let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+        db::init_db(&conn).map_err(|e| e.to_string())?;
+        skillset_tagger::reset_calibration(&conn, &files_dir, &cal_path, Some(&lang))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Calibration reset failed: {e}")))?
+    .map_err(ApiError::internal)?;
+
+    Ok(Json(res))
+}
+
+async fn api_export_skillset_calibration(State(state): State<AppState>) -> Response {
+    let cal_path = state.calibration_path();
+    let cal = skillset_tagger::load_calibration(&cal_path);
+    let body = serde_json::to_string_pretty(&cal).unwrap_or_else(|_| "{}".to_string());
+    (
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"lazeriq_tagger_calibration.json\"",
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn api_reanalyze_replays(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
