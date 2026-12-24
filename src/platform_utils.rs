@@ -385,6 +385,12 @@ if ($p) {
 
     #[cfg(target_os = "linux")]
     {
+        // 1. Native pure-Rust X11 EWMH _NET_ACTIVE_WINDOW (works on XFCE, GNOME X11, KDE X11,
+        // Cinnamon, MATE, i3, XWayland without requiring wmctrl or xdotool installed).
+        if focus_osu_window_x11() {
+            return;
+        }
+
         let env_map = clean_subprocess_env(None);
         let try_cmd = |bin: &str, args: &[&str]| -> bool {
             Command::new(bin)
@@ -419,4 +425,115 @@ if ($p) {
         }
         let _ = try_cmd("xdotool", &["search", "--name", "^osu!$", "windowactivate"]);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn focus_osu_window_x11() -> bool {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{
+        AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, StackMode,
+        CLIENT_MESSAGE_EVENT,
+    };
+
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let root = conn.setup().roots[screen_num].root;
+
+    let Some(atom_client_list) = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+    let Some(atom_active_win) = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+    let Some(atom_wm_name) = conn
+        .intern_atom(false, b"_NET_WM_NAME")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+    let Some(atom_utf8) = conn
+        .intern_atom(false, b"UTF8_STRING")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+
+    let Some(prop) = conn
+        .get_property(false, root, atom_client_list.atom, AtomEnum::WINDOW, 0, 1024)
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+
+    let Some(windows) = prop.value32() else {
+        return false;
+    };
+
+    let mut target_win: Option<u32> = None;
+    for win in windows {
+        let mut matched = false;
+
+        // Check _NET_WM_NAME (UTF-8)
+        if let Some(r) = conn
+            .get_property(false, win, atom_wm_name.atom, atom_utf8.atom, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        {
+            if let Ok(title) = std::str::from_utf8(&r.value) {
+                let low = title.trim().to_lowercase();
+                if low == "osu!" || low.starts_with("osu! ") || low.starts_with("osu!lazer") {
+                    matched = true;
+                }
+            }
+        }
+
+        // Fallback: check legacy WM_NAME and WM_CLASS
+        if !matched {
+            if let Some(r) = conn
+                .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+                .ok()
+                .and_then(|c| c.reply().ok())
+            {
+                let low = String::from_utf8_lossy(&r.value).to_lowercase();
+                if low.split('\0').any(|s| s == "osu!" || s == "osu-lazer" || s == "osu") {
+                    matched = true;
+                }
+            }
+        }
+
+        if matched {
+            target_win = Some(win);
+            break;
+        }
+    }
+
+    let Some(win) = target_win else {
+        return false;
+    };
+
+    // source_indication = 2 (pager / explicit user action) bypasses xfwm4/KWin focus-stealing prevention
+    let ev = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: win,
+        type_: atom_active_win.atom,
+        data: [2u32, x11rb::CURRENT_TIME, 0, 0, 0].into(),
+    };
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    let _ = conn.send_event(false, root, mask, ev);
+    let _ = conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+    conn.flush().is_ok()
 }
