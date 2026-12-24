@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::i18n;
 use crate::settings;
 
-pub const TAGGER_VERSION: &str = "3";
+pub const TAGGER_VERSION: &str = "4";
 pub const CALIBRATION_SCHEMA_VERSION: u32 = 1;
 
 pub const CANONICAL_SKILLSETS: &[&str] = &[
@@ -194,14 +194,20 @@ fn map_community_user_tags(
     user_tags_json: &str,
     bpm: f64,
     dur_min: f64,
-) -> BTreeSet<&'static str> {
-    let mut tags: BTreeSet<&'static str> = BTreeSet::new();
+) -> Vec<&'static str> {
+    let mut tags: Vec<&'static str> = Vec::new();
     let trimmed = user_tags_json.trim();
     if trimmed.is_empty() || trimmed == "[]" {
         return tags;
     }
     let Ok(raw_tags) = serde_json::from_str::<Vec<String>>(trimmed) else {
         return tags;
+    };
+
+    let mut push_unique = |t: &'static str| {
+        if !tags.contains(&t) {
+            tags.push(t);
+        }
     };
 
     let mut has_generic_streams = false;
@@ -213,96 +219,97 @@ fn map_community_user_tags(
         let t = raw.trim().to_lowercase();
         match t.as_str() {
             "streams/flow aim" => {
-                tags.insert("*streams/flow aim");
+                push_unique("*streams/flow aim");
                 has_specific_streams = true;
             }
             "streams/spaced streams" => {
-                tags.insert("*streams/spaced streams");
+                push_unique("*streams/spaced streams");
                 has_specific_streams = true;
             }
             "streams/stamina" => {
-                tags.insert("*streams/stamina");
+                push_unique("*streams/stamina");
                 has_specific_streams = true;
             }
             "streams/speed" => {
-                tags.insert("*streams/speed");
+                push_unique("*streams/speed");
                 has_specific_streams = true;
             }
             "streams/cutstreams" => {
-                tags.insert("*streams/cutstreams");
+                push_unique("*streams/cutstreams");
                 has_specific_streams = true;
             }
             "streams/bursts" => {
-                tags.insert("*streams/bursts");
+                push_unique("*streams/bursts");
                 has_specific_streams = true;
             }
             "skillset/streams" => {
                 has_generic_streams = true;
             }
             "jumps/cross-screen" => {
-                tags.insert("*jumps/cross-screen");
+                push_unique("*jumps/cross-screen");
                 has_specific_jumps = true;
             }
             "jumps/sharp" | "jumps/sharp angles" => {
-                tags.insert("*jumps/sharp");
+                push_unique("*jumps/sharp");
                 has_specific_jumps = true;
             }
             "jumps/wide" | "jumps/geometric" | "jumps/wide & geometric" => {
-                tags.insert("*jumps/wide & geometric");
+                push_unique("*jumps/wide & geometric");
                 has_specific_jumps = true;
             }
             "jumps/linear" => {
-                tags.insert("*jumps/linear");
+                push_unique("*jumps/linear");
                 has_specific_jumps = true;
             }
             "jumps/stamina" => {
-                tags.insert("*jumps/stamina");
+                push_unique("*jumps/stamina");
                 has_specific_jumps = true;
             }
             "skillset/jumps" | "jumps/aim" => {
                 has_generic_jumps = true;
             }
             "tech/slider tech" | "tech/slidertech" => {
-                tags.insert("*tech/slider tech");
+                push_unique("*tech/slider tech");
             }
             "tech/finger control" => {
-                tags.insert("*tech/finger control");
+                push_unique("*tech/finger control");
             }
             "tech/aim control" => {
-                tags.insert("*tech/aim control");
+                push_unique("*tech/aim control");
             }
             "skillset/alt" => {
-                tags.insert("*skillset/alt");
+                push_unique("*skillset/alt");
             }
             "skillset/reading"
             | "reading/low ar"
             | "reading/overlaps"
             | "reading/visually dense" => {
-                tags.insert("*skillset/reading");
+                push_unique("*skillset/reading");
             }
             "skillset/precision" => {
-                tags.insert("*precision/high cs");
+                push_unique("*precision/high cs");
             }
             "consistency/marathon" => {
-                tags.insert("*consistency/marathon");
+                push_unique("*consistency/marathon");
             }
             _ => {}
         }
     }
 
     if has_generic_streams && !has_specific_streams {
-        tags.insert("*streams/flow aim");
+        push_unique("*streams/flow aim");
         if bpm >= 200.0 {
-            tags.insert("*streams/speed");
-        }
-        if dur_min >= 3.0 {
-            tags.insert("*streams/stamina");
+            push_unique("*streams/speed");
+        } else if dur_min >= 3.0 {
+            push_unique("*streams/stamina");
         }
     }
     if has_generic_jumps && !has_specific_jumps {
-        tags.insert("*jumps/wide & geometric");
+        push_unique("*jumps/wide & geometric");
     }
 
+    // Keep at most the top 2 highest-priority community tags
+    tags.truncate(2);
     tags
 }
 
@@ -542,23 +549,33 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
 /// Fast portable heuristic classifier for a single osu!std beatmap (1-to-1 port of `_classify_single_map`).
 pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<String> {
     let dur_min = input.length_ms / 60000.0;
-    let mut tags: BTreeSet<&'static str> =
-        map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
-    let has_community_tags = !tags.is_empty();
+    let comm_tags = map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
 
+    let mut modifiers: Vec<&'static str> = Vec::new();
     if dur_min >= 4.0 && input.total_objects >= 600 {
-        tags.insert("*consistency/marathon");
+        modifiers.push("*consistency/marathon");
     }
     if input.cs >= 5.0 {
-        tags.insert("*precision/high cs");
+        modifiers.push("*precision/high cs");
     }
     if input.ar <= 8.5 && input.sr >= 4.5 {
-        tags.insert("*skillset/reading");
+        modifiers.push("*skillset/reading");
     }
 
-    if has_community_tags {
-        return tags.into_iter().map(String::from).collect();
+    if !comm_tags.is_empty() {
+        let mut out: Vec<String> = comm_tags.into_iter().map(String::from).collect();
+        for m in modifiers {
+            if out.len() >= 3 {
+                break;
+            }
+            if !out.iter().any(|x| x == m) {
+                out.push(m.to_string());
+            }
+        }
+        return out;
     }
+
+    let mut tags: BTreeSet<&'static str> = BTreeSet::new();
 
     let sig = if input.bm_hash.len() >= 2 {
         let osu_path = files_dir
@@ -665,18 +682,29 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
         }
     }
 
-    // Ensure every std map gets at least 1 sensible tag
-    if tags.is_empty() {
-        if sig.stream_notes >= sig.jump_count && sig.stream_notes > 0 {
-            tags.insert("*streams/bursts");
-        } else if slider_ratio >= 0.35 {
-            tags.insert("*tech/aim control");
-        } else {
-            tags.insert("*jumps/linear");
+    // Cap geometry style tags to at most 2, then append up to 1 objective modifier (total max 3)
+    let mut final_tags: Vec<String> = tags.into_iter().take(2).map(String::from).collect();
+    for m in modifiers {
+        if final_tags.len() >= 3 {
+            break;
+        }
+        if !final_tags.iter().any(|x| x == m) {
+            final_tags.push(m.to_string());
         }
     }
 
-    tags.into_iter().map(String::from).collect()
+    // Ensure every std map gets at least 1 sensible tag
+    if final_tags.is_empty() {
+        if sig.stream_notes >= sig.jump_count && sig.stream_notes > 0 {
+            final_tags.push("*streams/bursts".to_string());
+        } else if slider_ratio >= 0.35 {
+            final_tags.push("*tech/aim control".to_string());
+        } else {
+            final_tags.push("*jumps/linear".to_string());
+        }
+    }
+
+    final_tags
 }
 
 fn scan_map_signals(input: &TaggerMapInput, files_dir: &Path) -> OsuGeometrySignals {

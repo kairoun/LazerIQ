@@ -3608,7 +3608,7 @@ async function openTagEditorModal(md5) {
         if (selected.has(t)) {
           selected.delete(t);
           btn.classList.remove("active");
-        } else if (selected.size < 4) {
+        } else if (selected.size < 3) {
           selected.add(t);
           btn.classList.add("active");
         }

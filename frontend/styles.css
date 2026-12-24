@@ -965,6 +965,15 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
   height: auto;
   max-height: 84vh;
 }
+.modal-card.tag-edit-modal .modal-head .btn-icon {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .modal-body.tag-edit-body {
   padding: 16px 20px;
   gap: 14px;
