@@ -454,7 +454,7 @@
   "settings.tagging_count": "{count} skillsets currently in database",
   "tagger.edit_tag_title": "Click to correct this beatmap's skillset tag",
   "tagger.modal_title": "Correct Beatmap Skillset",
-  "tagger.modal_hint": "Pick 1–3 core skillsets — library tagging adapts automatically",
+  "tagger.modal_hint": "Pick the skillsets for this map — library tagging adapts automatically",
   "tagger.modal_save": "Save & Re-tag Library",
   "tagger.modal_saving": "Adapting library...",
   "tagger.pick_at_least_one": "Select at least one skillset",

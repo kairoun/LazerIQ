@@ -810,6 +810,18 @@ pub fn classify_single_map_with_calibration(
     if out.is_empty() {
         out.insert("*jumps/linear".to_string());
     }
+    if out.len() > 3 {
+        let mut ranked: Vec<(f64, String)> = out
+            .into_iter()
+            .map(|t| {
+                let score = votes.get(t.as_str()).copied().unwrap_or(0.0);
+                (score, t)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        return ranked.into_iter().take(3).map(|(_, t)| t).collect();
+    }
+
     out.into_iter().collect()
 }
 
@@ -1015,9 +1027,6 @@ pub fn record_correction(
         let trimmed = t.trim();
         if is_canonical_skillset(trimmed) && seen.insert(trimmed.to_string()) {
             clean_tags.push(trimmed.to_string());
-            if clean_tags.len() >= 4 {
-                break;
-            }
         }
     }
     if clean_tags.is_empty() {
