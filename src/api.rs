@@ -1689,8 +1689,10 @@ pub fn maybe_start_upgrade_autosync(state: &AppState) {
         )
         .unwrap_or(0);
 
-    let needs_sync =
-        bm_cnt == 0 || (bm_cnt > 0 && ranked_cnt == 0) || (bm_cnt > 0 && tag_cnt == 0);
+    let needs_sync = bm_cnt == 0
+        || (bm_cnt > 0 && ranked_cnt == 0)
+        || (bm_cnt > 0 && tag_cnt == 0)
+        || (bm_cnt > 0 && skillset_tagger::needs_retag(&conn));
     if needs_sync {
         let mut st = state.sync_state.lock();
         if !st.running {

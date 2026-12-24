@@ -286,16 +286,29 @@ fn test_sync_preserves_local_skillsets_and_auto_tags_without_realm_collections()
         collections: vec![
             json!({ "name": "Favorites", "md5s": ["nc_m_0", "nc_m_1"] }),
             json!({ "name": "*coach/today", "md5s": ["nc_m_2"] }),
+            // Personal Realm `*`-prefixed collections must be ignored so all users get identical tagging
+            json!({ "name": "*custom/should_ignore", "md5s": ["nc_m_0", "nc_m_1", "nc_m_2"] }),
+            json!({ "name": "*custom/ignore_2", "md5s": ["nc_m_3", "nc_m_4"] }),
+            json!({ "name": "*custom/ignore_3", "md5s": ["nc_m_5", "nc_m_6"] }),
         ],
         scores: vec![],
         stdout: String::new(),
     };
 
-    // 1st sync: auto-tags all 18 maps locally
+    // 1st sync: auto-tags all 18 maps locally and ignores personal Realm `*` collections
     let res1 =
         sync::apply_realm_snapshot(&conn, &snap, None, 0, tmp.path(), 35, Some("en")).unwrap();
     assert_eq!(res1["beatmaps"], json!(18));
     assert_eq!(res1["auto_tagged"], json!(18));
+
+    let ignored_cnt: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM beatmap_collections WHERE collection_name LIKE '*custom/%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ignored_cnt, 0, "Personal Realm * collections must never be imported");
 
     let star_cnt_1: i64 = conn
         .query_row(
@@ -306,7 +319,7 @@ fn test_sync_preserves_local_skillsets_and_auto_tags_without_realm_collections()
         .unwrap();
     assert!(star_cnt_1 >= 18);
 
-    // 2nd sync: local `*` tags MUST survive!
+    // 2nd sync: local `*` tags MUST survive and tagger_version avoids full retag!
     let res2 =
         sync::apply_realm_snapshot(&conn, &snap, None, 0, tmp.path(), 35, Some("en")).unwrap();
     assert_eq!(res2["auto_tagged"], json!(0));
@@ -319,6 +332,87 @@ fn test_sync_preserves_local_skillsets_and_auto_tags_without_realm_collections()
         )
         .unwrap();
     assert_eq!(star_cnt_2, star_cnt_1);
+}
+
+#[test]
+fn test_tagger_v2_community_tags_and_stream_dominance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files_dir = tmp.path().join("files");
+
+    // 1. Community user_tags_json takes priority (like Xevel / Ascension to Heaven)
+    let comm_tags = skillset_tagger::classify_single_map(
+        &skillset_tagger::TaggerMapInput {
+            md5: "xevel".to_string(),
+            bm_hash: String::new(),
+            sr: 6.84,
+            bpm: 185.0,
+            ar: 9.4,
+            cs: 4.0,
+            length_ms: 124_000.0,
+            total_objects: 900,
+            user_tags_json: r#"["streams/flow aim", "skillset/streams", "streams/spaced streams"]"#
+                .to_string(),
+        },
+        &files_dir,
+    );
+    assert!(comm_tags.contains(&"*streams/flow aim".to_string()));
+    assert!(comm_tags.contains(&"*streams/spaced streams".to_string()));
+    assert!(
+        !comm_tags.iter().any(|t| t.starts_with("*jumps/")),
+        "stream map with community tags must not get jump tags: {comm_tags:?}"
+    );
+
+    // 2. Geometry-only stream map with 1/2 filler notes between streams must NOT get *jumps/sharp
+    let h = "11223344556677889900aabbccddeeff";
+    let p = files_dir.join(&h[..1]).join(&h[..2]).join(h);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut lines = vec![
+        "osu file format v14".to_string(),
+        "[HitObjects]".to_string(),
+    ];
+    let mut t = 1000.0_f64;
+    for s_idx in 0..16 {
+        // 16-note 200 BPM stream (75ms apart, smooth curve)
+        for i in 0..16 {
+            let ang = (i as f64) * 0.25 + (s_idx as f64) * 0.5;
+            let x = (256.0 + 70.0 * ang.cos()).round() as i32;
+            let y = (192.0 + 70.0 * ang.sin()).round() as i32;
+            lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+            t += 75.0;
+        }
+        // 1/2-beat normal movement filler (150ms apart, ~95px)
+        t += 150.0;
+        for f in 0..4 {
+            let x = if f % 2 == 0 { 200 } else { 295 };
+            let y = if f % 2 == 0 { 160 } else { 190 };
+            lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+            t += 150.0;
+        }
+    }
+    std::fs::write(&p, lines.join("\n")).unwrap();
+
+    let geom_tags = skillset_tagger::classify_single_map(
+        &skillset_tagger::TaggerMapInput {
+            md5: "stream_geom".to_string(),
+            bm_hash: h.to_string(),
+            sr: 6.5,
+            bpm: 200.0,
+            ar: 9.3,
+            cs: 4.0,
+            length_ms: 150_000.0,
+            total_objects: 320,
+            user_tags_json: String::new(),
+        },
+        &files_dir,
+    );
+    assert!(
+        geom_tags.iter().any(|t| t.starts_with("*streams/")),
+        "expected stream tags, got {geom_tags:?}"
+    );
+    assert!(
+        !geom_tags.iter().any(|t| t.starts_with("*jumps/")),
+        "stream-dominant map must not get jump tags: {geom_tags:?}"
+    );
 }
 
 #[tokio::test]

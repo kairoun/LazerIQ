@@ -230,6 +230,11 @@ CREATE TABLE IF NOT EXISTS beatmap_features (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_date ON scores(date_utc);
 CREATE INDEX IF NOT EXISTS idx_scores_md5 ON scores(md5);
 CREATE INDEX IF NOT EXISTS idx_scores_session ON scores(session_id);

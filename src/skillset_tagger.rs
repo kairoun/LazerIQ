@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 use crate::i18n;
 
+pub const TAGGER_VERSION: &str = "2";
+
 #[derive(Debug, Clone)]
 pub struct TaggerMapInput {
     pub md5: String,
@@ -18,6 +20,134 @@ pub struct TaggerMapInput {
     pub cs: f64,
     pub length_ms: f64,
     pub total_objects: i64,
+    pub user_tags_json: String,
+}
+
+pub fn needs_retag(conn: &Connection) -> bool {
+    let cur: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'tagger_version'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    cur.as_deref() != Some(TAGGER_VERSION)
+}
+
+fn map_community_user_tags(
+    user_tags_json: &str,
+    bpm: f64,
+    dur_min: f64,
+) -> BTreeSet<&'static str> {
+    let mut tags: BTreeSet<&'static str> = BTreeSet::new();
+    let trimmed = user_tags_json.trim();
+    if trimmed.is_empty() || trimmed == "[]" {
+        return tags;
+    }
+    let Ok(raw_tags) = serde_json::from_str::<Vec<String>>(trimmed) else {
+        return tags;
+    };
+
+    let mut has_generic_streams = false;
+    let mut has_specific_streams = false;
+    let mut has_generic_jumps = false;
+    let mut has_specific_jumps = false;
+
+    for raw in raw_tags {
+        let t = raw.trim().to_lowercase();
+        match t.as_str() {
+            "streams/flow aim" => {
+                tags.insert("*streams/flow aim");
+                has_specific_streams = true;
+            }
+            "streams/spaced streams" => {
+                tags.insert("*streams/spaced streams");
+                has_specific_streams = true;
+            }
+            "streams/stamina" => {
+                tags.insert("*streams/stamina");
+                has_specific_streams = true;
+            }
+            "streams/speed" => {
+                tags.insert("*streams/speed");
+                has_specific_streams = true;
+            }
+            "streams/cutstreams" => {
+                tags.insert("*streams/cutstreams");
+                has_specific_streams = true;
+            }
+            "streams/bursts" => {
+                tags.insert("*streams/bursts");
+                has_specific_streams = true;
+            }
+            "skillset/streams" => {
+                has_generic_streams = true;
+            }
+            "jumps/cross-screen" => {
+                tags.insert("*jumps/cross-screen");
+                has_specific_jumps = true;
+            }
+            "jumps/sharp" | "jumps/sharp angles" => {
+                tags.insert("*jumps/sharp");
+                has_specific_jumps = true;
+            }
+            "jumps/wide" | "jumps/geometric" | "jumps/wide & geometric" => {
+                tags.insert("*jumps/wide & geometric");
+                has_specific_jumps = true;
+            }
+            "jumps/linear" => {
+                tags.insert("*jumps/linear");
+                has_specific_jumps = true;
+            }
+            "jumps/stamina" => {
+                tags.insert("*jumps/stamina");
+                has_specific_jumps = true;
+            }
+            "skillset/jumps" | "jumps/aim" => {
+                has_generic_jumps = true;
+            }
+            "tech/slider tech" | "tech/slidertech" => {
+                tags.insert("*tech/slider tech");
+            }
+            "tech/finger control" => {
+                tags.insert("*tech/finger control");
+            }
+            "tech/aim control" => {
+                tags.insert("*tech/aim control");
+            }
+            "skillset/alt" => {
+                tags.insert("*skillset/alt");
+            }
+            "skillset/reading"
+            | "reading/low ar"
+            | "reading/overlaps"
+            | "reading/visually dense" => {
+                tags.insert("*skillset/reading");
+            }
+            "skillset/precision" => {
+                tags.insert("*precision/high cs");
+            }
+            "consistency/marathon" => {
+                tags.insert("*consistency/marathon");
+            }
+            _ => {}
+        }
+    }
+
+    if has_generic_streams && !has_specific_streams {
+        tags.insert("*streams/flow aim");
+        if bpm >= 200.0 {
+            tags.insert("*streams/speed");
+        }
+        if dur_min >= 3.0 {
+            tags.insert("*streams/stamina");
+        }
+    }
+    if has_generic_jumps && !has_specific_jumps {
+        tags.insert("*jumps/wide & geometric");
+    }
+
+    tags
 }
 
 #[derive(Default)]
@@ -86,7 +216,7 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
     let mut prev_vec: Option<(f64, f64)> = None;
 
     for i in 1..sig.obj_count {
-        let (t0, x0, y0, _) = objs[i - 1];
+        let (t0, x0, y0, prev_is_sl) = objs[i - 1];
         let (t1, x1, y1, is_sl) = objs[i];
         if is_sl {
             sig.slider_count += 1;
@@ -159,7 +289,8 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
                 run_dist_sum = 0.0;
             }
 
-            if (110.0..=420.0).contains(&dt) && dist >= 2.2 * radius {
+            let jump_dist_min = if prev_is_sl { 4.2 * radius } else { 3.3 * radius };
+            if (110.0..=420.0).contains(&dt) && dist >= jump_dist_min {
                 sig.jump_count += 1;
                 if dist >= 280.0 {
                     sig.cross_screen_jumps += 1;
@@ -202,9 +333,11 @@ fn scan_osu_geometry(osu_path: &Path, cs: f64) -> Option<OsuGeometrySignals> {
 
 /// Fast portable heuristic classifier for a single osu!std beatmap (1-to-1 port of `_classify_single_map`).
 pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<String> {
-    let mut tags: BTreeSet<&'static str> = BTreeSet::new();
-
     let dur_min = input.length_ms / 60000.0;
+    let mut tags: BTreeSet<&'static str> =
+        map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
+    let has_community_tags = !tags.is_empty();
+
     if dur_min >= 4.0 && input.total_objects >= 600 {
         tags.insert("*consistency/marathon");
     }
@@ -213,6 +346,10 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
     }
     if input.ar <= 8.5 && input.sr >= 4.5 {
         tags.insert("*skillset/reading");
+    }
+
+    if has_community_tags {
+        return tags.into_iter().map(String::from).collect();
     }
 
     let sig = if input.bm_hash.len() >= 2 {
@@ -263,8 +400,13 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
         tags.insert("*streams/bursts");
     }
 
-    // Jumps family
-    if jump_ratio >= 0.18 || sig.jump_count >= 60 {
+    let is_stream_dominant =
+        (stream_ratio >= 0.22 || sig.stream_notes >= 160) && sig.stream_notes >= sig.jump_count;
+
+    // Jumps family (suppressed on clearly stream-dominant maps so stream maps don't pollute jumps)
+    if !is_stream_dominant
+        && (jump_ratio >= 0.20 || (sig.jump_count >= 75 && sig.jump_count > sig.stream_notes))
+    {
         if sig.cross_screen_jumps >= 18 {
             tags.insert("*jumps/cross-screen");
         }
@@ -330,9 +472,9 @@ pub fn tag_beatmaps_locally(
     overwrite_existing: bool,
 ) -> rusqlite::Result<Value> {
     let sql = if overwrite_existing {
-        "SELECT md5, hash, star_rating, bpm, ar, cs, length_ms, total_objects FROM beatmaps"
+        "SELECT md5, hash, star_rating, bpm, ar, cs, length_ms, total_objects, COALESCE(user_tags_json, '[]') FROM beatmaps"
     } else {
-        "SELECT b.md5, b.hash, b.star_rating, b.bpm, b.ar, b.cs, b.length_ms, b.total_objects
+        "SELECT b.md5, b.hash, b.star_rating, b.bpm, b.ar, b.cs, b.length_ms, b.total_objects, COALESCE(b.user_tags_json, '[]')
          FROM beatmaps b
          WHERE NOT EXISTS (
              SELECT 1 FROM beatmap_collections bc
@@ -356,6 +498,7 @@ pub fn tag_beatmaps_locally(
                 cs,
                 length_ms: r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
                 total_objects: r.get::<_, Option<i64>>(7)?.unwrap_or(0),
+                user_tags_json: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
             })
         })?;
         let mut out = Vec::new();
@@ -439,6 +582,10 @@ pub fn tag_beatmaps_locally(
             ins_col.execute(params![cname, cnt])?;
         }
     }
+    let _ = tx.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('tagger_version', ?)",
+        [TAGGER_VERSION],
+    );
     tx.commit()?;
 
     let maps_fmt = format_with_commas(results.len());

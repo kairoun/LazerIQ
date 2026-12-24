@@ -502,6 +502,7 @@ fn test_triplet_alt_jumps_not_mislabeled_spaced_streams_and_nm_sr_preserved() {
             cs: bm.cs,
             length_ms: bm.length_ms,
             total_objects: bm.total_objects,
+            user_tags_json: String::new(),
         },
         &files_dir,
     );

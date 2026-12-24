@@ -479,21 +479,17 @@ pub fn apply_realm_snapshot(
         });
     }
 
-    let realm_skillset_cols_count = snap
-        .collections
-        .iter()
-        .filter(|c| {
-            let name = val_str(c, "name");
-            name.starts_with('*') && !name.to_lowercase().starts_with("*coach/")
-        })
-        .count();
-    let has_realm_skillset_tags = realm_skillset_cols_count >= 3;
-
+    // Ignore personal `*...` skillset collections from osu!lazer Realm so every user gets
+    // identical, deterministic skillset tagging via LAZERIQ's local classifier (only non-`*`
+    // user collections and exported `*coach/...` playlists are imported from Realm).
     let mut col_rows: Vec<(String, i64, i64)> = Vec::new();
     let mut bc_rows: Vec<(String, String)> = Vec::new();
     for col in &snap.collections {
         let cname = val_str(col, "name");
         if cname.is_empty() {
+            continue;
+        }
+        if cname.starts_with('*') && !cname.to_lowercase().starts_with("*coach/") {
             continue;
         }
         let mut unique_md5s: Vec<String> = Vec::new();
@@ -507,12 +503,7 @@ pub fn apply_realm_snapshot(
                 }
             }
         }
-        let is_coach = if cname.starts_with('*') && !cname.to_lowercase().starts_with("*coach/") {
-            1
-        } else {
-            0
-        };
-        col_rows.push((cname.to_string(), is_coach, unique_md5s.len() as i64));
+        col_rows.push((cname.to_string(), 0, unique_md5s.len() as i64));
         for m in unique_md5s {
             bc_rows.push((m, cname.to_string()));
         }
@@ -642,28 +633,21 @@ pub fn apply_realm_snapshot(
             }
         }
 
-        if has_realm_skillset_tags {
-            tx.execute("DELETE FROM collections", [])
-                .map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM beatmap_collections", [])
-                .map_err(|e| e.to_string())?;
-        } else {
-            tx.execute(
-                "DELETE FROM collections WHERE is_coach_tag = 0 OR LOWER(name) LIKE '*coach/%'",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.execute(
-                "DELETE FROM beatmap_collections WHERE collection_name NOT LIKE '*%' OR LOWER(collection_name) LIKE '*coach/%'",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.execute(
-                "DELETE FROM beatmap_collections WHERE md5 NOT IN (SELECT md5 FROM beatmaps)",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        tx.execute(
+            "DELETE FROM collections WHERE is_coach_tag = 0 OR LOWER(name) LIKE '*coach/%'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM beatmap_collections WHERE collection_name NOT LIKE '*%' OR LOWER(collection_name) LIKE '*coach/%'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM beatmap_collections WHERE md5 NOT IN (SELECT md5 FROM beatmaps)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
 
         {
             let mut col_stmt = tx
@@ -913,8 +897,11 @@ pub fn apply_realm_snapshot(
     }
 
     let mut auto_tagged = 0i64;
-    if !has_realm_skillset_tags && !bm_rows.is_empty() {
-        if let Ok(tag_res) = skillset_tagger::tag_beatmaps_locally(conn, files_dir, lang, false) {
+    if !bm_rows.is_empty() {
+        let overwrite = skillset_tagger::needs_retag(conn);
+        if let Ok(tag_res) =
+            skillset_tagger::tag_beatmaps_locally(conn, files_dir, lang, overwrite)
+        {
             auto_tagged = tag_res
                 .get("classified")
                 .and_then(Value::as_i64)
