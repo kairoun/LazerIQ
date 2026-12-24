@@ -489,7 +489,7 @@ pub fn apply_realm_snapshot(
         if cname.is_empty() {
             continue;
         }
-        if cname.starts_with('*') && !cname.to_lowercase().starts_with("*coach/") {
+        if cname.starts_with('*') {
             continue;
         }
         let mut unique_md5s: Vec<String> = Vec::new();

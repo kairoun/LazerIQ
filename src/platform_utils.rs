@@ -347,3 +347,76 @@ pub fn terminate_pid(pid: u32, force: bool) -> bool {
         io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 }
+
+/// Best-effort raise/focus an already-running `osu!lazer` window to the foreground.
+pub fn focus_osu_window() {
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class OsuFocus {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+}
+"@
+$p = Get-Process | Where-Object { $_.ProcessName -match '^osu!?$' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if ($p) {
+    [OsuFocus]::ShowWindowAsync($p.MainWindowHandle, 9) | Out-Null
+    [OsuFocus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+}
+"#;
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            script,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        configure_hidden_command(&mut cmd);
+        let _ = cmd.status();
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let env_map = clean_subprocess_env(None);
+        let try_cmd = |bin: &str, args: &[&str]| -> bool {
+            Command::new(bin)
+                .args(args)
+                .env_clear()
+                .envs(&env_map)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        };
+
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            && (try_cmd("hyprctl", &["dispatch", "focuswindow", "class:^(?i)osu!?$"])
+                || try_cmd("hyprctl", &["dispatch", "focuswindow", "title:^osu!$"]))
+        {
+            return;
+        }
+        if env::var_os("SWAYSOCK").is_some()
+            && (try_cmd("swaymsg", &["[app_id=\"osu!\"] focus"])
+                || try_cmd("swaymsg", &["[title=\"^osu!$\"] focus"]))
+        {
+            return;
+        }
+        if try_cmd("kdotool", &["search", "--name", "osu!", "windowactivate"]) {
+            return;
+        }
+        if try_cmd("wmctrl", &["-a", "osu!"]) {
+            return;
+        }
+        let _ = try_cmd("xdotool", &["search", "--name", "^osu!$", "windowactivate"]);
+    }
+}

@@ -1022,10 +1022,27 @@ body:not(.is-scrolling) .debrief-replay-btn:hover {
   gap: 6px;
   margin-top: 4px;
 }
+.tag-edit-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tag-edit-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tag-edit-group-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: var(--text-dim);
+}
 .tag-edit-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 .tag-edit-chip {
   padding: 7px 12px;
@@ -2168,10 +2185,17 @@ body:not(.is-scrolling) .audio-prev-btn:hover {
   max-width: 280px;
   padding: 6px 10px;
   font-size: 13px;
+  background-color: var(--bg-inset);
+  color: var(--text);
+  color-scheme: dark;
+}
+.farm-skillset-select option {
+  background-color: var(--bg-panel);
+  color: var(--text);
 }
 .farm-skillset-select.active {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background-color: var(--bg-inset);
   color: #fff;
 }
 .farm-section-panel {

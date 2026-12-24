@@ -211,13 +211,29 @@ async fn main() -> ExitCode {
     // Wait briefly until /api/health responds, then open browser unless --headless
     if cli.should_open_browser() {
         let browser_url = live_url.clone();
+        let browser_seen = Arc::clone(&state.browser_seen);
         tokio::spawn(async move {
+            let mut ready = false;
             for _ in 0..50 {
                 if probe_existing_instance(&browser_url).await.is_some() {
-                    platform_utils::open_url_in_browser(&browser_url);
-                    return;
+                    ready = true;
+                    break;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if !ready {
+                return;
+            }
+            // Give an already-open LAZERIQ browser tab ~2.2s to reconnect via WebSocket
+            // so restarting the service doesn't spawn duplicate tabs.
+            for _ in 0..15 {
+                if browser_seen.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            if !browser_seen.load(std::sync::atomic::Ordering::Relaxed) {
+                platform_utils::open_url_in_browser(&browser_url);
             }
         });
     }

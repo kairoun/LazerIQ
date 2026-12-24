@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::i18n;
 use crate::settings;
 
-pub const TAGGER_VERSION: &str = "4";
+pub const TAGGER_VERSION: &str = "5";
 pub const CALIBRATION_SCHEMA_VERSION: u32 = 1;
 
 pub const CANONICAL_SKILLSETS: &[&str] = &[
@@ -935,11 +935,11 @@ pub fn tag_beatmaps_locally_with_calibration(
     let tx = conn.unchecked_transaction()?;
     if overwrite_existing {
         tx.execute(
-            "DELETE FROM beatmap_collections WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'",
+            "DELETE FROM beatmap_collections WHERE collection_name LIKE '*%'",
             [],
         )?;
         tx.execute(
-            "DELETE FROM collections WHERE is_coach_tag = 1 AND LOWER(name) NOT LIKE '*coach/%'",
+            "DELETE FROM collections WHERE is_coach_tag = 1 OR LOWER(name) LIKE '*coach/%'",
             [],
         )?;
     }

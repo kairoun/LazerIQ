@@ -2127,7 +2127,7 @@ function connectLiveWebSocket() {
       liveWsReconnectTimer = setTimeout(() => {
         liveWsReconnectTimer = null;
         connectLiveWebSocket();
-      }, 2500);
+      }, 900);
     }
   };
 }
@@ -3581,6 +3581,31 @@ async function openTagEditorModal(md5) {
     const m = info.map || {};
     const selected = new Set(m.current_tags || []);
     const allSkills = info.canonical_skillsets || [];
+    const groups = [
+      { key: "tagger.cat_streams", match: c => c.startsWith("*streams/") },
+      { key: "tagger.cat_jumps", match: c => c.startsWith("*jumps/") },
+      { key: "tagger.cat_tech_alt", match: c => c.startsWith("*tech/") || c === "*skillset/alt" },
+      { key: "tagger.cat_other", match: c => !c.startsWith("*streams/") && !c.startsWith("*jumps/") && !c.startsWith("*tech/") && c !== "*skillset/alt" },
+    ];
+    const groupsHtml = groups
+      .map(g => {
+        const items = allSkills.filter(g.match);
+        if (!items.length) return "";
+        return `
+          <div class="tag-edit-group">
+            <div class="tag-edit-group-lbl">${esc(tr(g.key))}</div>
+            <div class="tag-edit-chips">
+              ${items.map(col => `
+                <button type="button" class="goal-chip tag-edit-chip ${selected.has(col) ? "active" : ""}" data-cal-tag="${esc(col)}">
+                  ${esc(cleanColName(col))}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
     const body = document.getElementById("tagEditorBody");
     body.innerHTML = `
       <div class="tag-edit-map-hero" style="${bgStyle(md5)}">
@@ -3594,13 +3619,7 @@ async function openTagEditorModal(md5) {
           <div class="tag-edit-stats">${renderStatChips(m)}</div>
         </div>
       </div>
-      <div class="tag-edit-chips" id="tagEditChips">
-        ${allSkills.map(col => `
-          <button type="button" class="goal-chip tag-edit-chip ${selected.has(col) ? "active" : ""}" data-cal-tag="${esc(col)}">
-            ${esc(cleanColName(col))}
-          </button>
-        `).join("")}
-      </div>
+      <div class="tag-edit-groups" id="tagEditChips">${groupsHtml}</div>
     `;
     body.querySelectorAll("[data-cal-tag]").forEach(btn => {
       btn.addEventListener("click", () => {

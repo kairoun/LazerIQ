@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -80,6 +81,7 @@ pub struct AppState {
     pub sync_state: Arc<Mutex<SyncState>>,
     pub preview_info_cache: Arc<Mutex<HashMap<String, Value>>>,
     pub notices: Arc<Mutex<Vec<Value>>>,
+    pub browser_seen: Arc<AtomicBool>,
     pub allow_process_exit: bool,
 }
 
@@ -131,6 +133,7 @@ impl AppState {
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
             notices: Arc::new(Mutex::new(Vec::new())),
+            browser_seen: Arc::new(AtomicBool::new(false)),
             allow_process_exit: true,
         }
     }
@@ -185,6 +188,7 @@ impl AppState {
             sync_state: Arc::new(Mutex::new(SyncState::default())),
             preview_info_cache: Arc::new(Mutex::new(HashMap::new())),
             notices: Arc::new(Mutex::new(Vec::new())),
+            browser_seen: Arc::new(AtomicBool::new(false)),
             allow_process_exit: false,
         }
     }
@@ -752,7 +756,7 @@ async fn api_onboarding_status(State(state): State<AppState>) -> Result<Json<Val
         .unwrap_or(0);
     let tag_cnt: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM collections WHERE name LIKE '*%'",
+            "SELECT COUNT(*) FROM collections WHERE name LIKE '*%' AND LOWER(name) NOT LIKE '*coach/%'",
             [],
             |r| r.get(0),
         )
@@ -807,7 +811,7 @@ async fn api_get_settings(State(state): State<AppState>) -> Result<Json<Value>, 
     let conn = state.open_db()?;
 
     let mut stmt = conn
-        .prepare("SELECT name, map_count, is_coach_tag FROM collections WHERE name LIKE '*%' ORDER BY map_count DESC")
+        .prepare("SELECT name, map_count, is_coach_tag FROM collections WHERE name LIKE '*%' AND LOWER(name) NOT LIKE '*coach/%' ORDER BY map_count DESC")
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let cols_iter = stmt
         .query_map([], |r| {
@@ -1315,6 +1319,10 @@ fn launch_osu_lazer(state: &AppState, arg: &str) -> Result<(), ApiError> {
     if IS_WINDOWS {
         if cmd_str.trim().is_empty() || cmd_str.trim().eq_ignore_ascii_case("auto") {
             shell_open_target(arg).map_err(|e| ApiError::internal(e.to_string()))?;
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(250));
+                crate::platform_utils::focus_osu_window();
+            });
             return Ok(());
         }
         let (extra_env, argv, resolved) = settings::parse_launcher_command(&cmd_str);
@@ -1330,10 +1338,18 @@ fn launch_osu_lazer(state: &AppState, arg: &str) -> Result<(), ApiError> {
                     .stderr(Stdio::null());
                 configure_detached_command(&mut cmd);
                 cmd.spawn().map_err(|e| ApiError::internal(e.to_string()))?;
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(250));
+                    crate::platform_utils::focus_osu_window();
+                });
                 return Ok(());
             }
         }
         shell_open_target(arg).map_err(|e| ApiError::internal(e.to_string()))?;
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(250));
+            crate::platform_utils::focus_osu_window();
+        });
         return Ok(());
     }
 
@@ -1418,12 +1434,20 @@ fn launch_osu_lazer(state: &AppState, arg: &str) -> Result<(), ApiError> {
                     )));
                 }
                 // Exit code 0 right away is normal when forwarding `osu://` or `.osr` to an already-running instance.
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(200));
+                    crate::platform_utils::focus_osu_window();
+                });
                 return Ok(());
             }
             Ok(None) => continue,
             Err(_) => break,
         }
     }
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        crate::platform_utils::focus_osu_window();
+    });
     Ok(())
 }
 
@@ -2703,6 +2727,7 @@ async fn api_tosu_grant_memory(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn ws_live(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    state.browser_seen.store(true, Ordering::Relaxed);
     ws.on_upgrade(move |socket| handle_live_ws(socket, state))
 }
 
