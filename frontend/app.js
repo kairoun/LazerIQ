@@ -3581,9 +3581,6 @@ async function openTagEditorModal(md5) {
     const m = info.map || {};
     const selected = new Set(m.current_tags || []);
     const allSkills = info.canonical_skillsets || [];
-    const lenSec = Math.max(0, Math.round(Number(m.length_ms || 0) / 1000));
-    const lenStr = lenSec > 0 ? `${String(Math.floor(lenSec / 60)).padStart(2, "0")}:${String(lenSec % 60).padStart(2, "0")}` : "";
-
     const body = document.getElementById("tagEditorBody");
     body.innerHTML = `
       <div class="tag-edit-map-hero" style="${bgStyle(md5)}">
@@ -3594,15 +3591,7 @@ async function openTagEditorModal(md5) {
             ${m.artist ? `<span>${esc(m.artist)}</span>` : ""}
             ${m.creator ? `<span class="tag-edit-mapper">${esc(tr("similar.mapped_by", { mapper: m.creator }))}</span>` : ""}
           </div>
-          <div class="tag-edit-stats">
-            <span class="stat-pill sr">${Number(m.star_rating || 0).toFixed(2)} ${uiIcon("star", 11)}</span>
-            <span class="stat-pill">${Math.round(Number(m.bpm || 0))} BPM</span>
-            <span class="stat-pill">AR ${Number(m.ar || 0).toFixed(1).replace(/\.0$/, "")}</span>
-            <span class="stat-pill">CS ${Number(m.cs || 0).toFixed(1).replace(/\.0$/, "")}</span>
-            <span class="stat-pill">OD ${Number(m.od || 0).toFixed(1).replace(/\.0$/, "")}</span>
-            <span class="stat-pill">HP ${Number(m.hp || 0).toFixed(1).replace(/\.0$/, "")}</span>
-            ${lenStr ? `<span class="stat-pill btn-with-ic">${uiIcon("clock", 11)}<span>${lenStr}</span></span>` : ""}
-          </div>
+          <div class="tag-edit-stats">${renderStatChips(m)}</div>
         </div>
       </div>
       <div class="tag-edit-chips" id="tagEditChips">
