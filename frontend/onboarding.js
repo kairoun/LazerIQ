@@ -77,27 +77,17 @@
         id: "welcome",
         pose: "welcome",
         tab: "overview",
-        selector: null,
+        selector: "#overviewQuickStart",
         title: tr("ob.step_welcome_title"),
         text: tr("ob.step_welcome_text"),
-        tip: tr("ob.step_welcome_tip"),
-      },
-      {
-        id: "setup",
-        pose: "guide",
-        tab: "overview",
-        selector: "#settingsBtn",
-        clickOpensSettings: true,
-        title: tr("ob.step_setup_title"),
-        text: tr("ob.step_setup_text"),
         interactiveSetup: true,
-        tip: tr("ob.step_setup_tip"),
+        tip: tr("ob.step_welcome_tip"),
       },
       {
         id: "overview",
         pose: "guide",
         tab: "overview",
-        selector: "#tab-overview",
+        selector: "#overviewFormPanel",
         title: tr("ob.step_overview_title"),
         text: tr("ob.step_overview_text"),
         tip: tr("ob.step_overview_tip"),
@@ -106,64 +96,37 @@
         id: "live",
         pose: "focus",
         tab: "live",
-        selector: '.nav-tab[data-tab="live"]',
+        selector: "#liveSessionPanel",
         title: tr("ob.step_live_title"),
         text: tr("ob.step_live_text"),
         tip: tr("ob.step_live_tip"),
       },
       {
-        id: "coach",
-        pose: "guide",
+        id: "training",
+        pose: "excited",
         tab: "coach",
-        selector: '.nav-tab[data-tab="coach"]',
-        title: tr("ob.step_coach_title"),
-        text: tr("ob.step_coach_text"),
+        selector: "#coachWorkoutPanel",
+        title: tr("ob.step_training_title"),
+        text: tr("ob.step_training_text"),
         tip: tr("ob.step_coach_tip"),
       },
       {
         id: "farm",
         pose: "excited",
         tab: "farm",
-        selector: '.nav-tab[data-tab="farm"]',
+        selector: "#farmHeaderPanel",
         title: tr("ob.step_farm_title"),
         text: tr("ob.step_farm_text"),
         tip: tr("ob.step_farm_tip"),
       },
       {
-        id: "trends",
-        pose: "guide",
-        tab: "trends",
-        selector: '.nav-tab[data-tab="trends"]',
-        title: tr("ob.step_trends_title"),
-        text: tr("ob.step_trends_text"),
-        tip: tr("ob.step_trends_tip"),
-      },
-      {
-        id: "sessions",
-        pose: "guide",
-        tab: "sessions",
-        selector: '.nav-tab[data-tab="sessions"]',
-        title: tr("ob.step_sessions_title"),
-        text: tr("ob.step_sessions_text"),
-        tip: tr("ob.step_sessions_tip"),
-      },
-      {
-        id: "replays",
+        id: "analytics",
         pose: "focus",
         tab: "replays",
-        selector: '.nav-tab[data-tab="replays"]',
-        title: tr("ob.step_replays_title"),
-        text: tr("ob.step_replays_text"),
+        selector: "#contextSubnav",
+        title: tr("ob.step_analytics_title"),
+        text: tr("ob.step_analytics_text"),
         tip: tr("ob.step_replays_tip"),
-      },
-      {
-        id: "finish",
-        pose: "excited",
-        tab: "overview",
-        selector: "#settingsBtn",
-        title: tr("ob.step_finish_title"),
-        text: tr("ob.step_finish_text"),
-        tip: tr("ob.step_finish_tip"),
       },
     ];
   }
@@ -237,7 +200,7 @@
       }
     });
     document.getElementById("obCloseReplayBtn").addEventListener("click", () => {
-      if (!obState.mandatory) closeOverlay();
+      finishOnboarding();
     });
     document.getElementById("obSpotlight").addEventListener("click", () => {
       const step = getSteps()[obState.stepIdx];
@@ -413,7 +376,7 @@
     nextBtn.textContent = isLast ? tr("ob.finish") : tr("ob.next");
 
     const closeBtn = document.getElementById("obCloseReplayBtn");
-    closeBtn.classList.toggle("hidden", obState.mandatory);
+    closeBtn.classList.remove("hidden");
 
     const dotsEl = document.getElementById("obDots");
     dotsEl.innerHTML = steps.map((_, i) =>
@@ -460,7 +423,7 @@
 
   async function start(isReplay = false) {
     ensureDom();
-    obState.mandatory = !isReplay;
+    obState.mandatory = false;
     obState.active = true;
     await Promise.all([refreshStatus(), refreshAssets()]);
 
@@ -502,12 +465,7 @@
           return;
         }
         if (ev.key === "Escape") {
-          if (obState.mandatory) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-          } else {
-            closeOverlay();
-          }
+          finishOnboarding();
         }
       };
       window.addEventListener("keydown", obState.keyHandler, true);

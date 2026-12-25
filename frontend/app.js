@@ -15,6 +15,9 @@ const state = {
   lastFormItems: [],
   formSortBy: "form",
   formSortDir: "desc",
+  formShowAll: false,
+  lastTrainingTab: "coach",
+  lastAnalyticsTab: "trends",
   lastFatigueCurve: [],
   lastPeakWindow: null,
   fatigueMode: "misses",
@@ -921,49 +924,25 @@ function renderHistogram(hist, meanOffset, widthPx = 640) {
 const FORM_STATUS_RANK = { hot: 5, stable: 4, cold: 3, low_data: 2, rusty: 1 };
 
 function updateFormSortButtons() {
-  const specs = [
-    {
-      id: "formSortFormBtn",
-      key: "form",
-      label: tr("overview.sort_form"),
-      descTitle: tr("overview.sort_form_desc"),
-      ascTitle: tr("overview.sort_form_asc"),
-      defaultDir: "desc",
-    },
-    {
-      id: "formSortAccBtn",
-      key: "acc",
-      label: tr("overview.sort_acc"),
-      descTitle: tr("overview.sort_acc_desc"),
-      ascTitle: tr("overview.sort_acc_asc"),
-      defaultDir: "desc",
-    },
-    {
-      id: "formSortMissesBtn",
-      key: "misses",
-      label: tr("overview.sort_misses"),
-      descTitle: tr("overview.sort_misses_desc"),
-      ascTitle: tr("overview.sort_misses_asc"),
-      defaultDir: "asc",
-    },
-    {
-      id: "formSortAlphaBtn",
-      key: "alpha",
-      label: tr("overview.sort_alpha"),
-      descTitle: tr("overview.sort_alpha_desc"),
-      ascTitle: tr("overview.sort_alpha_asc"),
-      defaultDir: "asc",
-    },
-  ];
-  const arrow = state.formSortDir === "asc" ? uiIcon("arrowUp", 12) : uiIcon("arrowDown", 12);
-  for (const s of specs) {
-    const btn = document.getElementById(s.id);
-    if (!btn) continue;
-    const isActive = state.formSortBy === s.key;
-    btn.classList.toggle("active", isActive);
-    btn.innerHTML = `<span>${esc(s.label)}</span>${isActive ? arrow : ""}`;
-    const effDir = isActive ? state.formSortDir : s.defaultDir;
-    btn.title = effDir === "asc" ? s.ascTitle : s.descTitle;
+  const btn = document.getElementById("formSortMenuBtn");
+  const menu = document.getElementById("formSortMenu");
+  const curKey = `${state.formSortBy}:${state.formSortDir}`;
+  const labelMap = {
+    "form:desc": tr("overview.sort_form_desc"),
+    "form:asc": tr("overview.sort_form_asc"),
+    "acc:desc": tr("overview.sort_acc_desc"),
+    "misses:asc": tr("overview.sort_misses_asc"),
+    "alpha:asc": tr("overview.sort_alpha_asc"),
+  };
+  const activeLabel = labelMap[curKey] || tr("overview.sort_form_desc");
+  if (btn) {
+    btn.innerHTML = `<span>${esc(tr("overview.sort_btn", { label: activeLabel }))}</span>${uiIcon("arrowDown", 12)}`;
+  }
+  if (menu) {
+    menu.querySelectorAll(".sort-menu-item").forEach(item => {
+      const k = `${item.dataset.fsort}:${item.dataset.fdir}`;
+      item.classList.toggle("active", k === curKey);
+    });
   }
 }
 
@@ -1055,7 +1034,8 @@ function renderFormCards() {
     });
   }
 
-  grid.innerHTML = items.map((f, idx) => {
+  const visibleItems = state.formShowAll ? items : items.slice(0, 6);
+  grid.innerHTML = visibleItems.map((f, idx) => {
     const acc = f.recent.acc ?? f.baseline.acc;
     const misses = f.recent.misses ?? f.baseline.misses;
     const barColor = f.status === "hot" ? "#82c44c" : (f.status === "cold" ? "#de6e6e" : (f.status === "rusty" ? "#deb24c" : "#5ea9e6"));
@@ -1076,8 +1056,21 @@ function renderFormCards() {
     `;
   }).join("");
 
+  const toggleWrap = document.getElementById("formToggleWrap");
+  const toggleBtn = document.getElementById("btnFormToggleAll");
+  if (toggleWrap && toggleBtn) {
+    if (items.length > 6) {
+      toggleWrap.classList.remove("hidden");
+      toggleBtn.textContent = state.formShowAll
+        ? tr("overview.collapse_skillsets")
+        : tr("overview.show_all_skillsets", { count: items.length });
+    } else {
+      toggleWrap.classList.add("hidden");
+    }
+  }
+
   grid.querySelectorAll(".form-card").forEach(card => {
-    const f = items[Number(card.dataset.fidx)];
+    const f = visibleItems[Number(card.dataset.fidx)];
     card.addEventListener("mouseenter", ev => {
       if (!f) return;
       showChartTooltip(buildFormTooltipHtml(f, statusMap[f.status] || ""), ev);
@@ -4600,12 +4593,13 @@ async function saveSettingsModal() {
 
 // ---------------- NAVIGATION, PERIOD & SYNC ----------------
 const PERIOD_TABS = new Set(["overview", "trends", "sessions", "replays"]);
+const TRAINING_TABS = new Set(["coach", "farm", "similar"]);
+const ANALYTICS_TABS = new Set(["trends", "sessions", "replays"]);
 
 function syncPeriodBarVisibility() {
-  const showPeriod = PERIOD_TABS.has(state.tab);
-  document.querySelector(".period-controls")?.classList.toggle("hidden", !showPeriod);
-  document.getElementById("activeWindowText")?.classList.toggle("hidden", !showPeriod);
-  if (!showPeriod) {
+  const showStrip = PERIOD_TABS.has(state.tab);
+  document.getElementById("profileStrip")?.classList.toggle("hidden", !showStrip);
+  if (!showStrip) {
     document.getElementById("customDateBar")?.classList.add("hidden");
   }
 }
@@ -4640,12 +4634,36 @@ function reloadCurrentTab() {
 }
 
 function switchTab(tab) {
-  state.tab = tab;
+  let target = tab;
+  if (tab === "training") target = state.lastTrainingTab || "coach";
+  if (tab === "analytics") target = state.lastAnalyticsTab || "trends";
+  if (TRAINING_TABS.has(target)) state.lastTrainingTab = target;
+  if (ANALYTICS_TABS.has(target)) state.lastAnalyticsTab = target;
+
+  state.tab = target;
   hideChartTooltip();
-  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + tab));
+
+  const topGroup = TRAINING_TABS.has(target)
+    ? "training"
+    : (ANALYTICS_TABS.has(target) ? "analytics" : target);
+
+  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === topGroup));
+  document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + target));
+
+  const subnav = document.getElementById("contextSubnav");
+  const subTr = document.getElementById("subtabs-training");
+  const subAn = document.getElementById("subtabs-analytics");
+  if (subnav && subTr && subAn) {
+    const showTr = topGroup === "training";
+    const showAn = topGroup === "analytics";
+    subnav.classList.toggle("hidden", !showTr && !showAn);
+    subTr.classList.toggle("hidden", !showTr);
+    subAn.classList.toggle("hidden", !showAn);
+    subnav.querySelectorAll(".subtab").forEach(b => b.classList.toggle("active", b.dataset.subtab === target));
+  }
+
   syncPeriodBarVisibility();
-  observeLazyBackgrounds(document.getElementById("tab-" + tab));
+  observeLazyBackgrounds(document.getElementById("tab-" + target));
   reloadCurrentTab();
 }
 
@@ -4711,6 +4729,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     await window.I18N.load();
   }
   document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  document.querySelectorAll("#contextSubnav .subtab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.subtab)));
+  document.querySelectorAll("#overviewQuickStart [data-go-tab]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goTab)));
+  document.getElementById("guideBtn")?.addEventListener("click", () => {
+    window.LazerOnboarding?.start(true);
+  });
+
+  // Collapsible Coach weekly + debrief summary
+  const applyCoachSummaryState = collapsed => {
+    const body = document.getElementById("coachSummaryBody");
+    const btn = document.getElementById("btnToggleCoachSummary");
+    if (body) body.classList.toggle("hidden", collapsed);
+    if (btn) btn.textContent = collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse");
+  };
+  let coachSummaryCollapsed = false;
+  try {
+    coachSummaryCollapsed = localStorage.getItem("lazeriq.coachSummaryCollapsed") === "1";
+  } catch {}
+  applyCoachSummaryState(coachSummaryCollapsed);
+  document.getElementById("btnToggleCoachSummary")?.addEventListener("click", () => {
+    coachSummaryCollapsed = !coachSummaryCollapsed;
+    try { localStorage.setItem("lazeriq.coachSummaryCollapsed", coachSummaryCollapsed ? "1" : "0"); } catch {}
+    applyCoachSummaryState(coachSummaryCollapsed);
+  });
 
   document.querySelectorAll("#rangePresets .seg-btn").forEach(btn => {
     btn.addEventListener("click", ev => {
@@ -4747,7 +4788,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
-  // Restore saved Skillset Form sort preference and wire toggle buttons
+  // Restore saved Skillset Form sort preference and wire compact sort menu + Show All toggle
   try {
     const savedSort = JSON.parse(localStorage.getItem("lazeriq.formSort") || "null");
     if (savedSort && ["form", "acc", "misses", "alpha"].includes(savedSort.by) && ["asc", "desc"].includes(savedSort.dir)) {
@@ -4756,20 +4797,28 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   } catch {}
   updateFormSortButtons();
-  document.querySelectorAll("#formSortGroup .seg-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.fsort || "form";
-      if (state.formSortBy === target) {
-        state.formSortDir = state.formSortDir === "asc" ? "desc" : "asc";
-      } else {
-        state.formSortBy = target;
-        state.formSortDir = (target === "alpha" || target === "misses") ? "asc" : "desc";
-      }
+  const sortMenuBtn = document.getElementById("formSortMenuBtn");
+  const sortMenu = document.getElementById("formSortMenu");
+  sortMenuBtn?.addEventListener("click", ev => {
+    ev.stopPropagation();
+    sortMenu?.classList.toggle("hidden");
+  });
+  sortMenu?.querySelectorAll(".sort-menu-item").forEach(item => {
+    item.addEventListener("click", ev => {
+      ev.stopPropagation();
+      state.formSortBy = item.dataset.fsort || "form";
+      state.formSortDir = item.dataset.fdir || "desc";
       try {
         localStorage.setItem("lazeriq.formSort", JSON.stringify({ by: state.formSortBy, dir: state.formSortDir }));
       } catch {}
+      sortMenu.classList.add("hidden");
       renderFormCards();
     });
+  });
+  document.addEventListener("click", () => sortMenu?.classList.add("hidden"));
+  document.getElementById("btnFormToggleAll")?.addEventListener("click", () => {
+    state.formShowAll = !state.formShowAll;
+    renderFormCards();
   });
 
   document.getElementById("trendCollection").addEventListener("change", loadTrends);

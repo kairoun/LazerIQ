@@ -21,15 +21,12 @@
       <nav class="nav-tabs" id="navTabs">
         <button class="nav-tab active" data-tab="overview" data-i18n="nav.overview">Overview</button>
         <button class="nav-tab" data-tab="live"><span class="live-dot" id="navLiveDot"></span><span data-i18n="nav.live">Live</span></button>
-        <button class="nav-tab" data-tab="coach" data-i18n="nav.coach">Coach</button>
-        <button class="nav-tab" data-tab="farm" data-i18n="nav.farm">PP Farm</button>
-        <button class="nav-tab" data-tab="similar" data-i18n="nav.similar">Similar</button>
-        <button class="nav-tab" data-tab="trends" data-i18n="nav.trends">Trends</button>
-        <button class="nav-tab" data-tab="sessions" data-i18n="nav.sessions">Sessions</button>
-        <button class="nav-tab" data-tab="replays" data-i18n="nav.replays">Replays</button>
+        <button class="nav-tab" data-tab="training" data-i18n="nav.training">Training</button>
+        <button class="nav-tab" data-tab="analytics" data-i18n="nav.analytics">Analytics</button>
       </nav>
 
       <div class="nav-right">
+        <button id="guideBtn" class="btn-ghost" data-i18n="nav.guide" data-i18n-title="nav.guide_title" title="Interactive guide with Iris">Guide</button>
         <button id="syncBtn" class="btn-subtle" data-i18n="common.refresh" data-i18n-title="common.refresh_title" title="Sync osu!lazer database and profile">Refresh</button>
         <button id="settingsBtn" class="btn-icon" data-i18n-title="common.settings" data-i18n-aria="common.settings" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -44,8 +41,22 @@
   <div id="syncBanner" class="sync-banner hidden"></div>
 
   <div class="page-sheet">
-    <!-- Profile & Period Strip -->
-    <section class="profile-strip">
+    <!-- Contextual Sub-navigation Bar (Training / Analytics) -->
+    <div id="contextSubnav" class="context-subnav hidden">
+      <div class="subtab-group hidden" id="subtabs-training">
+        <button class="subtab active" data-subtab="coach" data-i18n="nav.coach_day">Daily Coach</button>
+        <button class="subtab" data-subtab="farm" data-i18n="nav.farm">PP Farm</button>
+        <button class="subtab" data-subtab="similar" data-i18n="nav.similar">Similar</button>
+      </div>
+      <div class="subtab-group hidden" id="subtabs-analytics">
+        <button class="subtab active" data-subtab="trends" data-i18n="nav.trends">Trends</button>
+        <button class="subtab" data-subtab="sessions" data-i18n="nav.sessions">Sessions</button>
+        <button class="subtab" data-subtab="replays" data-i18n="nav.replays">Replays</button>
+      </div>
+    </div>
+
+    <!-- Profile & Period Strip (Contextual: Overview & Analytics only) -->
+    <section class="profile-strip" id="profileStrip">
       <div class="profile-meta">
         <div class="profile-line">
           <span class="player-name" id="playerName">Player</span>
@@ -78,14 +89,54 @@
     <main class="content">
       <!-- TAB 1: OVERVIEW -->
       <section id="tab-overview" class="tab-panel active">
-        <div class="panel">
+        <div class="quick-start-grid" id="overviewQuickStart">
+          <button type="button" class="qs-card" data-go-tab="coach">
+            <div class="qs-title" data-i18n="overview.qs_coach_title">Build Today's Workout</div>
+            <div class="qs-sub" data-i18n="overview.qs_coach_sub">3-phase playlist tailored to your form and goals</div>
+          </button>
+          <button type="button" class="qs-card" data-go-tab="farm">
+            <div class="qs-title" data-i18n="overview.qs_farm_title">Find PP Farm Picks</div>
+            <div class="qs-sub" data-i18n="overview.qs_farm_sub">Comfortable FC targets, close chokes, and ceiling maps</div>
+          </button>
+          <button type="button" class="qs-card" data-go-tab="live">
+            <div class="qs-title" data-i18n="overview.qs_live_title">Open Live Monitor</div>
+            <div class="qs-sub" data-i18n="overview.qs_live_sub">Real-time UR, retries, session phase, and alerts</div>
+          </button>
+        </div>
+
+        <div class="panel" id="overviewFormPanel">
+          <div class="panel-head">
+            <div>
+              <h2 id="formHeading" data-i18n="overview.form_heading">Skillset Form</h2>
+            </div>
+            <div class="head-actions">
+              <div id="neglectedPills" class="neglected-row"></div>
+              <div class="sort-menu-wrap" id="formSortMenuWrap">
+                <button type="button" class="btn-subtle btn-with-ic" id="formSortMenuBtn"></button>
+                <div class="sort-menu-pop hidden" id="formSortMenu">
+                  <button type="button" class="sort-menu-item" data-fsort="form" data-fdir="desc" data-i18n="overview.sort_form_desc">By Form (best first)</button>
+                  <button type="button" class="sort-menu-item" data-fsort="form" data-fdir="asc" data-i18n="overview.sort_form_asc">By Form (slumps first)</button>
+                  <button type="button" class="sort-menu-item" data-fsort="acc" data-fdir="desc" data-i18n="overview.sort_acc_desc">By Accuracy (high → low)</button>
+                  <button type="button" class="sort-menu-item" data-fsort="misses" data-fdir="asc" data-i18n="overview.sort_misses_asc">By Misses (cleanest first)</button>
+                  <button type="button" class="sort-menu-item" data-fsort="alpha" data-fdir="asc" data-i18n="overview.sort_alpha_asc">Alphabetical (A → Z)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="formGrid" class="form-grid"></div>
+          <div id="formToggleWrap" class="form-toggle-wrap hidden">
+            <button type="button" id="btnFormToggleAll" class="btn-subtle"></button>
+          </div>
+        </div>
+
+        <div class="panel" id="overviewFatiguePanel">
           <div class="panel-head">
             <div>
               <h2 data-i18n="overview.fatigue_title">Fatigue</h2>
               <div class="panel-sub" id="fatigueSub"></div>
             </div>
             <div class="head-actions">
-              <div class="seg-group" id="fatigueModeGroup">
+              <div class="seg-group seg-neutral" id="fatigueModeGroup">
                 <button class="seg-btn active" data-fmode="misses" data-i18n="overview.mode_misses">Acc + Misses</button>
                 <button class="seg-btn" data-fmode="ur" data-i18n="overview.mode_ur">Acc + UR</button>
               </div>
@@ -93,24 +144,6 @@
           </div>
           <div id="fatigueChart" class="chart-area fatigue-tall"></div>
           <div class="fatigue-legend" id="fatigueLegend"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 id="formHeading" data-i18n="overview.form_heading">Skillset Form</h2>
-            </div>
-            <div class="head-actions">
-              <div id="neglectedPills" class="neglected-row"></div>
-              <div class="seg-group" id="formSortGroup">
-                <button class="seg-btn btn-with-ic active" data-fsort="form" id="formSortFormBtn"></button>
-                <button class="seg-btn btn-with-ic" data-fsort="acc" id="formSortAccBtn"></button>
-                <button class="seg-btn btn-with-ic" data-fsort="misses" id="formSortMissesBtn"></button>
-                <button class="seg-btn btn-with-ic" data-fsort="alpha" id="formSortAlphaBtn"></button>
-              </div>
-            </div>
-          </div>
-          <div id="formGrid" class="form-grid"></div>
         </div>
       </section>
 
@@ -168,27 +201,35 @@
 
       <!-- TAB 3: PERSONAL COACH -->
       <section id="tab-coach" class="tab-panel">
-        <div class="hero-metrics" id="coachWeeklyKpis"></div>
-
-        <div class="coach-top-grid">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
-              </div>
-              <div id="coachFormChips" class="neglected-row"></div>
-            </div>
-            <div id="coachPrioritiesGrid" class="coach-priorities"></div>
+        <div class="coach-summary-wrap" id="coachSummaryWrap">
+          <div class="coach-summary-bar">
+            <span class="coach-summary-title" data-i18n="coach.summary_bar_title">Weekly Recap & Session Debrief</span>
+            <button type="button" class="btn-ghost" id="btnToggleCoachSummary" data-i18n="coach.summary_collapse">Collapse</button>
           </div>
+          <div class="coach-summary-body" id="coachSummaryBody">
+            <div class="hero-metrics" id="coachWeeklyKpis"></div>
 
-          <div class="panel" id="coachDebriefPanel">
-            <div class="panel-head">
-              <div>
-                <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+            <div class="coach-top-grid">
+              <div class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
+                  </div>
+                  <div id="coachFormChips" class="neglected-row"></div>
+                </div>
+                <div id="coachPrioritiesGrid" class="coach-priorities"></div>
               </div>
-              <select id="debriefSessionSelect" class="osu-select"></select>
+
+              <div class="panel" id="coachDebriefPanel">
+                <div class="panel-head">
+                  <div>
+                    <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+                  </div>
+                  <select id="debriefSessionSelect" class="osu-select"></select>
+                </div>
+                <div id="debriefContent"></div>
+              </div>
             </div>
-            <div id="debriefContent"></div>
           </div>
         </div>
 
@@ -324,7 +365,7 @@
       <!-- TAB 4: TRENDS -->
       <section id="tab-trends" class="tab-panel">
         <div class="trends-toolbar">
-          <div class="seg-group" id="trendMetricTabs">
+          <div class="seg-group seg-neutral" id="trendMetricTabs">
             <button class="seg-btn active" data-tmetric="avg_acc" data-i18n="trends.metric_acc">Accuracy %</button>
             <button class="seg-btn" data-tmetric="avg_sr" data-i18n="trends.metric_sr">Star Rating</button>
             <button class="seg-btn" data-tmetric="avg_misses" data-i18n="trends.metric_misses">Misses</button>
@@ -336,7 +377,7 @@
             <select id="trendCollection" class="osu-select">
               <option value="" data-i18n="common.all_skillsets">All Skillsets</option>
             </select>
-            <div class="seg-group" id="trendGroupBtns">
+            <div class="seg-group seg-neutral" id="trendGroupBtns">
               <button class="seg-btn" data-tgrp="day" data-i18n="trends.group_day">Days</button>
               <button class="seg-btn active" data-tgrp="week" data-i18n="trends.group_week">Weeks</button>
               <button class="seg-btn" data-tgrp="month" data-i18n="trends.group_month">Months</button>
