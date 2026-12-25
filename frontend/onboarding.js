@@ -1,8 +1,9 @@
 (() => {
   const obState = {
     active: false,
-    mandatory: true,
+    mandatory: false,
     stepIdx: 0,
+    scopeTab: null, // null = first-launch welcome; tab id = per-tab interactive guide
     status: null,
     assets: {},
     resizeHandler: null,
@@ -72,6 +73,151 @@
   }
 
   function getSteps() {
+    const tab = obState.scopeTab;
+    if (tab === "overview") {
+      return [
+        {
+          id: "ov_qs",
+          pose: "welcome",
+          tab: "overview",
+          selector: "#overviewQuickStart",
+          title: tr("ob.tab_ov_qs_title"),
+          text: tr("ob.tab_ov_qs_text"),
+          tip: tr("ob.step_overview_tip"),
+        },
+        {
+          id: "ov_form",
+          pose: "guide",
+          tab: "overview",
+          selector: "#overviewFormPanel",
+          title: tr("ob.step_overview_title"),
+          text: tr("ob.step_overview_text"),
+        },
+        {
+          id: "ov_fatigue",
+          pose: "focus",
+          tab: "overview",
+          selector: "#overviewFatiguePanel",
+          title: tr("ob.tab_ov_fat_title"),
+          text: tr("ob.tab_ov_fat_text"),
+        },
+      ];
+    }
+    if (tab === "live") {
+      return [
+        {
+          id: "live_sess",
+          pose: "focus",
+          tab: "live",
+          selector: "#liveSessionPanel",
+          title: tr("ob.step_live_title"),
+          text: tr("ob.step_live_text"),
+          tip: tr("ob.step_live_tip"),
+        },
+        {
+          id: "live_feed",
+          pose: "guide",
+          tab: "live",
+          selector: ".live-feed-panel",
+          title: tr("ob.tab_live_feed_title"),
+          text: tr("ob.tab_live_feed_text"),
+        },
+      ];
+    }
+    if (tab === "coach") {
+      return [
+        {
+          id: "coach_sum",
+          pose: "guide",
+          tab: "coach",
+          selector: "#coachSummaryWrap",
+          title: tr("ob.tab_coach_sum_title"),
+          text: tr("ob.tab_coach_sum_text"),
+        },
+        {
+          id: "coach_wo",
+          pose: "excited",
+          tab: "coach",
+          selector: "#coachWorkoutPanel",
+          title: tr("ob.step_coach_title"),
+          text: tr("ob.step_coach_text"),
+          tip: tr("ob.step_coach_tip"),
+        },
+      ];
+    }
+    if (tab === "farm") {
+      return [
+        {
+          id: "farm_head",
+          pose: "excited",
+          tab: "farm",
+          selector: "#farmHeaderPanel",
+          title: tr("ob.step_farm_title"),
+          text: tr("ob.step_farm_text"),
+          tip: tr("ob.step_farm_tip"),
+        },
+        {
+          id: "farm_sec",
+          pose: "guide",
+          tab: "farm",
+          selector: "#farmSections",
+          title: tr("ob.tab_farm_sec_title"),
+          text: tr("ob.tab_farm_sec_text"),
+        },
+      ];
+    }
+    if (tab === "similar") {
+      return [
+        {
+          id: "sim_head",
+          pose: "guide",
+          tab: "similar",
+          selector: "#similarHeaderPanel",
+          title: tr("ob.tab_sim_title"),
+          text: tr("ob.tab_sim_text"),
+        },
+      ];
+    }
+    if (tab === "trends") {
+      return [
+        {
+          id: "tr_main",
+          pose: "guide",
+          tab: "trends",
+          selector: "#tab-trends",
+          title: tr("ob.step_trends_title"),
+          text: tr("ob.step_trends_text"),
+          tip: tr("ob.step_trends_tip"),
+        },
+      ];
+    }
+    if (tab === "sessions") {
+      return [
+        {
+          id: "sess_main",
+          pose: "guide",
+          tab: "sessions",
+          selector: "#tab-sessions",
+          title: tr("ob.step_sessions_title"),
+          text: tr("ob.step_sessions_text"),
+          tip: tr("ob.step_sessions_tip"),
+        },
+      ];
+    }
+    if (tab === "replays") {
+      return [
+        {
+          id: "rep_main",
+          pose: "focus",
+          tab: "replays",
+          selector: "#tab-replays",
+          title: tr("ob.step_replays_title"),
+          text: tr("ob.step_replays_text"),
+          tip: tr("ob.step_replays_tip"),
+        },
+      ];
+    }
+    // First-launch short welcome (2 steps): setup + how per-tab Guide works
     return [
       {
         id: "welcome",
@@ -84,49 +230,12 @@
         tip: tr("ob.step_welcome_tip"),
       },
       {
-        id: "overview",
-        pose: "guide",
+        id: "guide_hint",
+        pose: "excited",
         tab: "overview",
-        selector: "#overviewFormPanel",
-        title: tr("ob.step_overview_title"),
-        text: tr("ob.step_overview_text"),
-        tip: tr("ob.step_overview_tip"),
-      },
-      {
-        id: "live",
-        pose: "focus",
-        tab: "live",
-        selector: "#liveSessionPanel",
-        title: tr("ob.step_live_title"),
-        text: tr("ob.step_live_text"),
-        tip: tr("ob.step_live_tip"),
-      },
-      {
-        id: "training",
-        pose: "excited",
-        tab: "coach",
-        selector: "#coachWorkoutPanel",
-        title: tr("ob.step_training_title"),
-        text: tr("ob.step_training_text"),
-        tip: tr("ob.step_coach_tip"),
-      },
-      {
-        id: "farm",
-        pose: "excited",
-        tab: "farm",
-        selector: "#farmHeaderPanel",
-        title: tr("ob.step_farm_title"),
-        text: tr("ob.step_farm_text"),
-        tip: tr("ob.step_farm_tip"),
-      },
-      {
-        id: "analytics",
-        pose: "focus",
-        tab: "replays",
-        selector: "#contextSubnav",
-        title: tr("ob.step_analytics_title"),
-        text: tr("ob.step_analytics_text"),
-        tip: tr("ob.step_replays_tip"),
+        selector: "#guideBtn",
+        title: tr("ob.welcome_guide_title"),
+        text: tr("ob.welcome_guide_text"),
       },
     ];
   }
@@ -421,8 +530,9 @@
     window.LazerApp?.showToast?.(tr("ob.done_toast"));
   }
 
-  async function start(isReplay = false) {
+  async function start(isReplay = false, scopeTab = null) {
     ensureDom();
+    obState.scopeTab = scopeTab;
     obState.mandatory = false;
     obState.active = true;
     await Promise.all([refreshStatus(), refreshAssets()]);
@@ -489,6 +599,7 @@
 
   window.LazerOnboarding = {
     start,
+    startForTab: tab => start(true, tab || "overview"),
     autoCheck,
     isActive: () => obState.active,
   };

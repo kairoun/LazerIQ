@@ -2854,12 +2854,8 @@ function renderFarm(data) {
 
   const phaseEl = document.getElementById("farmFormPhase");
   if (phaseEl) {
-    phaseEl.innerHTML = metaRowHtml([
-      data.skillset && data.skillset !== "auto" ? esc(tr("farm.focus_label", { label: data.skillset_label || "" })) : esc(form.phase_label || tr("farm.form_ready")),
-      form.sweet_bpm ? esc(tr("farm.comfort_bpm", { bpm: Math.round(form.sweet_bpm) })) : "",
-      form.sweet_ar ? `AR ${Number(form.sweet_ar).toFixed(1)}` : "",
-      form.sweet_cs ? `CS ${Number(form.sweet_cs).toFixed(1)}` : "",
-    ]);
+    phaseEl.textContent = "";
+    phaseEl.classList.add("hidden");
   }
 
   const hotHtml = (form.hot_collections || []).length
@@ -2875,12 +2871,11 @@ function renderFarm(data) {
       <div class="farm-stat-box">
         <div class="fs-label">${esc(tr("farm.shelf_title"))}</div>
         <div class="fs-val">${shelf.has_top ? `${Math.round(shelf.pp_floor)} pp` : esc(tr("farm.shelf_no_data"))}</div>
-        <div class="fs-sub">${shelf.has_top ? esc(tr("farm.shelf_top15", { pp: Math.round(shelf.pp_top15) })) : esc(tr("farm.shelf_enable_sync"))}</div>
+        ${shelf.has_top ? "" : `<div class="fs-sub">${esc(tr("farm.shelf_enable_sync"))}</div>`}
       </div>
       <div class="farm-stat-box">
         <div class="fs-label">${esc(tr("farm.exp_acc_title"))}</div>
         <div class="fs-val" style="color:var(--data-green)">${Number(form.expected_acc || 98.5).toFixed(1)}%</div>
-        <div class="fs-sub">${esc(tr("farm.exp_acc_sub", { window: form.window_label || tr("be.farm.win_7d") }))}</div>
       </div>
       <div class="farm-stat-box farm-stat-wide">
         <div class="fs-label">${esc(tr("farm.hot_title"))}</div>
@@ -2934,7 +2929,7 @@ function renderFarm(data) {
           const prModTag = (pr && pr.mods && pr.mods !== "NM" && pr.mods !== (m.mods || "NM")) ? ` +${esc(pr.mods)}` : "";
           const rightFoot = pr
             ? `<span class="wo-done-pill btn-with-ic" title="${esc(tr("farm.played_today"))}">${uiIcon("check", 13)}<span>${pr.acc.toFixed(1)}%, ${fmtMisses(pr.nmiss)}${prModTag}</span></span>`
-            : `<span class="farm-reason-txt" title="${esc(m.reason || "")}">${esc(m.reason || "")}</span>`;
+            : "";
 
           return `
           <div class="map-card wo-card ${cardCls}" ${bgLazyAttr(m.md5, 512)} data-farm-card="${esc(m.md5)}" data-farm-score="${esc(pr?.score_id || "")}">
@@ -4732,15 +4727,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll("#contextSubnav .subtab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.subtab)));
   document.querySelectorAll("#overviewQuickStart [data-go-tab]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goTab)));
   document.getElementById("guideBtn")?.addEventListener("click", () => {
-    window.LazerOnboarding?.start(true);
+    window.LazerOnboarding?.startForTab?.(state.tab);
   });
 
   // Collapsible Coach weekly + debrief summary
   const applyCoachSummaryState = collapsed => {
     const body = document.getElementById("coachSummaryBody");
-    const btn = document.getElementById("btnToggleCoachSummary");
+    const pill = document.getElementById("coachSummaryPill");
     if (body) body.classList.toggle("hidden", collapsed);
-    if (btn) btn.textContent = collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse");
+    if (pill) {
+      pill.innerHTML = `${uiIcon(collapsed ? "arrowDown" : "arrowUp", 13)}<span>${esc(collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse"))}</span>`;
+    }
   };
   let coachSummaryCollapsed = false;
   try {

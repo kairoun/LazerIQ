@@ -64,7 +64,7 @@ body {
 .brand-name { font-size: 18px; font-weight: 900; letter-spacing: 0.6px; color: #fff; }
 .brand-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 1.3px; color: var(--text-muted); margin-top: 2px; }
 
-.nav-tabs { display: flex; align-items: stretch; height: 100%; gap: 8px; }
+.nav-tabs { display: flex; align-items: stretch; height: 100%; gap: 8px; margin-right: auto; margin-left: 16px; }
 .nav-tab {
   background: transparent;
   border: none;
@@ -140,9 +140,9 @@ body {
 .profile-strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 12px 24px;
   padding: 12px 22px;
   background: #24212e;
   background-image: repeating-linear-gradient(
@@ -211,35 +211,59 @@ body {
 
 /* ---------- CONTEXT SUB-NAVBAR (TRAINING / ANALYTICS) ---------- */
 .context-subnav {
-  padding: 10px 22px;
-  background: #23202c;
-  border-bottom: 1px solid var(--border);
+  padding: 9px 22px;
+  background: #221f2b;
+  border-bottom: 1px solid var(--border-strong);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 .subtab-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+.subtab-parent {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.65px;
+  color: var(--text-dim);
+}
+.subtab-sep {
+  font-size: 15px;
+  color: var(--text-dim);
+  line-height: 1;
+}
+.subtab-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
 }
 .subtab {
   background: transparent;
   color: var(--text-muted);
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 6px 14px;
+  border-radius: 6px;
+  padding: 6px 15px;
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
+  position: relative;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
-.subtab:hover { color: #fff; background: rgba(255, 255, 255, 0.04); }
+.subtab:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
 .subtab.active {
-  background: #342f42;
+  background: #383247;
   color: #fff;
-  border-color: rgba(255, 255, 255, 0.14);
+  font-weight: 700;
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 /* ---------- OVERVIEW QUICK-START & PROGRESSIVE DISCLOSURE ---------- */
@@ -321,19 +345,35 @@ body {
   gap: 12px;
 }
 .coach-summary-bar {
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 11px 16px;
   background: var(--bg-panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s;
+}
+.coach-summary-bar:hover {
+  border-color: rgba(232, 102, 160, 0.45);
+  background: #2c2837;
 }
 .coach-summary-title {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 700;
-  color: var(--text-muted);
+  color: #fff;
+}
+.coach-summary-pill {
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 .coach-summary-body {
   display: flex;
@@ -432,8 +472,9 @@ body {
 .panel-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   margin-bottom: 12px;
 }
 .panel h2 { font-size: 18.5px; font-weight: 700; color: #fff; white-space: nowrap; }
@@ -1616,7 +1657,7 @@ body.modal-open {
   .modal-foot .head-actions button { flex: 1 1 auto; }
 }
 .wp-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 10px 16px;
   margin-bottom: 10px;
 }
 .wp-title { font-size: 16px; font-weight: 800; color: #fff; }

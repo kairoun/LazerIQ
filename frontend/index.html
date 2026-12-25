@@ -44,14 +44,22 @@
     <!-- Contextual Sub-navigation Bar (Training / Analytics) -->
     <div id="contextSubnav" class="context-subnav hidden">
       <div class="subtab-group hidden" id="subtabs-training">
-        <button class="subtab active" data-subtab="coach" data-i18n="nav.coach_day">Daily Coach</button>
-        <button class="subtab" data-subtab="farm" data-i18n="nav.farm">PP Farm</button>
-        <button class="subtab" data-subtab="similar" data-i18n="nav.similar">Similar</button>
+        <span class="subtab-parent" data-i18n="nav.training">Training</span>
+        <span class="subtab-sep" aria-hidden="true">›</span>
+        <div class="subtab-rail">
+          <button class="subtab active" data-subtab="coach" data-i18n="nav.coach_day">Daily Coach</button>
+          <button class="subtab" data-subtab="farm" data-i18n="nav.farm">PP Farm</button>
+          <button class="subtab" data-subtab="similar" data-i18n="nav.similar">Similar</button>
+        </div>
       </div>
       <div class="subtab-group hidden" id="subtabs-analytics">
-        <button class="subtab active" data-subtab="trends" data-i18n="nav.trends">Trends</button>
-        <button class="subtab" data-subtab="sessions" data-i18n="nav.sessions">Sessions</button>
-        <button class="subtab" data-subtab="replays" data-i18n="nav.replays">Replays</button>
+        <span class="subtab-parent" data-i18n="nav.analytics">Analytics</span>
+        <span class="subtab-sep" aria-hidden="true">›</span>
+        <div class="subtab-rail">
+          <button class="subtab active" data-subtab="trends" data-i18n="nav.trends">Trends</button>
+          <button class="subtab" data-subtab="sessions" data-i18n="nav.sessions">Sessions</button>
+          <button class="subtab" data-subtab="replays" data-i18n="nav.replays">Replays</button>
+        </div>
       </div>
     </div>
 
@@ -202,10 +210,10 @@
       <!-- TAB 3: PERSONAL COACH -->
       <section id="tab-coach" class="tab-panel">
         <div class="coach-summary-wrap" id="coachSummaryWrap">
-          <div class="coach-summary-bar">
+          <button type="button" class="coach-summary-bar" id="btnToggleCoachSummary">
             <span class="coach-summary-title" data-i18n="coach.summary_bar_title">Weekly Recap & Session Debrief</span>
-            <button type="button" class="btn-ghost" id="btnToggleCoachSummary" data-i18n="coach.summary_collapse">Collapse</button>
-          </div>
+            <span class="btn-subtle btn-with-ic coach-summary-pill" id="coachSummaryPill"></span>
+          </button>
           <div class="coach-summary-body" id="coachSummaryBody">
             <div class="hero-metrics" id="coachWeeklyKpis"></div>
 
