@@ -1348,6 +1348,9 @@ impl LiveMonitor {
                             collections: cols,
                         }
                     };
+                    if bm_cache.len() >= 256 {
+                        bm_cache.clear();
+                    }
                     bm_cache.insert(md5.clone(), meta);
                 }
             }

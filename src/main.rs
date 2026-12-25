@@ -50,8 +50,37 @@ fn init_logging(is_cli_subcommand: bool, foreground: bool) {
         .try_init();
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    lazeriq::tune_allocator();
+
+    // Cap Rayon thread pool so high-core CPUs don't spawn 32+ threads and duplicate allocator arenas.
+    let rayon_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 4);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(rayon_threads)
+        .build_global();
+
+    // Local single-user web service needs only a small Tokio pool; idle blocking threads expire fast.
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .max_blocking_threads(6)
+        .thread_keep_alive(Duration::from_secs(10))
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("Failed to initialize Tokio runtime: {err}");
+            return ExitCode::from(1);
+        }
+    };
+
+    rt.block_on(async_main())
+}
+
+async fn async_main() -> ExitCode {
     bootstrap_packaged_windows_env();
 
     let cli = Cli::parse();
@@ -241,6 +270,21 @@ async fn main() -> ExitCode {
     let live_mon = Arc::clone(&state.live_monitor);
     let tosu_mgr = Arc::clone(&state.tosu_manager);
     let app = build_router(state);
+
+    // Periodically return freed heap pages back to the OS so RSS stays minimal while idle.
+    let trim_shutdown = Arc::clone(&shutdown_notify);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {
+                    lazeriq::trim_heap();
+                }
+                _ = trim_shutdown.notified() => break,
+            }
+        }
+    });
 
     let srv_res = axum::serve(
         listener,

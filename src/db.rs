@@ -257,7 +257,8 @@ pub fn get_conn(db_path: Option<&Path>) -> rusqlite::Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
-         PRAGMA temp_store=MEMORY;",
+         PRAGMA cache_size=-1024;
+         PRAGMA temp_store=DEFAULT;",
     )?;
     Ok(conn)
 }

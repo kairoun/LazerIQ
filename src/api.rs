@@ -1054,7 +1054,7 @@ async fn api_beatmap_preview_info(
         "length_ms": length_ms,
     });
     let mut cache = state.preview_info_cache.lock();
-    if cache.len() > 4096 {
+    if cache.len() > 512 {
         cache.clear();
     }
     cache.insert(md5, info.clone());
@@ -1273,7 +1273,9 @@ async fn api_beatmap_bg(
         let path_clone = path.clone();
         let bh_clone = bh.clone();
         let thumb = tokio::task::spawn_blocking(move || {
-            load_or_create_bg_thumb(&path_clone, &cache_dir, &bh_clone, bucket)
+            let out = load_or_create_bg_thumb(&path_clone, &cache_dir, &bh_clone, bucket);
+            crate::trim_heap();
+            out
         })
         .await
         .ok()
@@ -1570,14 +1572,17 @@ async fn api_tag_skillsets(
     let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
         db::init_db(&conn).map_err(|e| e.to_string())?;
-        skillset_tagger::tag_beatmaps_locally_with_calibration(
+        let out = skillset_tagger::tag_beatmaps_locally_with_calibration(
             &conn,
             &files_dir,
             Some(&cal_path),
             Some(&lang),
             overwrite,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+        drop(conn);
+        crate::trim_heap();
+        out
     })
     .await
     .map_err(|e| ApiError::internal(format!("Tagger task failed: {e}")))?
@@ -2646,7 +2651,10 @@ async fn api_similar_find(
     let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
         db::init_db(&conn).map_err(|e| e.to_string())?;
-        similar_engine::find_similar_beatmaps(&conn, &req, &ctx)
+        let out = similar_engine::find_similar_beatmaps(&conn, &req, &ctx);
+        drop(conn);
+        crate::trim_heap();
+        out
     })
     .await
     .map_err(|e| ApiError::internal(format!("Similar maps task failed: {e}")))?
