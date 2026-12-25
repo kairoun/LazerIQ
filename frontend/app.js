@@ -442,6 +442,7 @@ function parseTimestampMs(ts) {
 
 async function openScoreInGame(scoreId, ev) {
   if (ev) ev.stopPropagation();
+  stopAudioPreview();
   try {
     const r = await fetch(`/api/open-in-game/score/${encodeURIComponent(scoreId)}`, { method: "POST" });
     if (!r.ok) {
@@ -457,6 +458,7 @@ async function openScoreInGame(scoreId, ev) {
 
 async function openBeatmapInGame(md5, ev) {
   if (ev) ev.stopPropagation();
+  stopAudioPreview();
   try {
     const r = await fetch(`/api/open-in-game/beatmap/${encodeURIComponent(md5)}`, { method: "POST" });
     if (!r.ok) {
@@ -3642,9 +3644,6 @@ async function openTagEditorModal(md5) {
           closeTagEditorModal();
           state.coachGoals = [];
           state.coachSkillsets = [];
-          state.coachNeedsRefresh = true;
-          state.farmNeedsRefresh = true;
-          state.farmData = null;
           showToast(tr("tagger.saved_toast", { count: res.corrections_count ?? 1 }));
           reloadCurrentTab();
         } else {

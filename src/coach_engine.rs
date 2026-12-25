@@ -2767,6 +2767,31 @@ pub fn annotate_workout_progress(
     let fb_votes = load_feedback_profile(conn, &goal_str)?.votes_by_md5;
 
     let mut history: Option<Vec<ChallengeHistItem>> = None;
+    let mut live_cols_by_md5: HashMap<String, Vec<String>> = HashMap::new();
+    if !md5s.is_empty() {
+        let ph = vec!["?"; md5s.len()].join(",");
+        let sql = format!(
+            "SELECT md5, collection_name FROM beatmap_collections
+             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND collection_name NOT LIKE '*coach/%'
+             ORDER BY collection_name"
+        );
+        if let Ok(mut stmt) = conn.prepare(&sql) {
+            let p: Vec<SqlValue> = md5s.iter().cloned().map(SqlValue::Text).collect();
+            if let Ok(rows) = stmt.query_map(params_from_iter(p.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (m, c) in rows.flatten() {
+                    live_cols_by_md5.entry(m).or_default().push(c);
+                }
+            }
+        }
+    }
+    let exact_goal_col: Option<String> = wo_obj
+        .get("goal")
+        .and_then(Value::as_str)
+        .filter(|g| g.starts_with('*'))
+        .map(String::from);
+
     let mut completed: usize = 0;
     let mut played_cnt: usize = 0;
     let mut new_md5s: Vec<String> = Vec::new();
@@ -2805,6 +2830,23 @@ pub fn annotate_workout_progress(
             let Some(maps) = ph_obj.get_mut("maps").and_then(Value::as_array_mut) else {
                 continue;
             };
+            if let Some(ref req_col) = exact_goal_col {
+                let before_n = maps.len();
+                maps.retain(|m_val| {
+                    let md5 = m_val.get("md5").and_then(Value::as_str).unwrap_or("");
+                    let has_attempts = attempts_by_md5.get(md5).map(|v| !v.is_empty()).unwrap_or(false);
+                    if has_attempts {
+                        return true;
+                    }
+                    match live_cols_by_md5.get(md5) {
+                        Some(cols) if !cols.is_empty() => cols.iter().any(|c| c == req_col),
+                        _ => true,
+                    }
+                });
+                if maps.len() != before_n {
+                    challenges_changed = true;
+                }
+            }
             for m_val in maps.iter_mut() {
                 let Some(m) = m_val.as_object_mut() else {
                     continue;
@@ -2815,6 +2857,20 @@ pub fn annotate_workout_progress(
                     .unwrap_or("")
                     .to_string();
                 new_md5s.push(md5.clone());
+
+                if let Some(live_cols) = live_cols_by_md5.get(&md5) {
+                    if !live_cols.is_empty() {
+                        let cur_col = m.get("collection").and_then(Value::as_str).unwrap_or("");
+                        if !live_cols.iter().any(|c| c == cur_col) {
+                            let next_col = exact_goal_col
+                                .as_deref()
+                                .filter(|req| live_cols.iter().any(|c| c == req))
+                                .unwrap_or(live_cols[0].as_str());
+                            m.insert("collection".to_string(), json!(next_col));
+                            challenges_changed = true;
+                        }
+                    }
+                }
 
                 if let Some(meta) = bm_meta.get(&md5) {
                     if !is_modded {
@@ -3199,17 +3255,25 @@ pub fn record_workout_feedback(
         .map_err(|e| format!("Active workout lookup failed: {e}"))?;
 
     let mut removed = false;
+    let mut removed_phase_id: Option<String> = None;
     if let Some(w_json) = row {
         if final_vote < 0 {
             if let Ok(mut saved) = serde_json::from_str::<Value>(&w_json) {
                 let mut new_md5s = Vec::new();
                 if let Some(phases) = saved.get_mut("phases").and_then(Value::as_array_mut) {
                     for ph_val in phases.iter_mut() {
+                        let pid = ph_val
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .map(String::from);
                         if let Some(maps) = ph_val.get_mut("maps").and_then(Value::as_array_mut) {
                             let before_n = maps.len();
                             maps.retain(|m| m.get("md5").and_then(Value::as_str) != Some(md5));
                             if maps.len() < before_n {
                                 removed = true;
+                                if removed_phase_id.is_none() {
+                                    removed_phase_id = pid;
+                                }
                             }
                             for m in maps.iter() {
                                 if let Some(mm) = m.get("md5").and_then(Value::as_str) {
@@ -3234,7 +3298,20 @@ pub fn record_workout_feedback(
         }
     }
 
-    let workout = get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)?;
+    let workout = if let Some(ref pid) = removed_phase_id {
+        match expand_workout_pool(conn, &goal, dur, Some(pid.as_str()), 1, &mods_key, ctx) {
+            Ok(exp) => exp
+                .get("workout")
+                .cloned()
+                .unwrap_or_else(|| {
+                    get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)
+                        .unwrap_or(Value::Null)
+                }),
+            Err(_) => get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)?,
+        }
+    } else {
+        get_or_create_workout(conn, &goal, dur, false, None, &mods_key, ctx)?
+    };
     Ok(json!({
         "ok": true,
         "vote": final_vote,

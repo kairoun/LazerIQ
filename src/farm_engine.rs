@@ -1567,6 +1567,32 @@ fn annotate_farm_votes_and_progress(
         }
     }
 
+    let mut live_cols_by_md5: HashMap<String, Vec<String>> = HashMap::new();
+    if !md5s.is_empty() {
+        let ph = vec!["?"; md5s.len()].join(",");
+        let sql = format!(
+            "SELECT md5, collection_name FROM beatmap_collections
+             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND collection_name NOT LIKE '*coach/%'
+             ORDER BY collection_name"
+        );
+        if let Ok(mut stmt) = conn.prepare(&sql) {
+            let p: Vec<SqlValue> = md5s.iter().cloned().map(SqlValue::Text).collect();
+            if let Ok(rows) = stmt.query_map(params_from_iter(p.iter()), |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (m, c) in rows.flatten() {
+                    live_cols_by_md5.entry(m).or_default().push(c);
+                }
+            }
+        }
+    }
+    let exact_skillset_col: Option<String> = obj
+        .get("skillset")
+        .and_then(Value::as_str)
+        .filter(|s| s.starts_with('*'))
+        .map(String::from);
+
+    let mut new_md5s: Vec<String> = Vec::new();
     if let Some(secs) = obj.get_mut("sections").and_then(Value::as_array_mut) {
         for sec in secs.iter_mut() {
             let Some(so) = sec.as_object_mut() else {
@@ -1584,6 +1610,18 @@ fn annotate_farm_votes_and_progress(
                 so.insert("subtitle".to_string(), json!(ctx.t(s, &[])));
             }
             if let Some(maps) = so.get_mut("maps").and_then(Value::as_array_mut) {
+                if let Some(ref req_col) = exact_skillset_col {
+                    maps.retain(|m| {
+                        let md5 = m.get("md5").and_then(Value::as_str).unwrap_or("");
+                        if played_best.contains_key(md5) {
+                            return true;
+                        }
+                        match live_cols_by_md5.get(md5) {
+                            Some(cols) if !cols.is_empty() => cols.iter().any(|c| c == req_col),
+                            _ => true,
+                        }
+                    });
+                }
                 for m in maps.iter_mut() {
                     if let Some(mo) = m.as_object_mut() {
                         let md5 = mo
@@ -1591,6 +1629,21 @@ fn annotate_farm_votes_and_progress(
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
+                        if !md5.is_empty() {
+                            new_md5s.push(md5.clone());
+                        }
+                        if let Some(live_cols) = live_cols_by_md5.get(&md5) {
+                            if !live_cols.is_empty() {
+                                let cur_col = mo.get("collection").and_then(Value::as_str).unwrap_or("");
+                                if !live_cols.iter().any(|c| c == cur_col) {
+                                    let next_col = exact_skillset_col
+                                        .as_deref()
+                                        .filter(|req| live_cols.iter().any(|c| c == req))
+                                        .unwrap_or(live_cols[0].as_str());
+                                    mo.insert("collection".to_string(), json!(next_col));
+                                }
+                            }
+                        }
                         mo.insert("vote".to_string(), json!(fb_votes.get(&md5).copied().unwrap_or(0)));
                         let pr = played_best.get(&md5).cloned();
                         mo.insert("played".to_string(), json!(pr.is_some()));
@@ -1601,9 +1654,9 @@ fn annotate_farm_votes_and_progress(
         }
     }
 
-    let tot = md5s.len();
+    let tot = new_md5s.len();
     obj.insert("lang".to_string(), json!(ctx.lang));
-    obj.insert("md5s".to_string(), json!(md5s));
+    obj.insert("md5s".to_string(), json!(new_md5s));
     obj.insert("total_maps".to_string(), json!(tot));
     obj.insert("export_collection_name".to_string(), json!("*coach/farm"));
     obj.insert(
@@ -2023,16 +2076,21 @@ pub fn record_farm_feedback(
         .map_err(|e| format!("Farm active lookup failed: {e}"))?;
 
     let mut removed = false;
+    let mut removed_sec_id: Option<String> = None;
     if let Some(w_json) = row {
         if final_vote < 0 {
             if let Ok(mut saved) = serde_json::from_str::<Value>(&w_json) {
                 if let Some(secs) = saved.get_mut("sections").and_then(Value::as_array_mut) {
                     for sec in secs.iter_mut() {
+                        let sid = sec.get("id").and_then(Value::as_str).map(String::from);
                         if let Some(maps) = sec.get_mut("maps").and_then(Value::as_array_mut) {
                             let before_n = maps.len();
                             maps.retain(|m| m.get("md5").and_then(Value::as_str) != Some(md5));
                             if maps.len() < before_n {
                                 removed = true;
+                                if removed_sec_id.is_none() {
+                                    removed_sec_id = sid;
+                                }
                             }
                         }
                     }
@@ -2047,7 +2105,20 @@ pub fn record_farm_feedback(
         }
     }
 
-    let farm = get_or_create_farm(conn, &mods_key, false, None, &skillset_key, ctx)?;
+    let farm = if let Some(ref sid) = removed_sec_id {
+        match expand_farm_pool(conn, &mods_key, Some(sid.as_str()), 1, &skillset_key, ctx) {
+            Ok(exp) => exp
+                .get("farm")
+                .cloned()
+                .unwrap_or_else(|| {
+                    get_or_create_farm(conn, &mods_key, false, None, &skillset_key, ctx)
+                        .unwrap_or(Value::Null)
+                }),
+            Err(_) => get_or_create_farm(conn, &mods_key, false, None, &skillset_key, ctx)?,
+        }
+    } else {
+        get_or_create_farm(conn, &mods_key, false, None, &skillset_key, ctx)?
+    };
     Ok(json!({
         "ok": true,
         "vote": final_vote,

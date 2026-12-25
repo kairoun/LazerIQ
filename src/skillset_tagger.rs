@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::i18n;
 use crate::settings;
 
-pub const TAGGER_VERSION: &str = "5";
+pub const TAGGER_VERSION: &str = "6";
 pub const CALIBRATION_SCHEMA_VERSION: u32 = 1;
 
 pub const CANONICAL_SKILLSETS: &[&str] = &[
@@ -552,7 +552,7 @@ pub fn classify_single_map(input: &TaggerMapInput, files_dir: &Path) -> Vec<Stri
     let comm_tags = map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
 
     let mut modifiers: Vec<&'static str> = Vec::new();
-    if dur_min >= 4.0 && input.total_objects >= 600 {
+    if dur_min >= 5.0 && input.total_objects >= 1000 {
         modifiers.push("*consistency/marathon");
     }
     if input.cs >= 5.0 {
