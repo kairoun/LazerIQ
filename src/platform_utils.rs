@@ -86,6 +86,35 @@ pub fn configure_detached_command(cmd: &mut Command) {
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
+                // Close all inherited file descriptors >= 3 (such as AppImage FUSE keepalive pipes)
+                // so the parent AppImage runtime can unmount and exit cleanly after detaching.
+                #[cfg(target_os = "linux")]
+                {
+                    let res = libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
+                    if res != 0 {
+                        let max_fd = libc::sysconf(libc::_SC_OPEN_MAX);
+                        let limit = if max_fd > 0 && max_fd < 4096 {
+                            max_fd as i32
+                        } else {
+                            1024
+                        };
+                        for fd in 3..limit {
+                            libc::close(fd);
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let max_fd = libc::sysconf(libc::_SC_OPEN_MAX);
+                    let limit = if max_fd > 0 && max_fd < 4096 {
+                        max_fd as i32
+                    } else {
+                        1024
+                    };
+                    for fd in 3..limit {
+                        libc::close(fd);
+                    }
+                }
                 Ok(())
             });
         }
@@ -278,7 +307,11 @@ pub fn open_url_in_browser(url: &str) {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         configure_detached_command(&mut cmd);
-        let _ = cmd.spawn();
+        if let Ok(mut child) = cmd.spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
 }
 
