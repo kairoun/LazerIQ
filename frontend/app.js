@@ -5322,6 +5322,8 @@ function initPaletteTuner() {
     if (val) applyVar(it.key, val, false);
   });
 
+  const PIPETTE_SVG = `<svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>`;
+
   const renderRows = () => {
     body.innerHTML = GROUPS.map(g => `
       <div class="pt-group">
@@ -5330,7 +5332,8 @@ function initPaletteTuner() {
           const cur = normalizeHex(saved[it.key]) || it.def;
           return `
             <div class="pt-row" data-pt-key="${esc(it.key)}">
-              <input type="color" class="pt-swatch" value="${cur}" aria-label="${esc(it.label)}"/>
+              <input type="color" class="pt-swatch" value="${cur}" title="Подобрать оттенок" aria-label="${esc(it.label)}"/>
+              <button type="button" class="pt-dropper" title="Пипетка — выбрать цвет с экрана" aria-label="Пипетка: ${esc(it.label)}">${PIPETTE_SVG}</button>
               <span class="pt-lbl" title="${esc(it.key)}">${esc(it.label)}</span>
               <input type="text" class="pt-hex" value="${cur}" maxlength="7" spellcheck="false" autocomplete="off"/>
             </div>
@@ -5342,11 +5345,36 @@ function initPaletteTuner() {
     body.querySelectorAll(".pt-row").forEach(row => {
       const key = row.dataset.ptKey;
       const swatch = row.querySelector(".pt-swatch");
+      const dropperBtn = row.querySelector(".pt-dropper");
       const hexInput = row.querySelector(".pt-hex");
       swatch?.addEventListener("input", () => {
         const val = swatch.value.toLowerCase();
         if (hexInput) hexInput.value = val;
         applyVar(key, val, true);
+      });
+      dropperBtn?.addEventListener("click", async () => {
+        if (typeof window.EyeDropper !== "function") {
+          showToast("Системная пипетка (EyeDropper) доступна в Chromium / Chrome / Edge");
+          swatch?.click();
+          return;
+        }
+        dropperBtn.classList.add("picking");
+        try {
+          const dropper = new window.EyeDropper();
+          const res = await dropper.open();
+          const val = normalizeHex(res?.sRGBHex);
+          if (val) {
+            if (swatch) swatch.value = val;
+            if (hexInput) hexInput.value = val;
+            applyVar(key, val, true);
+          }
+        } catch (err) {
+          if (err && err.name !== "AbortError") {
+            showToast("Не удалось запустить пипетку — можно выбрать цвет через квадрат слева");
+          }
+        } finally {
+          dropperBtn.classList.remove("picking");
+        }
       });
       hexInput?.addEventListener("input", () => {
         const val = normalizeHex(hexInput.value);
