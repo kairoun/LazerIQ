@@ -58,13 +58,13 @@ const state = {
 };
 
 const FAM_COLORS = {
-  jumps: "#f0629e",
-  streams: "#5cb8f2",
-  marathon: "#e6b450",
-  tech: "#9f86f5",
-  alt: "#6fd387",
-  "reading/cs": "#8c89a2",
-  other: "#5a576d",
+  jumps: "#df6b9e",
+  streams: "#6eb1e6",
+  marathon: "#ddb765",
+  tech: "#9e8be0",
+  alt: "#7bc48b",
+  "reading/cs": "#8e89a4",
+  other: "#5d5872",
 };
 
 let mascotAssetsCache = null;
@@ -640,13 +640,13 @@ function renderLineChart(container, points, opts) {
   for (let k = 0; k <= 3; k++) {
     const v = vmin + (vmax - vmin) * (k / 3);
     const y = sy(v);
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.055)"/>`;
-    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8b879e" font-size="12.5">${v.toFixed(opts.dec ?? 1)}${opts.unit || ""}</text>`;
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(235,232,244,0.055)"/>`;
+    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8e88a3" font-size="12.5">${v.toFixed(opts.dec ?? 1)}${opts.unit || ""}</text>`;
   }
 
   if (opts.zeroLine && vmin < 0 && vmax > 0) {
     const y0 = sy(0);
-    svg += `<line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="#e6b450" stroke-dasharray="4,4" stroke-opacity="0.6"/>`;
+    svg += `<line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="#ddb765" stroke-dasharray="4,4" stroke-opacity="0.6"/>`;
   }
 
   const linePts = valid.map((p, i) => `${sx(i).toFixed(1)},${sy(Number(p[opts.key])).toFixed(1)}`).join(" ");
@@ -676,9 +676,9 @@ function renderLineChart(container, points, opts) {
     const x = sx(i), y = sy(Number(p[opts.key]));
     const lbl = p[opts.xKey].length === 10 && p[opts.xKey][4] === "-" ? fmtRuDate(p[opts.xKey]).slice(0, 5) : p[opts.xKey];
     svg += `<circle class="chart-pt-halo" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(dotR + 5).toFixed(1)}" fill="${opts.color}" fill-opacity="0" pointer-events="none"/>`;
-    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
     if (i % stepLbl === 0 || i === valid.length - 1) {
-      svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8b879e" font-size="12.5">${esc(lbl)}</text>`;
+      svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8e88a3" font-size="12.5">${esc(lbl)}</text>`;
     }
   });
 
@@ -734,7 +734,10 @@ function renderLineChart(container, points, opts) {
 
 function renderFatigueChart(container, curve, mode = "misses", peakWindow = null) {
   const { W, H } = measureChartSize(container, 1320, 230);
-  const padL = 62, padR = 78, padT = 22, padB = 50;
+  const compact = W < 460;
+  const padL = compact ? 44 : 62;
+  const padR = compact ? 40 : 78;
+  const padT = 22, padB = compact ? 46 : 50;
   const valid = (curve || []).filter(b => b.plays > 0);
   const legEl = document.getElementById("fatigueLegend");
   if (!valid.length) {
@@ -756,7 +759,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   const secMax = useUr
     ? (secVals.length ? Math.ceil(Math.max(...secVals) + 8) : 140)
     : (secVals.length ? Math.max(3, Math.ceil(Math.max(...secVals) + 1)) : 8);
-  const secColor = useUr ? "#5cb8f2" : "#ef6b73";
+  const secColor = useUr ? "#6eb1e6" : "#dc7580";
 
   const sx = i => padL + (valid.length === 1 ? pw / 2 : (i / (valid.length - 1)) * pw);
   const syAcc = v => padT + ((accMax - v) / Math.max(0.5, accMax - accMin)) * ph;
@@ -780,42 +783,48 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   if (bestIdx >= 0 && valid.length >= 2) {
     const bx = sx(bestIdx);
+    const bandW = compact ? 68 : 128;
     const rawPeak = tr("overview.peak_label");
     const peakText = rawPeak ? rawPeak.charAt(0).toUpperCase() + rawPeak.slice(1).toLowerCase() : "";
-    svg += `<rect x="${(bx - 64).toFixed(1)}" y="${padT}" width="128" height="${ph}" rx="10" fill="rgba(111, 211, 135, 0.08)"/>`;
-    svg += `<text x="${bx.toFixed(1)}" y="${padT + 16}" text-anchor="middle" fill="#89df9d" font-size="12.5" font-weight="600">${esc(peakText)}</text>`;
+    svg += `<rect x="${(bx - bandW / 2).toFixed(1)}" y="${padT}" width="${bandW}" height="${ph}" rx="12" fill="rgba(123, 196, 139, 0.09)"/>`;
+    svg += `<text x="${bx.toFixed(1)}" y="${padT + 17}" text-anchor="middle" fill="#9cd4a9" font-size="${compact ? "11" : "12.5"}" font-weight="600">${esc(peakText)}</text>`;
   }
 
   for (let k = 0; k <= 3; k++) {
     const y = padT + (k / 3) * ph;
     const va = accMax - (accMax - accMin) * (k / 3);
     const vs = secMax - (secMax - secMin) * (k / 3);
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.055)"/>`;
-    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#6fd387" font-size="12.5">${va.toFixed(1)}%</text>`;
-    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12.5">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " " + esc(tr("overview.axis_misses"))}</text>`;
+    const secLbl = compact
+      ? (useUr ? vs.toFixed(0) : vs.toFixed(1))
+      : (useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " " + esc(tr("overview.axis_misses")));
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(235,232,244,0.055)"/>`;
+    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#7bc48b" font-size="${compact ? "11" : "12.5"}">${va.toFixed(1)}%</text>`;
+    svg += `<text x="${W - padR + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="${compact ? "11" : "12.5"}">${secLbl}</text>`;
   }
 
   if (valid.length >= 2) {
     const accPts = valid.map((b, i) => `${sx(i).toFixed(1)},${syAcc(b.avg_acc).toFixed(1)}`).join(" ");
-    svg += `<polyline points="${accPts}" fill="none" stroke="#6fd387" stroke-width="2.8" stroke-linejoin="round"/>`;
+    svg += `<polyline points="${accPts}" fill="none" stroke="#7bc48b" stroke-width="2.6" stroke-linejoin="round"/>`;
     const secPts = valid.map((b, i) => {
       const sv = useUr ? b.avg_ur : b.avg_misses;
       return sv != null ? `${sx(i).toFixed(1)},${sySec(sv).toFixed(1)}` : null;
     }).filter(Boolean).join(" ");
     if (secPts) {
-      svg += `<polyline points="${secPts}" fill="none" stroke="${secColor}" stroke-width="2.4" stroke-dasharray="6,4" stroke-linejoin="round"/>`;
+      svg += `<polyline points="${secPts}" fill="none" stroke="${secColor}" stroke-width="2.2" stroke-dasharray="6,4" stroke-linejoin="round"/>`;
     }
   }
 
   valid.forEach((b, i) => {
     const x = sx(i);
     const sv = useUr ? b.avg_ur : b.avg_misses;
-    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="5.6" fill="#6fd387" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="#7bc48b" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
     if (sv != null) {
-      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="5.6" fill="${secColor}" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
+      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="${secColor}" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
     }
-    svg += `<text x="${x.toFixed(1)}" y="${H - 28}" text-anchor="middle" fill="#e8e5f2" font-size="13" font-weight="600">${esc(b.bucket.split(" ")[0])}</text>`;
-    svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8b879e" font-size="12">${esc(tr("overview.cards_count", { count: b.plays }))}</text>`;
+    const bucketShort = compact ? b.bucket.split(" ")[0].replace(/м$/, "") : b.bucket.split(" ")[0];
+    const playsLbl = compact ? String(b.plays) : tr("overview.cards_count", { count: b.plays });
+    svg += `<text x="${x.toFixed(1)}" y="${H - 25}" text-anchor="middle" fill="#eae7f3" font-size="${compact ? "11" : "13"}" font-weight="600">${esc(bucketShort)}</text>`;
+    svg += `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" fill="#8e88a3" font-size="${compact ? "10.5" : "12"}">${esc(playsLbl)}</text>`;
   });
 
   // Wide hover columns for effortless tooltip inspection
@@ -831,7 +840,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
 
   if (legEl) {
     legEl.innerHTML = `
-      <span><i class="swatch" style="background:#6fd387"></i>${esc(tr("overview.legend_acc"))}</span>
+      <span><i class="swatch" style="background:#7bc48b"></i>${esc(tr("overview.legend_acc"))}</span>
       <span><i class="swatch" style="background:${secColor}"></i>${esc(useUr ? tr("overview.legend_ur") : tr("overview.legend_misses"))}</span>
     `;
   }
@@ -942,18 +951,18 @@ function renderHistogram(hist, meanOffset, widthPx = 640) {
     const x = padL + i * bw + 1.5;
     const y = padT + ph - h;
     const mid = (b.from + b.to) / 2;
-    const col = Math.abs(mid) <= 18 ? "#5cb8f2" : (mid < 0 ? "#f0629e" : "#e6b450");
-    svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(3, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}" opacity="0.88"><title>${b.from}..${b.to} ${esc(msUnit)}: ${b.count}</title></rect>`;
+    const col = Math.abs(mid) <= 18 ? "#6eb1e6" : (mid < 0 ? "#df6b9e" : "#ddb765");
+    svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(3, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${col}" opacity="0.88"><title>${b.from}..${b.to} ${esc(msUnit)}: ${b.count}</title></rect>`;
   });
 
   if (meanOffset !== null && meanOffset !== undefined) {
     const mx = padL + ((Math.max(-60, Math.min(60, meanOffset)) + 60) / 120) * pw;
-    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="#6fd387" stroke-width="2.4"/>`;
+    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="#7bc48b" stroke-width="2.4"/>`;
   }
 
   for (const t of [-60, -30, 0, 30, 60]) {
     const tx = padL + ((t + 60) / 120) * pw;
-    svg += `<text x="${tx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#8b879e" font-size="12">${t > 0 ? "+" + t : t} ${esc(msUnit)}</text>`;
+    svg += `<text x="${tx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#8e88a3" font-size="12">${t > 0 ? "+" + t : t} ${esc(msUnit)}</text>`;
   }
   svg += `</svg>`;
   return svg;
@@ -1021,11 +1030,11 @@ function renderFormCards() {
   updateFormSortButtons();
   const rawItems = state.lastFormItems || [];
   const statusMap = {
-    hot: `<span class="st-tag st-hot"><i class="st-dot"></i>${esc(tr("overview.status_hot"))}</span>`,
-    stable: `<span class="st-tag st-stable"><i class="st-dot"></i>${esc(tr("overview.status_stable"))}</span>`,
-    cold: `<span class="st-tag st-cold"><i class="st-dot"></i>${esc(tr("overview.status_cold"))}</span>`,
-    rusty: `<span class="st-tag st-rusty"><i class="st-dot"></i>${esc(tr("overview.status_rusty"))}</span>`,
-    low_data: `<span class="st-tag st-low"><i class="st-dot"></i>${esc(tr("overview.status_low_data"))}</span>`,
+    hot: `<span class="st-tag st-hot">${esc(tr("overview.status_hot"))}</span>`,
+    stable: `<span class="st-tag st-stable">${esc(tr("overview.status_stable"))}</span>`,
+    cold: `<span class="st-tag st-cold">${esc(tr("overview.status_cold"))}</span>`,
+    rusty: `<span class="st-tag st-rusty">${esc(tr("overview.status_rusty"))}</span>`,
+    low_data: `<span class="st-tag st-low">${esc(tr("overview.status_low_data"))}</span>`,
   };
 
   const grid = document.getElementById("formGrid");
@@ -1077,11 +1086,11 @@ function renderFormCards() {
   grid.innerHTML = visibleItems.map((f, idx) => {
     const acc = f.recent.acc ?? f.baseline.acc;
     const misses = f.recent.misses ?? f.baseline.misses;
-    const barColor = f.status === "hot" ? "#6fd387" : (f.status === "cold" ? "#ef6b73" : (f.status === "rusty" ? "#e6b450" : "#5cb8f2"));
+    const barColor = f.status === "hot" ? "#7bc48b" : (f.status === "cold" ? "#dc7580" : (f.status === "rusty" ? "#ddb765" : "#6eb1e6"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
 
     return `
-      <div class="form-card" data-col="${esc(f.collection)}" data-fidx="${idx}">
+      <div class="form-card" style="--fc-stripe:${barColor}" data-col="${esc(f.collection)}" data-fidx="${idx}">
         <div class="fc-top">
           <div class="fc-name">${esc(cleanColName(f.collection))}</div>
           ${statusMap[f.status] || ""}
@@ -1148,7 +1157,7 @@ async function loadOverview() {
     ? `${fmtRuDate(win.start)} – ${fmtRuDate(win.end)}`
     : tr("common.all_time");
   document.getElementById("activeWindowText").innerHTML =
-    `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-sep">·</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
+    `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
   document.getElementById("formHeading").textContent = tr("overview.form_heading_window", { label: win.form_label || tr("be.analytics.form_21d") });
 
   state.lastFatigueCurve = data.fatigue_curve || [];
@@ -1230,13 +1239,13 @@ async function loadTrends() {
 
   // 2. Main Interactive Trend Chart (with moving average + full-column tooltip)
   const mCfg = {
-    avg_acc: { title: tr("trends.title_acc"), color: "#6fd387", unit: "%", dec: 2, minZero: false },
-    avg_sr: { title: tr("trends.title_sr"), color: "#f0629e", unit: " SR", dec: 2, minZero: false },
-    avg_misses: { title: tr("trends.title_misses"), color: "#ef6b73", unit: "", dec: 1, minZero: true },
-    s_rate: { title: tr("trends.title_srate"), color: "#e6b450", unit: "%", dec: 1, minZero: true },
-    avg_ur: { title: tr("trends.title_ur"), color: "#5cb8f2", unit: "", dec: 1, minZero: false },
-    plays: { title: tr("trends.title_plays"), color: "#9f86f5", unit: "", dec: 0, minZero: true },
-  }[metric] || { title: tr("trends.title_acc"), color: "#6fd387", unit: "%", dec: 2 };
+    avg_acc: { title: tr("trends.title_acc"), color: "#7bc48b", unit: "%", dec: 2, minZero: false },
+    avg_sr: { title: tr("trends.title_sr"), color: "#df6b9e", unit: " SR", dec: 2, minZero: false },
+    avg_misses: { title: tr("trends.title_misses"), color: "#dc7580", unit: "", dec: 1, minZero: true },
+    s_rate: { title: tr("trends.title_srate"), color: "#ddb765", unit: "%", dec: 1, minZero: true },
+    avg_ur: { title: tr("trends.title_ur"), color: "#6eb1e6", unit: "", dec: 1, minZero: false },
+    plays: { title: tr("trends.title_plays"), color: "#9e8be0", unit: "", dec: 0, minZero: true },
+  }[metric] || { title: tr("trends.title_acc"), color: "#7bc48b", unit: "%", dec: 2 };
 
   document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " — " + cleanColName(col) : ""}`;
   document.getElementById("trendPointsBadge").textContent = tr("trends.periods_plays", {
@@ -1275,7 +1284,7 @@ async function loadTrends() {
       const md = item.misses_delta;
       const cls = ad >= 0.35 ? "d-pos" : (ad <= -0.35 ? "d-neg" : "d-neu");
       const barPct = Math.min(100, Math.abs(ad) * 28);
-      const barCol = ad >= 0 ? "#6fd387" : "#ef6b73";
+      const barCol = ad >= 0 ? "#7bc48b" : "#dc7580";
       const isSelected = col === item.collection;
       const missPrefix = md != null ? tr("trends.sp_misses", { delta: `${md > 0 ? "+" : ""}${md}` }) : "";
       return `
@@ -1377,11 +1386,11 @@ function renderSessionChart() {
   const metric = state.sessionMetric || "acc";
   const mShort = tr("common.min_short");
   const cfg = {
-    acc: { key: "acc", color: "#6fd387", unit: "%", dec: 1, minZero: false },
-    ur: { key: "ur", color: "#5cb8f2", unit: " UR", dec: 1, minZero: false },
-    sr: { key: "sr", color: "#f0629e", unit: " SR", dec: 2, minZero: false },
-    nmiss: { key: "nmiss", color: "#ef6b73", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
-  }[metric] || { key: "acc", color: "#6fd387", unit: "%", dec: 1, minZero: false };
+    acc: { key: "acc", color: "#7bc48b", unit: "%", dec: 1, minZero: false },
+    ur: { key: "ur", color: "#6eb1e6", unit: " UR", dec: 1, minZero: false },
+    sr: { key: "sr", color: "#df6b9e", unit: " SR", dec: 2, minZero: false },
+    nmiss: { key: "nmiss", color: "#dc7580", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
+  }[metric] || { key: "acc", color: "#7bc48b", unit: "%", dec: 1, minZero: false };
 
   const pts = plays.map(p => ({
     label: p.minute_offset + mShort,
@@ -1580,7 +1589,7 @@ async function selectReplay(scoreId) {
 
   if (!a) {
     html += `
-      <div class="kpi-strip insp-metrics">${scoreBoxesHtml}</div>
+      <div class="kpi-row insp-metrics">${scoreBoxesHtml}</div>
       <div class="empty-msg">${esc(tr("replays.not_analyzed"))}</div></div>`;
     box.innerHTML = html;
   } else {
@@ -1590,7 +1599,7 @@ async function selectReplay(scoreId) {
     const urSplitVal = `${a.ur_jumps ?? "—"} / ${a.ur_streams ?? "—"}`;
 
     html += `
-      <div class="kpi-strip kpi-6 insp-metrics">
+      <div class="kpi-row kpi-6 insp-metrics">
         ${scoreBoxesHtml}
         <div class="insp-box"><div class="v" style="color:var(--accent)">${esc(urSplitVal)}</div><div class="l">${esc(tr("replays.kpi_ur_split"))}</div></div>
         <div class="insp-box"><div class="v">${esc(offStr)}</div><div class="l">${esc(tr("replays.kpi_timing"))}</div></div>
@@ -1672,7 +1681,7 @@ function renderSetupSvg(mode, percent) {
     <div class="setup-visual">
       <svg viewBox="0 0 160 160" width="136" height="136" fill="none" aria-hidden="true">
         <circle cx="80" cy="80" r="${r}" stroke="rgba(255,255,255,0.08)" stroke-width="6"/>
-        ${pct > 0 ? `<circle cx="80" cy="80" r="${r}" stroke="#f0629e" stroke-width="6" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" transform="rotate(-90 80 80)"/>` : ""}
+        ${pct > 0 ? `<circle cx="80" cy="80" r="${r}" stroke="#df6b9e" stroke-width="6" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" transform="rotate(-90 80 80)"/>` : ""}
         <text x="80" y="88" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">${Math.round(pct)}%</text>
       </svg>
     </div>
@@ -1911,7 +1920,7 @@ function renderLiveSnapshot(snap) {
       };
       const heTicks = heArr.map(e => {
         const pct = Math.max(2, Math.min(98, 50 + (e / 65) * 48));
-        const col = Math.abs(e) <= 18 ? "#5cb8f2" : (e < 0 ? "#f0629e" : "#e6b450");
+        const col = Math.abs(e) <= 18 ? "#6eb1e6" : (e < 0 ? "#df6b9e" : "#ddb765");
         return `<div class="live-he-tick" style="left:${pct.toFixed(1)}%;background:${col}"></div>`;
       }).join("");
 
@@ -3578,7 +3587,7 @@ function renderCardTagChips(m) {
   }
   if (!uniq.length) return "";
   const tip = uniq.length > 1
-    ? `${uniq.map(cleanColName).join(" · ")}\n${tr("tagger.edit_tag_title")}`
+    ? `${uniq.map(cleanColName).join(", ")}\n${tr("tagger.edit_tag_title")}`
     : tr("tagger.edit_tag_title");
   return renderEditableTagChip(uniq[0], m.md5, tip);
 }
@@ -4654,16 +4663,24 @@ const PERIOD_TABS = new Set(["overview", "trends", "sessions", "replays"]);
 const TRAINING_TABS = new Set(["coach", "farm", "similar"]);
 const ANALYTICS_TABS = new Set(["trends", "sessions", "replays"]);
 
+const STAGE_HEADING_KEYS = {
+  overview: "nav.overview",
+  trends: "nav.trends",
+  sessions: "nav.sessions",
+  replays: "nav.replays",
+};
+
 function syncPeriodBarVisibility() {
   const showStrip = PERIOD_TABS.has(state.tab);
-  const showSub = TRAINING_TABS.has(state.tab) || ANALYTICS_TABS.has(state.tab);
   document.getElementById("profileStrip")?.classList.toggle("hidden", !showStrip);
-  const bar = document.getElementById("workspaceBar");
-  if (bar) {
-    bar.classList.toggle("hidden", !showStrip && !showSub);
-    bar.classList.toggle("has-subnav", showSub);
-  }
-  if (!showStrip) {
+  if (showStrip) {
+    const h = document.getElementById("stageHeading");
+    const key = STAGE_HEADING_KEYS[state.tab];
+    if (h && key) {
+      h.setAttribute("data-i18n", key);
+      h.textContent = tr(key);
+    }
+  } else {
     document.getElementById("customDateBar")?.classList.add("hidden");
   }
 }
@@ -4678,7 +4695,7 @@ async function refreshPeriodHeaderChips() {
       : tr("common.all_time");
     const el = document.getElementById("activeWindowText");
     if (el) {
-      el.innerHTML = `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-sep">·</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
+      el.innerHTML = `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
     }
   } catch {}
 }
@@ -4707,24 +4724,8 @@ function switchTab(tab) {
   state.tab = target;
   hideChartTooltip();
 
-  const topGroup = TRAINING_TABS.has(target)
-    ? "training"
-    : (ANALYTICS_TABS.has(target) ? "analytics" : target);
-
-  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === topGroup));
+  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === target));
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + target));
-
-  const subnav = document.getElementById("contextSubnav");
-  const subTr = document.getElementById("subtabs-training");
-  const subAn = document.getElementById("subtabs-analytics");
-  if (subnav && subTr && subAn) {
-    const showTr = topGroup === "training";
-    const showAn = topGroup === "analytics";
-    subnav.classList.toggle("hidden", !showTr && !showAn);
-    subTr.classList.toggle("hidden", !showTr);
-    subAn.classList.toggle("hidden", !showAn);
-    subnav.querySelectorAll(".subtab").forEach(b => b.classList.toggle("active", b.dataset.subtab === target));
-  }
 
   syncPeriodBarVisibility();
   observeLazyBackgrounds(document.getElementById("tab-" + target));
@@ -4793,11 +4794,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     await window.I18N.load();
   }
   document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  document.querySelectorAll("#contextSubnav .subtab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.subtab)));
   document.querySelectorAll("#overviewQuickStart [data-go-tab]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goTab)));
   document.getElementById("guideBtn")?.addEventListener("click", () => {
     window.LazerOnboarding?.startForTab?.(state.tab);
   });
+  document.querySelector(".mobile-guide-trigger")?.addEventListener("click", () => {
+    window.LazerOnboarding?.startForTab?.(state.tab);
+  });
+  document.querySelector(".mobile-sync-trigger")?.addEventListener("click", triggerSync);
+  document.querySelector(".mobile-settings-trigger")?.addEventListener("click", () => openSettingsModal("profile"));
 
   // Collapsible Coach weekly + debrief summary
   const applyCoachSummaryState = collapsed => {
