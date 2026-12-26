@@ -5258,16 +5258,16 @@ function initPaletteTuner() {
   const copyBtn = document.getElementById("paletteTunerCopy");
   if (!root || !toggleBtn || !drawer || !body) return;
 
-  const STORAGE_KEY = "lazeriq.paletteDraft.v2";
+  const STORAGE_KEY = "lazeriq.paletteDraft.v3";
   const GROUPS = [
     {
       title: "Фоны и слои",
       items: [
         { key: "--bg-rail", label: "Боковая панель", def: "#13121c" },
         { key: "--bg-canvas", label: "Основной фон", def: "#0f0e16" },
-        { key: "--bg-surface", label: "Панели / карточки", def: "#1b1825" },
+        { key: "--bg-surface", label: "Панели / карточки", def: "#1d1a29" },
         { key: "--bg-elevated", label: "Ховер / активные", def: "#292636" },
-        { key: "--bg-inset", label: "Вложенные поля", def: "#17151e" },
+        { key: "--bg-inset", label: "Вложенные поля", def: "#251a2d" },
       ],
     },
     {

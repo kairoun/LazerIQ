@@ -2,11 +2,11 @@
   /* User-tuned osu!lazer Velvet Obsidian palette */
   --bg-rail: #13121c;
   --bg-canvas: #0f0e16;
-  --bg-surface: #1b1825;
+  --bg-surface: #1d1a29;
   --bg-surface-soft: color-mix(in srgb, var(--bg-surface) 60%, var(--bg-canvas));
   --bg-elevated: #292636;
   --bg-hover: color-mix(in srgb, var(--bg-elevated) 84%, #ffffff);
-  --bg-inset: #17151e;
+  --bg-inset: #251a2d;
 
   --divider: color-mix(in srgb, var(--text) 7%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 65%, transparent);
