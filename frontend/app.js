@@ -5531,8 +5531,8 @@ function initCustomSelects() {
 
     portal.innerHTML = options.map((o, idx) => `
       <button type="button" class="cselect-opt ${idx === curIdx ? "selected" : ""}" role="option" aria-selected="${idx === curIdx ? "true" : "false"}" data-opt-idx="${idx}" ${o.disabled ? "disabled" : ""}>
+        <span class="cselect-opt-chk">${idx === curIdx ? uiIcon("check", 14) : ""}</span>
         <span class="cselect-opt-lbl">${esc(o.textContent)}</span>
-        ${idx === curIdx ? `<span class="cselect-opt-chk">${uiIcon("check", 13)}</span>` : ""}
       </button>
     `).join("");
 
