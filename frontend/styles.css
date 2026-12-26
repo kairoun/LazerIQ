@@ -2342,6 +2342,97 @@ body.ob-open { overflow: hidden; }
 .ob-dot.done { background: rgba(223, 107, 158, 0.5); }
 .ob-dot.active { background: var(--accent); transform: scale(1.35); }
 
+/* ---------- GOAL COMPLETION FIREWORKS & AIRIS CELEBRATION ---------- */
+.goal-celebrate-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 4300;
+}
+
+.goal-celebrate-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 4310;
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+  width: min(560px, calc(100vw - 28px));
+  padding: 14px 22px 15px 16px;
+  border-radius: 18px;
+  background:
+    radial-gradient(280px 140px at 14% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 72%),
+    radial-gradient(240px 120px at 92% 100%, color-mix(in srgb, var(--data-green) 16%, transparent), transparent 74%),
+    var(--bg-surface);
+  box-shadow: 0 26px 68px rgba(6, 4, 12, 0.82), inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  transform: translate(-50%, 26px) scale(0.96);
+  transition: opacity 280ms var(--ease-out), transform 360ms var(--ease-spring);
+}
+
+.goal-celebrate-banner.visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.gcb-art {
+  flex-shrink: 0;
+  width: 112px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.gcb-iris {
+  height: 144px;
+  width: auto;
+  max-width: 126px;
+  object-fit: contain;
+  object-position: bottom center;
+  margin-top: -46px;
+  margin-bottom: -15px;
+  filter: drop-shadow(0 12px 22px rgba(8, 6, 14, 0.6));
+  pointer-events: none;
+  user-select: none;
+  animation: irisEnter 380ms var(--ease-spring) both;
+}
+
+.gcb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.gcb-kicker {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  color: var(--data-green);
+  letter-spacing: 0.01em;
+}
+
+.gcb-quote {
+  font-family: var(--font-display);
+  font-size: 1.03125rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.35;
+}
+
+.gcb-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- TEMPORARY LIVE PALETTE CUSTOMIZER ---------- */
 .pt-root {
   position: fixed;

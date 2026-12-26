@@ -83,6 +83,7 @@ function mascotUrl(pose = "welcome") {
   const fromApi = mascotAssetsCache?.[pose] || mascotAssetsCache?.welcome;
   return fromApi || `/static/assets/mascot/${pose}.webp`;
 }
+window.mascotUrl = mascotUrl;
 
 function updateOverviewIrisPose(formItems) {
   const img = document.getElementById("overviewIrisImg");
@@ -380,6 +381,7 @@ function fmtMisses(n) {
   const v = Math.abs(Math.round(Number(n) || 0));
   return v === 1 ? "1 miss" : `${v} misses`;
 }
+window.fmtMisses = fmtMisses;
 
 function bgUrl(md5, w = 512) {
   if (!md5) return "";
@@ -2733,6 +2735,7 @@ function renderCoachWorkout(w) {
     expandWorkoutPool(null).finally(() => { btn.disabled = false; });
   });
   observeLazyBackgrounds(phasesEl);
+  window.GoalCelebration?.inspectWorkout(w);
 }
 
 async function exportWorkoutToRealm() {
@@ -4779,6 +4782,9 @@ function switchTab(tab) {
   syncPeriodBarVisibility();
   observeLazyBackgrounds(document.getElementById("tab-" + target));
   reloadCurrentTab();
+  if (target === "coach") {
+    window.GoalCelebration?.flushIfReady(true);
+  }
 }
 
 function setPresetRange(days) {
@@ -5184,15 +5190,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     const pms = qs.get("play_ms") ? Number(qs.get("play_ms")) : null;
     window.OsuReplayPlayer?.open(qs.get("play_score"), pms);
   }
+  if (qs.get("demo_celebrate")) {
+    const st = qs.get("demo_celebrate");
+    window.GoalCelebration?.queueDemo?.(st === "1" ? null : st);
+  }
   connectLiveWebSocket();
   let lastFocusPollAt = 0;
   const onReturnToTab = () => {
     if (document.hidden) return;
+    window.GoalCelebration?.flushIfReady(false);
     const now = Date.now();
     if (now - lastFocusPollAt < 2000) return;
     lastFocusPollAt = now;
     connectLiveWebSocket();
     pollLiveOnce();
+    if (state.tab === "coach") {
+      loadCoachWorkout(false).catch(() => {});
+    }
   };
   document.addEventListener("visibilitychange", onReturnToTab);
   window.addEventListener("focus", onReturnToTab);
@@ -5225,6 +5239,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         );
       } else if (state.tab === "trends") {
         loadTrends().catch(() => {});
+  if (state.tab !== "coach") {
+    apiGet(`/api/coach/workout?goal=${encodeURIComponent(state.coachGoal)}&duration_min=${state.coachDur}&mods=${encodeURIComponent(state.coachMods)}&refresh=false`)
+      .then(w => window.GoalCelebration?.seedBaseline(w))
+      .catch(() => {});
+  }
       } else if (state.tab === "sessions" && state.currentSessionPlays?.length) {
         renderSessionChart();
       }
@@ -5237,6 +5256,11 @@ document.addEventListener("DOMContentLoaded", async () => {
     }, 180);
   });
   loadTrends().catch(() => {});
+  if (state.tab !== "coach") {
+    apiGet(`/api/coach/workout?goal=${encodeURIComponent(state.coachGoal)}&duration_min=${state.coachDur}&mods=${encodeURIComponent(state.coachMods)}&refresh=false`)
+      .then(w => window.GoalCelebration?.seedBaseline(w))
+      .catch(() => {});
+  }
   apiGet("/api/health").then(h => {
     const notices = Array.isArray(h?.notices) ? h.notices : [];
     if (!notices.length) return;
