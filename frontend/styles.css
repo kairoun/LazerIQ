@@ -98,6 +98,33 @@ html {
   color-scheme: dark;
 }
 
+/* Custom subtle palette-matched scrollbars (Firefox/Zen + Chromium/WebKit) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-dim) 55%, transparent) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-dim) 46%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 58%, var(--text-muted));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--bg-canvas);
@@ -790,10 +817,10 @@ body:not(.is-scrolling) .form-card:hover {
 .mod-pick-btn.active { background: var(--mb-bg, #332a45); color: var(--mb-fg, #f4f2fa); }
 .mod-pick-btn.mod-pick-nm.active { background: var(--accent-soft); color: var(--accent-text); }
 
-/* Inputs & Selects */
+/* Inputs & Selects (custom themed chevron + dropdown menu) */
 .osu-select,
 .osu-input {
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
   color: var(--text);
   border: none;
   border-radius: 10px;
@@ -803,22 +830,111 @@ body:not(.is-scrolling) .form-card:hover {
   min-width: 0;
   max-width: 100%;
   color-scheme: dark;
-  transition: background-color var(--t-fast);
+  transition: background-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
 }
-.osu-select:hover, .osu-input:hover { background: var(--bg-elevated); }
-.osu-select:focus, .osu-input:focus { background: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
-.osu-select option { background: var(--bg-surface); color: var(--text); }
-.compact-select { padding: 0 11px; height: 38px; }
+.osu-select:hover, .osu-input:hover { background-color: var(--bg-elevated); }
+.osu-select:focus, .osu-input:focus { background-color: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
+
+select.osu-select,
+select.s-input {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a29cb8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
+}
+
+select.osu-select option,
+select.s-input option {
+  background-color: var(--bg-surface);
+  color: var(--text);
+}
+select.osu-select option:checked,
+select.s-input option:checked {
+  background-color: var(--bg-elevated);
+  color: var(--accent-text);
+}
+
+/* Modern Chromium customisable <select> popup (matches obsidian palette & rounded menus) */
+@supports (appearance: base-select) {
+  select.osu-select,
+  select.s-input {
+    appearance: base-select;
+    background-image: none;
+    padding-right: 12px;
+    align-items: center;
+  }
+  select.osu-select::picker-icon,
+  select.s-input::picker-icon {
+    color: var(--text-muted);
+    margin-left: auto;
+    transition: transform var(--t-fast), color var(--t-fast);
+  }
+  select.osu-select:open::picker-icon,
+  select.s-input:open::picker-icon {
+    transform: rotate(180deg);
+    color: var(--accent-text);
+  }
+  select.osu-select::picker(select),
+  select.s-input::picker(select) {
+    appearance: base-select;
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: none;
+    border-radius: 12px;
+    padding: 6px;
+    margin-top: 6px;
+    box-shadow: 0 20px 48px rgba(8, 6, 14, 0.78), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  select.osu-select option,
+  select.s-input option {
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    transition: background-color var(--t-fast), color var(--t-fast);
+  }
+  select.osu-select option:hover,
+  select.s-input option:hover {
+    background: var(--bg-hover);
+    color: var(--text-strong);
+  }
+  select.osu-select option:checked,
+  select.s-input option:checked {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 700;
+  }
+  select.osu-select option::checkmark,
+  select.s-input option::checkmark {
+    color: var(--accent-text);
+  }
+}
+
+.compact-select { padding: 0 32px 0 11px; height: 38px; }
+@supports (appearance: base-select) {
+  .compact-select { padding: 0 11px; }
+}
 
 .surface-block .osu-select,
-.surface-block .osu-input { background: var(--bg-inset); }
+.surface-block .osu-input { background-color: var(--bg-inset); }
 .surface-block .osu-select:hover,
 .surface-block .osu-input:hover,
 .surface-block .osu-select:focus,
-.surface-block .osu-input:focus { background: var(--bg-elevated); }
+.surface-block .osu-input:focus { background-color: var(--bg-elevated); }
 
-.farm-skillset-select { min-width: 190px; max-width: 260px; height: 38px; padding: 0 12px; }
-.farm-skillset-select.active { background: var(--bg-elevated); color: var(--accent-text); }
+.farm-skillset-select { min-width: 190px; max-width: 260px; height: 38px; padding: 0 32px 0 12px; }
+@supports (appearance: base-select) {
+  .farm-skillset-select { padding: 0 12px; }
+}
+.farm-skillset-select.active { background-color: var(--bg-elevated); color: var(--accent-text); }
 
 /* ---------- COLLAPSIBLE COACH SUMMARY & DEBRIEF (smooth grid accordion, ZERO left stripes, ZERO bullets) ---------- */
 .coach-summary-wrap { display: flex; flex-direction: column; gap: 0; }
@@ -2002,8 +2118,8 @@ html.modal-open, body.modal-open { overflow: hidden; }
 .s-field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
 .s-field label { font-size: var(--text-sm); font-weight: 600; color: var(--text-muted); }
 .s-input-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
-.s-input { width: 100%; min-width: 0; background: var(--bg-surface); color: var(--text); border: none; border-radius: 9px; padding: 9px 12px; font-size: var(--text-sm); outline: none; color-scheme: dark; transition: background-color var(--t-fast); }
-.s-input:focus { background: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
+.s-input { width: 100%; min-width: 0; background-color: var(--bg-surface); color: var(--text); border: none; border-radius: 9px; padding: 9px 12px; font-size: var(--text-sm); outline: none; color-scheme: dark; transition: background-color var(--t-fast); }
+.s-input:focus { background-color: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
 .s-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .s-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .s-range-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
