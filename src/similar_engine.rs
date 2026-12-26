@@ -890,7 +890,7 @@ fn load_collections_batch(conn: &Connection, md5s: &[String]) -> HashMap<String,
             "SELECT md5, collection_name FROM beatmap_collections
              WHERE collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
                AND md5 IN ({ph})
-             ORDER BY collection_name ASC"
+             ORDER BY tag_rank ASC, collection_name ASC"
         );
         if let Ok(mut stmt) = conn.prepare(&sql) {
             let p: Vec<SqlValue> = chunk.iter().cloned().map(SqlValue::Text).collect();

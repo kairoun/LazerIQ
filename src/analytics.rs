@@ -1588,7 +1588,7 @@ pub fn get_session_detail(conn: &Connection, session_id: i64) -> Result<Option<V
         let md5s: Vec<String> = md5_set.into_iter().collect();
         let placeholders = vec!["?"; md5s.len()].join(",");
         let sql = format!(
-            "SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%' AND md5 IN ({placeholders})"
+            "SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%' AND md5 IN ({placeholders}) ORDER BY tag_rank ASC, collection_name ASC"
         );
         let mut cstmt = conn
             .prepare(&sql)
@@ -1772,7 +1772,7 @@ pub fn get_scores_list(conn: &Connection, q: &ScoresListQuery) -> Result<Vec<Val
         let md5s: Vec<String> = md5_set.into_iter().collect();
         let placeholders = vec!["?"; md5s.len()].join(",");
         let col_sql = format!(
-            "SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%' AND md5 IN ({placeholders})"
+            "SELECT md5, collection_name FROM beatmap_collections WHERE collection_name LIKE '*%' AND md5 IN ({placeholders}) ORDER BY tag_rank ASC, collection_name ASC"
         );
         let mut cstmt = conn
             .prepare(&col_sql)
@@ -1839,7 +1839,7 @@ pub fn get_score_replay_detail(
         .to_string();
 
     let mut cstmt = conn
-        .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ? AND collection_name LIKE '*%'")
+        .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ? AND collection_name LIKE '*%' ORDER BY tag_rank ASC, collection_name ASC")
         .map_err(|e| format!("Failed to prepare score collections query: {e}"))?;
     let cols_iter = cstmt
         .query_map([&md5], |r| r.get::<_, String>(0))

@@ -11,6 +11,7 @@ use crate::coach_engine::{
 use crate::pp_mods::{
     self, py_round, round1, round2, BeatmapBaseRow, ModStats, ReverseSqlWorkoutFilter,
 };
+use crate::skillset_tagger;
 use crate::sync::{format_python_isoformat, parse_iso_dt};
 
 const FAMILY_KEY_MAP: &[(&str, &str)] = &[
@@ -54,6 +55,24 @@ fn capitalize_first(s: &str) -> String {
     match chars.next() {
         None => String::new(),
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+fn skillset_requires_primary_rank(skillset_key: &str) -> bool {
+    matches!(
+        skillset_key,
+        "family:streams" | "family:jumps" | "family:tech" | "family:alt"
+    )
+}
+
+fn col_matches_farm_family(skillset_key: &str, col: &str) -> bool {
+    match skillset_key {
+        "family:jumps" => col.starts_with("*jumps/"),
+        "family:streams" => col.starts_with("*streams/"),
+        "family:tech" => col.starts_with("*tech/") || col == "*skillset/reading",
+        "family:alt" => col == "*skillset/alt",
+        "family:marathon" => col == "*consistency/marathon",
+        _ => true,
     }
 }
 
@@ -933,6 +952,7 @@ fn collect_farm_candidates(
     used_md5s: &HashSet<String>,
     rng: &mut SimpleRng,
     target_cols: Option<&[String]>,
+    skillset_key: &str,
     selected_skillset_label: Option<&str>,
 ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), String> {
     let wcfg = &ctx.workout;
@@ -1082,23 +1102,65 @@ fn collect_farm_candidates(
         }
     };
 
+    let require_primary = skillset_requires_primary_rank(skillset_key);
+
     if let Some(tcols) = target_cols.filter(|t| !t.is_empty()) {
         let ph_tc = vec!["?"; tcols.len()].join(",");
-        let sql = format!(
+        let primary_sql = format!(
             "SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
                     b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
                     b.bg_hash, bc.collection_name
              FROM beatmap_collections bc
              JOIN beatmaps b ON b.md5 = bc.md5
-             WHERE bc.collection_name IN ({ph_tc}) AND {where_sql}
+             WHERE bc.collection_name IN ({ph_tc}) AND bc.tag_rank = 0 AND {where_sql}
              LIMIT 420"
         );
         let mut p: Vec<SqlValue> = tcols.iter().cloned().map(SqlValue::Text).collect();
         p.extend(base_params.iter().cloned());
-        if let Ok(mut stmt) = conn.prepare(&sql) {
+        let mut primary_hits = 0usize;
+        if let Ok(mut stmt) = conn.prepare(&primary_sql) {
             if let Ok(rows) = stmt.query_map(params_from_iter(p.iter()), decode_cand) {
                 for c in rows.flatten() {
+                    primary_hits += 1;
                     insert_pool(c);
+                }
+            }
+        }
+
+        // For non-primary filters (marathon modifier, exact sub-skillsets) or tiny libraries
+        // with < 8 primary candidates, supplement with secondary matches. Never mix jump-primary
+        // maps carrying only secondary `*streams/bursts` into `family:streams`.
+        if !require_primary || primary_hits < 8 {
+            let fallback_cols: Vec<String> = if skillset_key == "family:streams" {
+                tcols
+                    .iter()
+                    .filter(|c| c.as_str() != "*streams/bursts")
+                    .cloned()
+                    .collect()
+            } else {
+                tcols.to_vec()
+            };
+            if !fallback_cols.is_empty() {
+                let ph_fb = vec!["?"; fallback_cols.len()].join(",");
+                let sec_sql = format!(
+                    "SELECT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
+                            b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
+                            b.bg_hash, bc.collection_name
+                     FROM beatmap_collections bc
+                     JOIN beatmaps b ON b.md5 = bc.md5
+                     WHERE bc.collection_name IN ({ph_fb}) AND bc.tag_rank > 0 AND {where_sql}
+                     ORDER BY bc.tag_rank ASC
+                     LIMIT 420"
+                );
+                let mut p_sec: Vec<SqlValue> =
+                    fallback_cols.iter().cloned().map(SqlValue::Text).collect();
+                p_sec.extend(base_params.iter().cloned());
+                if let Ok(mut stmt) = conn.prepare(&sec_sql) {
+                    if let Ok(rows) = stmt.query_map(params_from_iter(p_sec.iter()), decode_cand) {
+                        for c in rows.flatten() {
+                            insert_pool(c);
+                        }
+                    }
                 }
             }
         }
@@ -1112,6 +1174,7 @@ fn collect_farm_candidates(
                  FROM beatmap_collections bc
                  JOIN beatmaps b ON b.md5 = bc.md5
                  WHERE bc.collection_name IN ({ph_hc}) AND {where_sql}
+                 ORDER BY bc.tag_rank ASC
                  LIMIT 260"
             );
             let mut p: Vec<SqlValue> = hot_cols.iter().cloned().map(SqlValue::Text).collect();
@@ -1130,7 +1193,9 @@ fn collect_farm_candidates(
                     b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects,
                     b.bg_hash,
                     (SELECT bc.collection_name FROM beatmap_collections bc
-                     WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
+                     WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%'
+                       AND LOWER(bc.collection_name) NOT LIKE '*coach/%'
+                     ORDER BY bc.tag_rank ASC, bc.collection_name ASC LIMIT 1) AS collection_name
              FROM beatmaps b
              WHERE {where_sql}
              LIMIT 300"
@@ -1186,6 +1251,11 @@ fn collect_farm_candidates(
 
     let choke_list: Vec<(ChokeInfo, FarmCandRow)> = if let Some(tcols) = target_cols.filter(|t| !t.is_empty()) {
         let ph_tc = vec!["?"; tcols.len()].join(",");
+        let rank_clause = if require_primary {
+            "AND bc.tag_rank = 0"
+        } else {
+            ""
+        };
         let sql = format!(
             "SELECT s.md5, s.acc AS ch_acc, s.nmiss AS ch_miss, s.pp AS ch_pp, s.mods AS ch_mods, s.score_id AS ch_score_id,
                     b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
@@ -1193,10 +1263,10 @@ fn collect_farm_candidates(
                     bc.collection_name
              FROM scores s
              JOIN beatmaps b ON b.md5 = s.md5
-             JOIN beatmap_collections bc ON bc.md5 = b.md5 AND bc.collection_name IN ({ph_tc})
+             JOIN beatmap_collections bc ON bc.md5 = b.md5 AND bc.collection_name IN ({ph_tc}) {rank_clause}
              WHERE s.source = 'local' AND b.status IN (1, 2)
                AND s.nmiss BETWEEN 1 AND 5 AND s.acc >= 95.5
-             ORDER BY COALESCE(s.pp, 0) DESC, s.acc DESC, s.nmiss ASC
+             ORDER BY bc.tag_rank ASC, COALESCE(s.pp, 0) DESC, s.acc DESC, s.nmiss ASC
              LIMIT 120"
         );
         let p: Vec<SqlValue> = tcols.iter().cloned().map(SqlValue::Text).collect();
@@ -1209,7 +1279,9 @@ fn collect_farm_candidates(
                           b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator,
                           b.star_rating, b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
                           (SELECT bc.collection_name FROM beatmap_collections bc
-                           WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%' LIMIT 1) AS collection_name
+                           WHERE bc.md5 = b.md5 AND bc.collection_name LIKE '*%'
+                             AND LOWER(bc.collection_name) NOT LIKE '*coach/%'
+                           ORDER BY bc.tag_rank ASC, bc.collection_name ASC LIMIT 1) AS collection_name
                    FROM scores s
                    JOIN beatmaps b ON b.md5 = s.md5
                    WHERE s.source = 'local' AND b.status IN (1, 2)
@@ -1567,30 +1639,39 @@ fn annotate_farm_votes_and_progress(
         }
     }
 
-    let mut live_cols_by_md5: HashMap<String, Vec<String>> = HashMap::new();
+    let mut live_cols_by_md5: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     if !md5s.is_empty() {
         let ph = vec!["?"; md5s.len()].join(",");
         let sql = format!(
-            "SELECT md5, collection_name FROM beatmap_collections
-             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND collection_name NOT LIKE '*coach/%'
-             ORDER BY collection_name"
+            "SELECT md5, collection_name, tag_rank FROM beatmap_collections
+             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
+             ORDER BY tag_rank ASC, collection_name ASC"
         );
         if let Ok(mut stmt) = conn.prepare(&sql) {
             let p: Vec<SqlValue> = md5s.iter().cloned().map(SqlValue::Text).collect();
             if let Ok(rows) = stmt.query_map(params_from_iter(p.iter()), |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                ))
             }) {
-                for (m, c) in rows.flatten() {
-                    live_cols_by_md5.entry(m).or_default().push(c);
+                for (m, c, rk) in rows.flatten() {
+                    live_cols_by_md5.entry(m).or_default().push((c, rk));
                 }
             }
         }
     }
-    let exact_skillset_col: Option<String> = obj
+    let skillset_key_str = obj
         .get("skillset")
         .and_then(Value::as_str)
-        .filter(|s| s.starts_with('*'))
-        .map(String::from);
+        .unwrap_or("auto")
+        .to_string();
+    let exact_skillset_col: Option<String> = if skillset_key_str.starts_with('*') {
+        Some(skillset_key_str.clone())
+    } else {
+        None
+    };
 
     let mut new_md5s: Vec<String> = Vec::new();
     if let Some(secs) = obj.get_mut("sections").and_then(Value::as_array_mut) {
@@ -1617,7 +1698,28 @@ fn annotate_farm_votes_and_progress(
                             return true;
                         }
                         match live_cols_by_md5.get(md5) {
-                            Some(cols) if !cols.is_empty() => cols.iter().any(|c| c == req_col),
+                            Some(cols) if !cols.is_empty() => cols.iter().any(|(c, _)| c == req_col),
+                            _ => true,
+                        }
+                    });
+                } else if skillset_key_str.starts_with("family:") {
+                    let req_primary = skillset_requires_primary_rank(&skillset_key_str);
+                    maps.retain(|m| {
+                        let md5 = m.get("md5").and_then(Value::as_str).unwrap_or("");
+                        if played_best.contains_key(md5) {
+                            return true;
+                        }
+                        match live_cols_by_md5.get(md5) {
+                            Some(cols) if !cols.is_empty() => {
+                                if req_primary {
+                                    cols.iter().any(|(c, rk)| {
+                                        *rk == 0 && col_matches_farm_family(&skillset_key_str, c)
+                                    })
+                                } else {
+                                    cols.iter()
+                                        .any(|(c, _)| col_matches_farm_family(&skillset_key_str, c))
+                                }
+                            }
                             _ => true,
                         }
                     });
@@ -1634,14 +1736,20 @@ fn annotate_farm_votes_and_progress(
                         }
                         if let Some(live_cols) = live_cols_by_md5.get(&md5) {
                             if !live_cols.is_empty() {
-                                let cur_col = mo.get("collection").and_then(Value::as_str).unwrap_or("");
-                                if !live_cols.iter().any(|c| c == cur_col) {
-                                    let next_col = exact_skillset_col
-                                        .as_deref()
-                                        .filter(|req| live_cols.iter().any(|c| c == req))
-                                        .unwrap_or(live_cols[0].as_str());
-                                    mo.insert("collection".to_string(), json!(next_col));
-                                }
+                                // Always expose all tags ordered by tag_rank (dominant first),
+                                // and set `collection` to the dominant tag (respecting primary-ranked
+                                // exact filter ties when multiple rows share tag_rank = 0).
+                                let primary_col = exact_skillset_col
+                                    .as_deref()
+                                    .filter(|req| live_cols.iter().any(|(c, rk)| c == req && *rk == 0))
+                                    .unwrap_or(live_cols[0].0.as_str());
+                                let ordered_cols: Vec<String> = live_cols
+                                    .iter()
+                                    .take(3)
+                                    .map(|(c, _)| c.clone())
+                                    .collect();
+                                mo.insert("collection".to_string(), json!(primary_col));
+                                mo.insert("collections".to_string(), json!(ordered_cols));
                             }
                         }
                         mo.insert("vote".to_string(), json!(fb_votes.get(&md5).copied().unwrap_or(0)));
@@ -1700,6 +1808,7 @@ pub fn generate_farm_recommendations(
         &used_md5s,
         &mut rng,
         target_cols.as_deref(),
+        &skillset_key,
         if target_cols.is_some() {
             Some(skillset_label.as_str())
         } else {
@@ -1749,6 +1858,7 @@ pub fn generate_farm_recommendations(
 
     Ok(json!({
         "lang": ctx.lang,
+        "tagger_version": skillset_tagger::TAGGER_VERSION,
         "mods": mods_key,
         "mods_list": mods_list,
         "skillset": skillset_key,
@@ -1815,7 +1925,11 @@ pub fn get_or_create_farm(
                             .sum()
                     })
                     .unwrap_or(0);
-                if saved_cnt > 0 && saved.get("lang").and_then(Value::as_str) == Some(ctx.lang.as_str()) {
+                if saved_cnt > 0
+                    && saved.get("lang").and_then(Value::as_str) == Some(ctx.lang.as_str())
+                    && saved.get("tagger_version").and_then(Value::as_str)
+                        == Some(skillset_tagger::TAGGER_VERSION)
+                {
                     if let Some(obj) = saved.as_object_mut() {
                         obj.insert("form".to_string(), analyze_farm_form(conn, ctx).to_json());
                         obj.insert("skillset".to_string(), json!(skillset_key));
@@ -1922,6 +2036,7 @@ pub fn expand_farm_pool(
         &used_md5s,
         &mut rng,
         target_cols.as_deref(),
+        &skillset_key,
         if target_cols.is_some() {
             Some(skillset_label.as_str())
         } else {

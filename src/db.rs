@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS collections (
 CREATE TABLE IF NOT EXISTS beatmap_collections (
     md5 TEXT NOT NULL,
     collection_name TEXT NOT NULL,
+    tag_rank INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (md5, collection_name)
 );
 
@@ -310,6 +311,18 @@ pub fn init_db(conn: &Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+
+    let bc_cols = table_columns(conn, "beatmap_collections")?;
+    if !bc_cols.contains("tag_rank") {
+        conn.execute(
+            "ALTER TABLE beatmap_collections ADD COLUMN tag_rank INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bc_md5_rank ON beatmap_collections(md5, tag_rank, collection_name)",
+        [],
+    )?;
 
     let la_cols = table_columns(conn, "live_attempts")?;
     let la_migrations: &[(&str, &str)] = &[

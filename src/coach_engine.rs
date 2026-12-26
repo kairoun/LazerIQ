@@ -1355,17 +1355,65 @@ fn query_phase_maps(
         })
     };
 
-    let sql = format!(
-        "SELECT DISTINCT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
-                b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
-         FROM beatmap_collections bc
-         JOIN beatmaps b ON b.md5 = bc.md5
-         WHERE {}
-         LIMIT 500",
-        clauses.join(" AND ")
-    );
+    let is_modifier_only = active_cols
+        .iter()
+        .all(|c| matches!(c.as_str(), "*consistency/marathon" | "*precision/high cs"));
 
-    let mut rows: Vec<CandidateRow> = {
+    let mut rows: Vec<CandidateRow> = if !is_modifier_only {
+        // Prefer beatmaps whose dominant skillset (tag_rank = 0) matches the phase collections
+        // so e.g. jump-dominant maps with secondary `*streams/bursts` don't flood stream phases.
+        let primary_sql = format!(
+            "SELECT DISTINCT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+                    b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
+             FROM beatmap_collections bc
+             JOIN beatmaps b ON b.md5 = bc.md5
+             WHERE bc.tag_rank = 0 AND {}
+             LIMIT 500",
+            clauses.join(" AND ")
+        );
+        let mut out: Vec<CandidateRow> = {
+            let mut stmt = conn
+                .prepare(&primary_sql)
+                .map_err(|e| format!("Phase primary candidates query failed: {e}"))?;
+            let iter = stmt
+                .query_map(params_from_iter(params_v.iter()), decode_cand)
+                .map_err(|e| format!("Phase primary candidates read failed: {e}"))?;
+            iter.flatten().collect()
+        };
+        if out.len() < 12 {
+            let seen_md5s: HashSet<String> = out.iter().map(|r| r.md5.clone()).collect();
+            let sec_sql = format!(
+                "SELECT DISTINCT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+                        b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
+                 FROM beatmap_collections bc
+                 JOIN beatmaps b ON b.md5 = bc.md5
+                 WHERE bc.tag_rank > 0 AND {}
+                 ORDER BY bc.tag_rank ASC
+                 LIMIT 500",
+                clauses.join(" AND ")
+            );
+            if let Ok(mut stmt) = conn.prepare(&sec_sql) {
+                if let Ok(iter) = stmt.query_map(params_from_iter(params_v.iter()), decode_cand) {
+                    for c in iter.flatten() {
+                        if !seen_md5s.contains(&c.md5) {
+                            out.push(c);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    } else {
+        let sql = format!(
+            "SELECT DISTINCT b.md5, b.hash, b.online_id, b.artist, b.title, b.diff_name, b.creator, b.star_rating,
+                    b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash, bc.collection_name
+             FROM beatmap_collections bc
+             JOIN beatmaps b ON b.md5 = bc.md5
+             WHERE {}
+             ORDER BY bc.tag_rank ASC
+             LIMIT 500",
+            clauses.join(" AND ")
+        );
         let mut stmt = conn
             .prepare(&sql)
             .map_err(|e| format!("Phase candidates query failed: {e}"))?;
@@ -1384,7 +1432,8 @@ fn query_phase_maps(
                     b.bpm, b.ar, b.cs, b.od, b.hp, b.length_ms, b.total_objects, b.bg_hash,
                     COALESCE((SELECT bc2.collection_name FROM beatmap_collections bc2
                               WHERE bc2.md5 = b.md5 AND bc2.collection_name LIKE '*%'
-                              AND LOWER(bc2.collection_name) NOT LIKE '*coach/%' LIMIT 1), '') AS collection_name
+                              AND LOWER(bc2.collection_name) NOT LIKE '*coach/%'
+                              ORDER BY bc2.tag_rank ASC, bc2.collection_name ASC LIMIT 1), '') AS collection_name
              FROM beatmaps b
              WHERE {}
              LIMIT 500",
@@ -2767,21 +2816,25 @@ pub fn annotate_workout_progress(
     let fb_votes = load_feedback_profile(conn, &goal_str)?.votes_by_md5;
 
     let mut history: Option<Vec<ChallengeHistItem>> = None;
-    let mut live_cols_by_md5: HashMap<String, Vec<String>> = HashMap::new();
+    let mut live_cols_by_md5: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     if !md5s.is_empty() {
         let ph = vec!["?"; md5s.len()].join(",");
         let sql = format!(
-            "SELECT md5, collection_name FROM beatmap_collections
-             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND collection_name NOT LIKE '*coach/%'
-             ORDER BY collection_name"
+            "SELECT md5, collection_name, tag_rank FROM beatmap_collections
+             WHERE md5 IN ({ph}) AND collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
+             ORDER BY tag_rank ASC, collection_name ASC"
         );
         if let Ok(mut stmt) = conn.prepare(&sql) {
             let p: Vec<SqlValue> = md5s.iter().cloned().map(SqlValue::Text).collect();
             if let Ok(rows) = stmt.query_map(params_from_iter(p.iter()), |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                ))
             }) {
-                for (m, c) in rows.flatten() {
-                    live_cols_by_md5.entry(m).or_default().push(c);
+                for (m, c, rk) in rows.flatten() {
+                    live_cols_by_md5.entry(m).or_default().push((c, rk));
                 }
             }
         }
@@ -2839,7 +2892,7 @@ pub fn annotate_workout_progress(
                         return true;
                     }
                     match live_cols_by_md5.get(md5) {
-                        Some(cols) if !cols.is_empty() => cols.iter().any(|c| c == req_col),
+                        Some(cols) if !cols.is_empty() => cols.iter().any(|(c, _)| c == req_col),
                         _ => true,
                     }
                 });
@@ -2860,15 +2913,20 @@ pub fn annotate_workout_progress(
 
                 if let Some(live_cols) = live_cols_by_md5.get(&md5) {
                     if !live_cols.is_empty() {
-                        let cur_col = m.get("collection").and_then(Value::as_str).unwrap_or("");
-                        if !live_cols.iter().any(|c| c == cur_col) {
-                            let next_col = exact_goal_col
-                                .as_deref()
-                                .filter(|req| live_cols.iter().any(|c| c == req))
-                                .unwrap_or(live_cols[0].as_str());
-                            m.insert("collection".to_string(), json!(next_col));
+                        let primary_col = exact_goal_col
+                            .as_deref()
+                            .filter(|req| live_cols.iter().any(|(c, rk)| c == req && *rk == 0))
+                            .unwrap_or(live_cols[0].0.as_str());
+                        let ordered_cols: Vec<String> = live_cols
+                            .iter()
+                            .take(3)
+                            .map(|(c, _)| c.clone())
+                            .collect();
+                        if m.get("collection").and_then(Value::as_str) != Some(primary_col) {
+                            m.insert("collection".to_string(), json!(primary_col));
                             challenges_changed = true;
                         }
+                        m.insert("collections".to_string(), json!(ordered_cols));
                     }
                 }
 

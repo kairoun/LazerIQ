@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ use crate::i18n;
 use crate::osu_geometry::compute_slider_curve;
 use crate::settings;
 
-pub const TAGGER_VERSION: &str = "7";
+pub const TAGGER_VERSION: &str = "8";
 pub const CALIBRATION_SCHEMA_VERSION: u32 = 2;
 
 pub const CANONICAL_SKILLSETS: &[&str] = &[
@@ -410,8 +410,7 @@ fn map_community_user_tags(
         push_unique("*jumps/wide & geometric");
     }
 
-    // Keep at most the top 2 highest-priority community tags
-    tags.truncate(2);
+    // Return all mapped unique community tags; dominance ordering happens in classify_with_signals.
     tags
 }
 
@@ -1175,24 +1174,11 @@ fn compute_objective_modifiers(input: &TaggerMapInput, dur_min: f64) -> Vec<&'st
     modifiers
 }
 
-fn classify_with_signals(input: &TaggerMapInput, sig: &OsuGeometrySignals) -> Vec<String> {
+fn score_geometry_style_tags(
+    input: &TaggerMapInput,
+    sig: &OsuGeometrySignals,
+) -> HashMap<&'static str, f64> {
     let dur_min = input.length_ms / 60000.0;
-    let comm_tags = map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
-    let modifiers = compute_objective_modifiers(input, dur_min);
-
-    if !comm_tags.is_empty() {
-        let mut out: Vec<String> = comm_tags.into_iter().map(String::from).collect();
-        for m in modifiers {
-            if out.len() >= 3 {
-                break;
-            }
-            if !out.iter().any(|x| x == m) {
-                out.push(m.to_string());
-            }
-        }
-        return out;
-    }
-
     let n = if sig.obj_count > 0 {
         sig.obj_count as f64
     } else if input.total_objects > 0 {
@@ -1226,7 +1212,7 @@ fn classify_with_signals(input: &TaggerMapInput, sig: &OsuGeometrySignals) -> Ve
         input.bpm
     };
 
-    // Confidence-scored style candidates (ranked by score rather than alphabetical BTreeSet order).
+    // Confidence-scored style candidates (ranked by score rather than alphabetical order).
     let mut style_scores: HashMap<&'static str, f64> = HashMap::new();
     let mut add_score = |tag: &'static str, score: f64| {
         let entry = style_scores.entry(tag).or_insert(0.0);
@@ -1411,6 +1397,141 @@ fn classify_with_signals(input: &TaggerMapInput, sig: &OsuGeometrySignals) -> Ve
         }
     }
 
+    // On jump-dominant maps that also contain occasional bursts, keep jumps as the primary tag
+    // so *streams/bursts stays secondary rather than hijacking the primary skillset.
+    if !is_alt_dominant && jump_ratio >= 0.24 && sig.jump_count > sig.burst_notes {
+        let max_jump_score = style_scores
+            .iter()
+            .filter(|(k, _)| k.starts_with("*jumps/"))
+            .map(|(_, v)| *v)
+            .fold(0.0_f64, f64::max);
+        if max_jump_score > 0.0 {
+            if let Some(bs) = style_scores.get_mut("*streams/bursts") {
+                *bs = bs.min((max_jump_score - 0.12).max(0.50));
+            }
+        }
+    }
+
+    style_scores
+}
+
+fn rank_community_tags(
+    comm_tags: &[&'static str],
+    input: &TaggerMapInput,
+    sig: &OsuGeometrySignals,
+    geom_scores: &HashMap<&'static str, f64>,
+) -> Vec<String> {
+    let n = if sig.obj_count > 0 {
+        sig.obj_count as f64
+    } else if input.total_objects > 0 {
+        input.total_objects as f64
+    } else {
+        1.0
+    }
+    .max(1.0);
+    let stream_ratio = sig.stream_notes as f64 / n;
+    let burst_ratio = sig.burst_notes as f64 / n;
+    let alt_ratio = sig.alt_steps as f64 / n;
+    let jump_ratio = sig.jump_count as f64 / n;
+    let slider_ratio = sig.slider_count as f64 / n;
+    let slider_denom = (sig.slider_count as f64).max(1.0);
+    let curved_ratio = sig.curved_sliders as f64 / slider_denom;
+    let repeat_ratio = sig.repeat_sliders as f64 / slider_denom;
+    let slider_jump_ratio = sig.slider_jumps as f64 / n;
+    let overlap_ratio = sig.overlap_count as f64 / n;
+    let has_geom = sig.obj_count > 0;
+
+    let mut style_comm: Vec<(f64, usize, &'static str)> = Vec::new();
+    let mut mod_comm: Vec<&'static str> = Vec::new();
+
+    for (idx, &tag) in comm_tags.iter().enumerate() {
+        if is_objective_modifier(tag) {
+            mod_comm.push(tag);
+            continue;
+        }
+        let score = if has_geom {
+            let exact_geom = geom_scores.get(tag).copied().unwrap_or(0.0);
+            let family_affinity = match tag {
+                "*streams/bursts" => 0.30 + burst_ratio * 1.7 + stream_ratio * 0.4,
+                t if t.starts_with("*streams/") => 0.55 + stream_ratio * 2.4 + burst_ratio * 0.3,
+                t if t.starts_with("*jumps/") => 0.55 + jump_ratio * 2.4,
+                "*skillset/alt" => 0.50 + alt_ratio * 2.4,
+                "*tech/slider tech" => {
+                    0.45 + slider_ratio * 1.1 + curved_ratio * 0.7 + repeat_ratio * 0.4
+                }
+                "*tech/finger control" => {
+                    0.45 + sig.rhythm_entropy * 0.9 + burst_ratio * 1.0
+                }
+                "*tech/aim control" => {
+                    0.45 + slider_jump_ratio * 2.2 + slider_ratio * 0.6
+                }
+                "*skillset/reading" => {
+                    0.30 + overlap_ratio * 2.0 + if input.ar <= 8.5 { 0.45 } else { 0.0 }
+                }
+                _ => 0.35,
+            };
+            exact_geom * 0.65 + family_affinity - (idx as f64) * 0.005
+        } else {
+            // Without `.osu` geometry, rank primary style tags ahead of secondary bursts/reading
+            // while preserving osu! community tag order within the same tier.
+            let tier = match tag {
+                "*streams/bursts" => 0.70,
+                "*skillset/reading" => 0.60,
+                _ => 1.00,
+            };
+            tier - (idx as f64) * 0.01
+        };
+        style_comm.push((score, idx, tag));
+    }
+
+    style_comm.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out: Vec<String> = style_comm
+        .into_iter()
+        .take(2)
+        .map(|(_, _, t)| t.to_string())
+        .collect();
+    for m in mod_comm {
+        if out.len() >= 3 {
+            break;
+        }
+        if !out.iter().any(|x| x == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
+}
+
+fn classify_with_signals(input: &TaggerMapInput, sig: &OsuGeometrySignals) -> Vec<String> {
+    let dur_min = input.length_ms / 60000.0;
+    let comm_tags = map_community_user_tags(&input.user_tags_json, input.bpm, dur_min);
+    let modifiers = compute_objective_modifiers(input, dur_min);
+    let style_scores = score_geometry_style_tags(input, sig);
+
+    if !comm_tags.is_empty() {
+        let mut out = rank_community_tags(&comm_tags, input, sig, &style_scores);
+        for m in modifiers {
+            if out.len() >= 3 {
+                break;
+            }
+            if !out.iter().any(|x| x == m) {
+                out.push(m.to_string());
+            }
+        }
+        return out;
+    }
+
+    let n = if sig.obj_count > 0 {
+        sig.obj_count as f64
+    } else if input.total_objects > 0 {
+        input.total_objects as f64
+    } else {
+        1.0
+    }
+    .max(1.0);
+    let alt_ratio = sig.alt_steps as f64 / n;
+    let slider_ratio = sig.slider_count as f64 / n;
+
     // Rank style tags by confidence score (descending), deterministic tie-break by name, take top 2.
     let mut ranked_styles: Vec<(&'static str, f64)> = style_scores.into_iter().collect();
     ranked_styles.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
@@ -1543,7 +1664,14 @@ pub fn classify_single_map_with_calibration(
     let obj_low_ar_reading = input.ar <= 8.5 && input.sr >= 4.5;
     let reading_compatible = input.ar <= 9.3 || feat.reading_density >= 0.25;
 
-    let mut out: BTreeSet<String> = base_tags.iter().cloned().collect();
+    let mut removed: HashSet<&str> = HashSet::new();
+    let mut added: Vec<(f64, usize, String)> = Vec::new();
+    let neighbor_pos = |tag: &str| -> usize {
+        best_neighbor_tags
+            .and_then(|nt| nt.iter().position(|x| x == tag))
+            .unwrap_or(99)
+    };
+
     for (tag, score_sum) in &votes {
         if is_objective_modifier(tag) {
             continue;
@@ -1553,13 +1681,55 @@ pub fn classify_single_map_with_calibration(
             if *tag == "*skillset/reading" && !reading_compatible {
                 continue;
             }
-            out.insert((*tag).to_string());
+            added.push((norm, neighbor_pos(tag), (*tag).to_string()));
         } else if norm <= -vote_thresh {
             if *tag == "*skillset/reading" && obj_low_ar_reading {
                 continue;
             }
-            out.remove(*tag);
+            removed.insert(*tag);
         }
+    }
+
+    // Preserve priority ordering (dominant style tags first, objective modifiers last)
+    // instead of alphabetically re-sorting via BTreeSet.
+    let mut style_out: Vec<(f64, usize, String)> = Vec::new();
+    let mut mod_out: Vec<String> = Vec::new();
+    let mut seen_out: HashSet<String> = HashSet::new();
+
+    for (base_idx, tag) in base_tags.iter().enumerate() {
+        if removed.contains(tag.as_str()) {
+            continue;
+        }
+        if is_objective_modifier(tag) {
+            if seen_out.insert(tag.clone()) {
+                mod_out.push(tag.clone());
+            }
+        } else if seen_out.insert(tag.clone()) {
+            let norm = votes.get(tag.as_str()).copied().unwrap_or(0.0) / (total_w + prior_lambda);
+            // Surviving base primary tag gets a gentle anchor unless a calibrated tag strongly outvotes it.
+            let rank_score = norm + if base_idx == 0 { 0.15 } else { 0.05 };
+            style_out.push((rank_score, 100 + base_idx, tag.clone()));
+        }
+    }
+
+    for (norm, npos, tag) in added {
+        if seen_out.insert(tag.clone()) {
+            style_out.push((norm, npos, tag));
+        }
+    }
+
+    style_out.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    let mut out: Vec<String> = style_out.into_iter().take(2).map(|(_, _, t)| t).collect();
+    for m in mod_out {
+        if out.len() >= 3 {
+            break;
+        }
+        out.push(m);
     }
 
     if out.is_empty() {
@@ -1568,8 +1738,12 @@ pub fn classify_single_map_with_calibration(
                 if is_canonical_skillset(t)
                     && !is_objective_modifier(t)
                     && (t != "*skillset/reading" || reading_compatible)
+                    && !out.contains(t)
                 {
-                    out.insert(t.clone());
+                    out.push(t.clone());
+                    if out.len() >= 3 {
+                        break;
+                    }
                 }
             }
         }
@@ -1578,24 +1752,8 @@ pub fn classify_single_map_with_calibration(
     if out.is_empty() {
         return base_tags;
     }
-    if out.len() > 3 {
-        let mut ranked: Vec<(f64, String)> = out
-            .into_iter()
-            .map(|t| {
-                let score = if is_objective_modifier(&t) {
-                    // Keep valid objective modifiers attached to the map without crowding out strong votes
-                    0.20
-                } else {
-                    votes.get(t.as_str()).copied().unwrap_or(0.0)
-                };
-                (score, t)
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        return ranked.into_iter().take(3).map(|(_, t)| t).collect();
-    }
 
-    out.into_iter().collect()
+    out
 }
 
 /// Classify local beatmaps into `*`-prefixed skillset collections inside SQLite only (never mutates `client.realm`).
@@ -1714,11 +1872,11 @@ pub fn tag_beatmaps_locally_with_calibration(
             .collect()
     };
 
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    let mut pairs: Vec<(&str, &str, i64)> = Vec::new();
     let mut touched_cols: HashSet<&str> = HashSet::new();
     for (md5, tags) in &results {
-        for tag in tags {
-            pairs.push((md5.as_str(), tag.as_str()));
+        for (rank, tag) in tags.iter().enumerate() {
+            pairs.push((md5.as_str(), tag.as_str(), rank as i64));
             touched_cols.insert(tag.as_str());
         }
     }
@@ -1737,10 +1895,10 @@ pub fn tag_beatmaps_locally_with_calibration(
 
     {
         let mut ins_bc = tx.prepare(
-            "INSERT OR IGNORE INTO beatmap_collections (md5, collection_name) VALUES (?, ?)",
+            "INSERT OR REPLACE INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?, ?, ?)",
         )?;
-        for (md5, col) in &pairs {
-            ins_bc.execute(params![md5, col])?;
+        for (md5, col, rank) in &pairs {
+            ins_bc.execute(params![md5, col, rank])?;
         }
     }
 
@@ -1812,14 +1970,21 @@ pub fn record_correction(
     raw_user_tags: &[String],
     lang: Option<&str>,
 ) -> Result<Value, String> {
-    let mut clean_tags: Vec<String> = Vec::new();
+    let mut clean_styles: Vec<String> = Vec::new();
+    let mut clean_mods: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for t in raw_user_tags {
         let trimmed = t.trim();
         if is_canonical_skillset(trimmed) && seen.insert(trimmed.to_string()) {
-            clean_tags.push(trimmed.to_string());
+            if is_objective_modifier(trimmed) {
+                clean_mods.push(trimmed.to_string());
+            } else {
+                clean_styles.push(trimmed.to_string());
+            }
         }
     }
+    clean_styles.extend(clean_mods);
+    let clean_tags = clean_styles;
     if clean_tags.is_empty() {
         return Err("At least one valid skillset tag is required".to_string());
     }
@@ -1956,7 +2121,7 @@ pub fn get_calibration_summary(conn: &Connection, cal_path: &Path, md5: Option<&
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT collection_name FROM beatmap_collections
                  WHERE md5 = ? AND collection_name LIKE '*%' AND LOWER(collection_name) NOT LIKE '*coach/%'
-                 ORDER BY collection_name ASC",
+                 ORDER BY tag_rank ASC, collection_name ASC",
             ) {
                 if let Ok(rows) = stmt.query_map([m], |r| r.get::<_, String>(0)) {
                     current_tags = rows.flatten().collect();

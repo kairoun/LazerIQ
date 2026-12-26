@@ -1804,9 +1804,6 @@ pub fn maybe_start_upgrade_autosync(state: &AppState) {
     }
     let cfg = state.load_settings();
     let realm_path = settings::get_client_realm_path_from(&cfg);
-    if !realm_path.exists() {
-        return;
-    }
     let Ok(conn) = state.open_db() else {
         return;
     };
@@ -1828,11 +1825,13 @@ pub fn maybe_start_upgrade_autosync(state: &AppState) {
         )
         .unwrap_or(0);
 
-    let needs_sync = bm_cnt == 0
-        || (bm_cnt > 0 && ranked_cnt == 0)
-        || (bm_cnt > 0 && tag_cnt == 0)
-        || (bm_cnt > 0 && skillset_tagger::needs_retag(&conn));
-    if needs_sync {
+    let needs_realm_sync = bm_cnt == 0 || (bm_cnt > 0 && ranked_cnt == 0);
+    let needs_local_retag = bm_cnt > 0 && (tag_cnt == 0 || skillset_tagger::needs_retag(&conn));
+
+    if needs_realm_sync {
+        if !realm_path.exists() {
+            return;
+        }
         let mut st = state.sync_state.lock();
         if !st.running {
             st.running = true;
@@ -1842,6 +1841,55 @@ pub fn maybe_start_upgrade_autosync(state: &AppState) {
             let bg_state = state.clone();
             tokio::spawn(async move {
                 run_sync_job(bg_state, false).await;
+            });
+        }
+    } else if needs_local_retag {
+        // Local retag does not touch `client.realm`, so tagger version upgrades succeed
+        // immediately even while osu!lazer is running and locking its Realm file.
+        let mut st = state.sync_state.lock();
+        if !st.running {
+            st.running = true;
+            st.stage = "tagging_skillsets".to_string();
+            st.error = None;
+            drop(st);
+            let bg_state = state.clone();
+            let files_dir = settings::get_osu_files_dir_from(&cfg);
+            let db_path = state.db_path.clone();
+            let cal_path = state.calibration_path();
+            let lang = state.active_lang();
+            tokio::spawn(async move {
+                let res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+                    let conn = db::get_conn(Some(&db_path)).map_err(|e| e.to_string())?;
+                    db::init_db(&conn).map_err(|e| e.to_string())?;
+                    let out = skillset_tagger::tag_beatmaps_locally_with_calibration(
+                        &conn,
+                        &files_dir,
+                        Some(&cal_path),
+                        Some(&lang),
+                        true,
+                    )
+                    .map_err(|e| e.to_string());
+                    drop(conn);
+                    crate::trim_heap();
+                    out
+                })
+                .await;
+                let mut st = bg_state.sync_state.lock();
+                match res {
+                    Ok(Ok(tag_out)) => {
+                        st.last_result = Some(json!({ "retag": tag_out }));
+                        st.error = None;
+                    }
+                    Ok(Err(err)) => {
+                        st.error = Some(err);
+                    }
+                    Err(err) => {
+                        st.error = Some(format!("Retag task panicked: {err}"));
+                    }
+                }
+                st.running = false;
+                st.stage = "idle".to_string();
+                st.last_run = Some(chrono::Utc::now().to_rfc3339());
             });
         }
     }

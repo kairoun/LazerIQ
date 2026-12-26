@@ -2577,7 +2577,7 @@ function renderCoachWorkout(w) {
                     <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
                     <div class="mc-sub wo-sub-row">
                       <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                      ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
+                      ${renderCardTagChips(m)}
                       ${mapModHtml}
                     </div>
                   </div>
@@ -2943,7 +2943,7 @@ function renderFarm(data) {
                     <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
                     <div class="mc-sub wo-sub-row">
                       <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                      ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
+                      ${renderCardTagChips(m)}
                       ${mapModHtml}
                     </div>
                   </div>
@@ -3289,7 +3289,7 @@ function renderSimilarCardHtml(m, hl) {
               <div class="mc-title" title="${esc(m.title)}">${esc(m.title)}</div>
               <div class="mc-sub wo-sub-row">
                 <span class="wo-diff-txt" title="[${esc(m.diff_name)}]">[${esc(m.diff_name)}]</span>
-                ${m.collection ? renderEditableTagChip(m.collection, m.md5) : ""}
+                ${renderCardTagChips(m)}
                 ${mapModHtml}
               </div>
             </div>
@@ -3513,10 +3513,26 @@ const settingsUI = {
   calibration: { corrections_count: 0, calibration_path: "" },
 };
 
-function renderEditableTagChip(col, md5) {
+function renderEditableTagChip(col, md5, extraCls = "") {
   if (!col) return "";
-  if (!md5) return `<span class="tag-chip">${esc(cleanColName(col))}</span>`;
-  return `<button type="button" class="tag-chip tag-chip-editable" data-edit-tag-md5="${esc(md5)}" title="${esc(tr("tagger.edit_tag_title"))}">${esc(cleanColName(col))}</button>`;
+  const cls = extraCls ? ` ${extraCls}` : "";
+  if (!md5) return `<span class="tag-chip${cls}">${esc(cleanColName(col))}</span>`;
+  return `<button type="button" class="tag-chip tag-chip-editable${cls}" data-edit-tag-md5="${esc(md5)}" title="${esc(tr("tagger.edit_tag_title"))}">${esc(cleanColName(col))}</button>`;
+}
+
+function renderCardTagChips(m) {
+  const raw = Array.isArray(m?.collections) && m.collections.length
+    ? m.collections
+    : (m?.collection ? [m.collection] : []);
+  const uniq = [];
+  for (const c of raw) {
+    if (c && !uniq.includes(c)) uniq.push(c);
+  }
+  if (!uniq.length) return "";
+  return uniq
+    .slice(0, 3)
+    .map((c, idx) => renderEditableTagChip(c, m.md5, idx === 0 ? "" : "tag-chip-secondary"))
+    .join("");
 }
 
 function closeTagEditorModal() {

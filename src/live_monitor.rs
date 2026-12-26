@@ -1315,7 +1315,7 @@ impl LiveMonitor {
                         .ok()
                         .flatten();
                     let cols: Vec<String> = conn
-                        .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ? AND collection_name LIKE '*%'")
+                        .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ? AND collection_name LIKE '*%' ORDER BY tag_rank ASC, collection_name ASC")
                         .ok()
                         .and_then(|mut s| {
                             s.query_map([&md5], |r| r.get::<_, String>(0))

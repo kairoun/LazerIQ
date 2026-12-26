@@ -1339,3 +1339,64 @@ async fn test_tagger_v7_calibration_guards_and_v1_migration() {
         "legacy v1 calibration should migrate and still adapt identical peer: {peer_after_v1:?}"
     );
 }
+
+#[test]
+fn test_tagger_v8_primary_tag_rank_and_community_dominance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files_dir = tmp.path().join("files");
+    let db_path = tmp.path().join("tag_rank.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+
+    // Jump-dominant beatmap with cross-screen jumps whose community tags list `streams/bursts`
+    // BEFORE `jumps/cross-screen` (exact scenario of KILLER [NEVER GIVE UP!]).
+    let h = "f00100112233445566778899aabbccdd";
+    let p = files_dir.join(&h[..1]).join(&h[..2]).join(h);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let mut lines = vec![
+        "osu file format v14".to_string(),
+        "[TimingPoints]".to_string(),
+        "0,306.122,4,1,0,100,1,0".to_string(), // 196 BPM
+        "[HitObjects]".to_string(),
+    ];
+    let mut t = 1000.0_f64;
+    let jpts = [(70, 60), (440, 320), (80, 310), (430, 70)];
+    for i in 0..160 {
+        let (x, y) = jpts[i % jpts.len()];
+        lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+        t += 153.06; // 1/2 jumps
+    }
+    std::fs::write(&p, lines.join("\n")).unwrap();
+
+    conn.execute(
+        "INSERT INTO beatmaps (md5, hash, online_id, artist, title, diff_name, star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, user_tags_json, status)
+         VALUES ('killer_md5', ?1, 999, 'MMJ', 'KILLER', 'NEVER GIVE UP!', 7.56, 196.0, 9.7, 4.0, 9.4, 6.0, 173265.0, 1099,
+                 '[\"expression/simple\", \"skillset/jumps\", \"streams/bursts\", \"jumps/cross-screen\"]', 1)",
+        [h],
+    )
+    .unwrap();
+
+    skillset_tagger::tag_beatmaps_locally_with_calibration(&conn, &files_dir, None, Some("en"), true)
+        .unwrap();
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT collection_name, tag_rank FROM beatmap_collections
+             WHERE md5 = 'killer_md5' AND collection_name LIKE '*%'
+             ORDER BY tag_rank ASC, collection_name ASC",
+        )
+        .unwrap();
+    let rows: Vec<(String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("*jumps/cross-screen".to_string(), 0),
+            ("*streams/bursts".to_string(), 1),
+        ],
+        "dominant jump tag must be stored at tag_rank=0 ahead of secondary *streams/bursts"
+    );
+}

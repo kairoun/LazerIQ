@@ -423,3 +423,166 @@ fn test_separate_coach_and_farm_filter_settings_and_engines() {
         "Coach should ignore farm.bpm_min and use workout.bpm_min"
     );
 }
+
+#[test]
+fn test_farm_family_streams_excludes_jump_primary_burst_maps_and_shows_dominant_tag() {
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("farm_primary_rank.db");
+    let conn = db::get_conn(Some(&db_path)).unwrap();
+    db::init_db(&conn).unwrap();
+    let ctx = make_ctx(&tmp);
+
+    // 4 jump-primary maps that also carry secondary *streams/bursts (like KILLER [NEVER GIVE UP!])
+    // and 4 true stream-primary maps that also carry *consistency/marathon (alphabetically earlier!).
+    for i in 1..=4 {
+        let md5 = format!("jump_burst_{i}");
+        conn.execute(
+            "INSERT INTO beatmaps
+             (md5, hash, online_id, set_online_id, status, artist, title, diff_name, creator,
+              star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, bg_hash)
+             VALUES (?1, '', ?2, ?2, 1, 'JumpArt', ?3, 'NEVER GIVE UP!', 'Mapper', 6.4, 196.0, 9.5, 4.0, 9.0, 5.5, 165000.0, 900, '')",
+            params![md5, 2000 + i, format!("KILLER Jump {i}")],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?1, '*jumps/cross-screen', 0)",
+            [&md5],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?1, '*streams/bursts', 1)",
+            [&md5],
+        )
+        .unwrap();
+    }
+
+    for i in 1..=4 {
+        let md5 = format!("true_stream_{i}");
+        conn.execute(
+            "INSERT INTO beatmaps
+             (md5, hash, online_id, set_online_id, status, artist, title, diff_name, creator,
+              star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, bg_hash)
+             VALUES (?1, '', ?2, ?2, 1, 'StreamArt', ?3, 'Extra', 'Mapper', 6.3, 190.0, 9.3, 4.0, 8.8, 5.5, 295000.0, 1400, '')",
+            params![md5, 3000 + i, format!("True Stream {i}")],
+        )
+        .unwrap();
+        // Alphabetically `*consistency/marathon` < `*streams/flow aim` < `*streams/stamina`,
+        // so without tag_rank ordering the card would falsely display `*consistency/marathon`!
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?1, '*streams/flow aim', 0)",
+            [&md5],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?1, '*streams/stamina', 1)",
+            [&md5],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO beatmap_collections (md5, collection_name, tag_rank) VALUES (?1, '*consistency/marathon', 2)",
+            [&md5],
+        )
+        .unwrap();
+    }
+
+    let now = Utc::now();
+    for i in 0..6 {
+        conn.execute(
+            "INSERT INTO scores
+             (score_id, source, md5, date_utc, acc, max_combo, total_score, pp, rank_int, grade,
+              mods, n300, n100, n50, nmiss, online_top_rank)
+             VALUES (?1, 'local', 'true_stream_1', ?2, 98.5, 900, 900000, ?3, 4, 'S', 'NM', 900, 10, 0, 0, ?4)",
+            params![
+                format!("top_s_{i}"),
+                (now - Duration::days(1)).to_rfc3339(),
+                310.0 + (i as f64) * 10.0,
+                i + 1
+            ],
+        )
+        .unwrap();
+    }
+
+    // 1. Selecting family:streams MUST return ONLY true stream-primary maps, NEVER jump_burst_* maps!
+    let farm_streams = get_or_create_farm(&conn, "NM", true, Some(5), "family:streams", &ctx).unwrap();
+    let stream_cards: Vec<&Value> = farm_streams["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["maps"].as_array().unwrap())
+        .collect();
+    assert!(!stream_cards.is_empty());
+    for card in &stream_cards {
+        let md5 = card["md5"].as_str().unwrap();
+        assert!(
+            md5.starts_with("true_stream_"),
+            "family:streams must not include jump-primary map with secondary *streams/bursts: {card}"
+        );
+        assert_eq!(
+            card["collection"],
+            json!("*streams/flow aim"),
+            "dominant tag must be primary *streams/flow aim, not alphabetical *consistency/marathon: {card}"
+        );
+        assert_eq!(
+            card["collections"],
+            json!(["*streams/flow aim", "*streams/stamina", "*consistency/marathon"])
+        );
+    }
+
+    // 2. Selecting auto shows dominant tag first on every card (jump_burst_* -> *jumps/cross-screen,
+    //    true_stream_* -> *streams/flow aim, NEVER alphabetical *consistency/marathon).
+    let farm_auto = get_or_create_farm(&conn, "NM", true, Some(5), "auto", &ctx).unwrap();
+    let auto_cards: Vec<&Value> = farm_auto["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["maps"].as_array().unwrap())
+        .collect();
+    assert!(!auto_cards.is_empty());
+    for card in &auto_cards {
+        let md5 = card["md5"].as_str().unwrap();
+        if md5.starts_with("jump_burst_") {
+            assert_eq!(card["collection"], json!("*jumps/cross-screen"));
+            assert_eq!(
+                card["collections"],
+                json!(["*jumps/cross-screen", "*streams/bursts"])
+            );
+        } else if md5.starts_with("true_stream_") {
+            assert_eq!(card["collection"], json!("*streams/flow aim"));
+            assert_eq!(
+                card["collections"],
+                json!(["*streams/flow aim", "*streams/stamina", "*consistency/marathon"])
+            );
+        }
+    }
+
+    // 3. Stale cached farm from an older tagger_version (missing `tagger_version` field) is auto-regenerated.
+    let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let stale_key = format!("farm:{today_local}:NM:family:streams");
+    let stale_payload = json!({
+        "lang": "en",
+        "mods": "NM",
+        "skillset": "family:streams",
+        "sections": [{
+            "id": "comfortable",
+            "maps": [{"md5": "jump_burst_1", "collection": "*streams/bursts"}]
+        }]
+    });
+    conn.execute(
+        "INSERT OR REPLACE INTO active_workouts (workout_key, created_at, workout_json) VALUES (?, ?, ?)",
+        params![stale_key, now.to_rfc3339(), stale_payload.to_string()],
+    )
+    .unwrap();
+    let refreshed = get_or_create_farm(&conn, "NM", false, None, "family:streams", &ctx).unwrap();
+    assert_eq!(
+        refreshed["tagger_version"],
+        json!(lazeriq::skillset_tagger::TAGGER_VERSION)
+    );
+    for sec in refreshed["sections"].as_array().unwrap() {
+        for card in sec["maps"].as_array().unwrap() {
+            assert!(
+                card["md5"].as_str().unwrap().starts_with("true_stream_"),
+                "stale pre-v8 cached farm should auto-regenerate without jump_burst_1: {card}"
+            );
+        }
+    }
+}
