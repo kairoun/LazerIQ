@@ -517,6 +517,14 @@ function fmtDurationMmSs(lengthMs, fallbackMin) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function setExportBtnState(btn, label, busy = false) {
+  if (!btn) return;
+  btn.innerHTML = busy ? uiIcon("refresh", 16) : uiIcon("bookmark", 17);
+  btn.dataset.tooltip = label;
+  btn.setAttribute("aria-label", label);
+  btn.removeAttribute("title");
+}
+
 function renderStatChips(m, opts = {}) {
   const hl = opts.highlight || state.warnThresholds || {};
   const warnArBelow = hl.warn_ar_below ?? 9.0;
@@ -533,12 +541,12 @@ function renderStatChips(m, opts = {}) {
   const csWarn = cs != null && ((warnCsAbove != null && cs >= warnCsAbove) || (warnCsBelow != null && cs <= warnCsBelow)) ? " warn" : "";
   const chips = [];
   if (sr != null && sr > 0 && !opts.hideSr) chips.push(`<span class="wo-stat sr">${sr.toFixed(2)}${uiIcon("star", 11)}</span>`);
-  if (bpm != null) chips.push(`<span class="wo-stat">${bpm} BPM</span>`);
-  if (ar != null) chips.push(`<span class="wo-stat${arWarn}">AR ${ar.toFixed(1).replace(/\.0$/, "")}</span>`);
-  if (cs != null) chips.push(`<span class="wo-stat${csWarn}">CS ${cs.toFixed(1).replace(/\.0$/, "")}</span>`);
-  if (od != null) chips.push(`<span class="wo-stat">OD ${od.toFixed(1).replace(/\.0$/, "")}</span>`);
-  if (hp != null) chips.push(`<span class="wo-stat">HP ${hp.toFixed(1).replace(/\.0$/, "")}</span>`);
-  if (durTxt) chips.push(`<span class="wo-stat dur">${uiIcon("clock", 12)}<span>${durTxt}</span></span>`);
+  if (bpm != null) chips.push(`<span class="wo-stat"><span class="ws-v">${bpm}</span><span class="ws-k">BPM</span></span>`);
+  if (ar != null) chips.push(`<span class="wo-stat${arWarn}"><span class="ws-k">AR</span><span class="ws-v">${ar.toFixed(1).replace(/\.0$/, "")}</span></span>`);
+  if (cs != null) chips.push(`<span class="wo-stat${csWarn}"><span class="ws-k">CS</span><span class="ws-v">${cs.toFixed(1).replace(/\.0$/, "")}</span></span>`);
+  if (od != null) chips.push(`<span class="wo-stat"><span class="ws-k">OD</span><span class="ws-v">${od.toFixed(1).replace(/\.0$/, "")}</span></span>`);
+  if (hp != null) chips.push(`<span class="wo-stat"><span class="ws-k">HP</span><span class="ws-v">${hp.toFixed(1).replace(/\.0$/, "")}</span></span>`);
+  if (durTxt) chips.push(`<span class="wo-stat dur">${uiIcon("clock", 13)}<span>${durTxt}</span></span>`);
   if (!chips.length) return "";
   return `<div class="wo-stats${opts.compact ? " compact" : ""}">${chips.join("")}</div>`;
 }
@@ -1087,10 +1095,17 @@ function renderFormCards() {
     const acc = f.recent.acc ?? f.baseline.acc;
     const misses = f.recent.misses ?? f.baseline.misses;
     const barColor = f.status === "hot" ? "#7bc48b" : (f.status === "cold" ? "#dc7580" : (f.status === "rusty" ? "#ddb765" : "#6eb1e6"));
+    const tintColor = f.status === "hot"
+      ? "rgba(123, 196, 139, 0.16)"
+      : (f.status === "cold"
+        ? "rgba(220, 117, 128, 0.16)"
+        : (f.status === "rusty"
+          ? "rgba(221, 183, 101, 0.15)"
+          : "rgba(110, 177, 230, 0.11)"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
 
     return `
-      <div class="form-card" style="--fc-stripe:${barColor}" data-col="${esc(f.collection)}" data-fidx="${idx}">
+      <div class="form-card" style="--fc-tint:${tintColor}" data-col="${esc(f.collection)}" data-fidx="${idx}">
         <div class="fc-top">
           <div class="fc-name">${esc(cleanColName(f.collection))}</div>
           ${statusMap[f.status] || ""}
@@ -1286,17 +1301,21 @@ async function loadTrends() {
       const barPct = Math.min(100, Math.abs(ad) * 28);
       const barCol = ad >= 0 ? "#7bc48b" : "#dc7580";
       const isSelected = col === item.collection;
-      const missPrefix = md != null ? tr("trends.sp_misses", { delta: `${md > 0 ? "+" : ""}${md}` }) : "";
+      const missDeltaCls = md != null ? (md < -0.2 ? "d-pos" : (md > 0.2 ? "d-neg" : "")) : "";
+      const srDeltaHtml = sdVal != null && Math.abs(sdVal) >= 0.01
+        ? `<span class="sp-prev">${sdVal > 0 ? "+" : ""}${sdVal}</span>`
+        : "";
       return `
         <div class="sp-row ${isSelected ? "selected" : ""}" data-col="${esc(item.collection)}" title="${esc(tr("trends.skill_click_title", { name: cleanColName(item.collection) }))}">
           <div class="sp-head">
             <span class="sp-name"><i class="swatch" style="background:${FAM_COLORS[item.family] || "#8a8599"}"></i>${esc(cleanColName(item.collection))}</span>
-            <span class="sp-delta ${cls}">${ad > 0 ? "+" : ""}${ad.toFixed(2)}% acc</span>
+            <span class="sp-delta ${cls}">${ad > 0 ? "+" : ""}${ad.toFixed(2)}%</span>
           </div>
-          <div class="sp-sub">
-            <span>${item.acc_before.toFixed(1)}% → <strong>${item.acc_after.toFixed(1)}%</strong></span>
-            <span class="inline-sr">SR ${item.sr_before ?? "—"} → ${item.sr_after ?? "—"}${uiIcon("star", 11)}${sdVal != null ? ` (${sdVal > 0 ? "+" : ""}${sdVal})` : ""}</span>
-            <span>${esc(missPrefix)}${esc(tr("trends.delta_plays", { count: item.plays }))}</span>
+          <div class="sp-metrics">
+            <span class="sp-metric"><strong>${item.acc_after.toFixed(1)}%</strong><span class="sp-prev">← ${item.acc_before.toFixed(1)}%</span></span>
+            <span class="sp-metric"><strong class="inline-sr">${item.sr_after ?? "—"}${uiIcon("star", 11)}</strong>${srDeltaHtml}</span>
+            ${md != null ? `<span class="sp-metric"><strong class="${missDeltaCls}">${md > 0 ? "+" : ""}${md}</strong><span class="sp-prev">${esc(tr("overview.axis_misses"))}</span></span>` : ""}
+            <span class="sp-metric"><span class="sp-prev">${esc(tr("trends.delta_plays", { count: item.plays }))}</span></span>
           </div>
           <div class="sp-bar"><div class="sp-bar-fill" style="width:${Math.max(6, barPct).toFixed(0)}%;background:${barCol}"></div></div>
         </div>
@@ -1454,23 +1473,25 @@ async function selectSession(sid) {
   const cardsEl = document.getElementById("sessionPlaysCards");
   cardsEl.innerHTML = data.plays.map(p => `
     <div class="map-card" ${bgLazyAttr(p.md5, 512)} data-scid="${esc(p.score_id)}">
-      <div class="map-card-inner">
-        <div class="mc-left">
-          ${renderAudioPreviewBtn(p.md5)}
-          <span class="grade-box ${gradeClass(p.grade)}">${esc(p.grade)}</span>
-          <div class="mc-text">
-            <div class="mc-title">${esc(p.title || "?")}</div>
-            <div class="mc-sub">${metaRowHtml([`[${esc(p.diff_name || "")}]`, modBadgesHtml(p.mods, p.mods_raw, { compact: true }), `${p.minute_offset}${esc(mShort)}`])}</div>
-            ${renderStatChips(p, { compact: true })}
+      <div class="map-card-inner sess-play-inner">
+        <div class="sess-play-top">
+          <div class="mc-left">
+            ${renderAudioPreviewBtn(p.md5)}
+            <span class="grade-box ${gradeClass(p.grade)}">${esc(p.grade)}</span>
+            <div class="mc-text">
+              <div class="mc-title">${esc(p.title || "?")}</div>
+              <div class="mc-sub">${metaRowHtml([`[${esc(p.diff_name || "")}]`, modBadgesHtml(p.mods, p.mods_raw, { compact: true }), `${p.minute_offset}${esc(mShort)}`])}</div>
+            </div>
+          </div>
+          <div class="mc-right">
+            <div class="mc-stat">
+              <div class="mc-stat-top">${p.acc.toFixed(2)}%</div>
+              <div class="mc-stat-sub">${metaRowHtml([fmtMisses(p.nmiss), p.ur ? `${p.ur} UR` : ""])}</div>
+            </div>
+            <button class="play-game-btn btn-with-ic" data-open-score="${esc(p.score_id)}" title="${esc(tr("common.play_score_title"))}">${uiIcon("play", 11)}<span>${esc(tr("common.in_game"))}</span></button>
           </div>
         </div>
-        <div class="mc-right">
-          <div class="mc-stat">
-            <div class="mc-stat-top">${p.acc.toFixed(2)}%</div>
-            <div class="mc-stat-sub">${metaRowHtml([fmtMisses(p.nmiss), p.ur ? `${p.ur} UR` : ""])}</div>
-          </div>
-          <button class="play-game-btn btn-with-ic" data-open-score="${esc(p.score_id)}" title="${esc(tr("common.play_score_title"))}">${uiIcon("play", 11)}<span>${esc(tr("common.in_game"))}</span></button>
-        </div>
+        ${renderStatChips(p, { compact: true })}
       </div>
     </div>
   `).join("");
@@ -1557,25 +1578,29 @@ async function selectReplay(scoreId) {
   let html = `
     <div class="replay-hero" style="${bgStyle(s.md5)}">
       <div class="replay-hero-inner">
-        <div class="rh-main-wrap">
-          <div class="rh-title-row">
-            <div class="rh-title">${esc(s.title)}</div>
+        <div class="rh-top-row">
+          <div class="rh-main-wrap">
+            <div class="rh-title-row">
+              <div class="rh-title">${esc(s.title)}</div>
+            </div>
+            <div class="rh-diff">${metaRowHtml([
+              esc(s.artist),
+              s.creator ? esc(tr("replays.mapped_by", { creator: s.creator })) : "",
+              fmtDateTime(s.date_utc),
+            ])}</div>
           </div>
-          <div class="rh-diff">${metaRowHtml([
-            esc(s.artist),
-            s.creator ? esc(tr("replays.mapped_by", { creator: s.creator })) : "",
-            fmtDateTime(s.date_utc),
-          ])}</div>
+          <div class="rh-actions">
+            ${s.pp ? `<div class="rh-score"><span class="rh-pp">${Math.round(s.pp)} pp</span></div>` : ""}
+            <div class="rh-btns">
+              <button class="btn-accent btn-with-ic" id="openPlayerBtn">${uiIcon("play", 13)}<span>${esc(tr("replays.watch_player"))}</span></button>
+              <button class="btn-subtle" id="openScoreBtn">${esc(tr("replays.open_in_game_btn"))}</button>
+              <button class="btn-subtle btn-with-ic" id="openMapBtn">${uiIcon("external", 13)}<span>${esc(tr("common.map_btn"))}</span></button>
+            </div>
+          </div>
+        </div>
+        <div class="rh-meta-bar">
           ${renderStatChips(s)}
           ${tags ? `<div class="rh-tags">${tags}</div>` : ""}
-        </div>
-        <div class="rh-actions">
-          ${s.pp ? `<div class="rh-score"><span class="rh-pp">${Math.round(s.pp)} pp</span></div>` : ""}
-          <div class="rh-btns">
-            <button class="btn-accent btn-with-ic" id="openPlayerBtn">${uiIcon("play", 13)}<span>${esc(tr("replays.watch_player"))}</span></button>
-            <button class="btn-subtle" id="openScoreBtn">${esc(tr("replays.open_in_game_btn"))}</button>
-            <button class="btn-subtle btn-with-ic" id="openMapBtn">${uiIcon("external", 13)}<span>${esc(tr("common.map_btn"))}</span></button>
-          </div>
         </div>
       </div>
     </div>
@@ -2036,6 +2061,12 @@ function renderLiveSnapshot(snap) {
     quit: tr("live.oc_quit"),
     fail: tr("live.oc_fail"),
   };
+  const ocIconMap = {
+    pass: uiIcon("check", 14),
+    retry: uiIcon("refresh", 14),
+    quit: uiIcon("arrowRight", 14),
+    fail: uiIcon("x", 14),
+  };
   const mShort = tr("common.min_short");
   const sShort = tr("common.sec_short");
   const sig = `${window.I18N?.lang() || "en"}|` + JSON.stringify(atts.map(a => [a.id, a.started_at, a.outcome, a.score_id, a.live_acc, a.misses])) + "|" + (state.expandedLiveKey || "");
@@ -2064,7 +2095,7 @@ function renderLiveSnapshot(snap) {
             <div class="map-card live-att-card" ${bgLazyAttr(a.md5, 512)} data-toggle-att="${esc(key)}">
               <div class="map-card-inner">
                 <div class="mc-left">
-                  <span class="oc-dot oc-${esc(a.outcome)}" title="${esc(ocText[a.outcome] || a.outcome)}" aria-label="${esc(ocText[a.outcome] || a.outcome)}"></span>
+                  <span class="oc-badge oc-${esc(a.outcome)}" title="${esc(ocText[a.outcome] || a.outcome)}" aria-label="${esc(ocText[a.outcome] || a.outcome)}">${ocIconMap[a.outcome] || uiIcon("check", 14)}</span>
                   ${renderAudioPreviewBtn(a.md5)}
                   <div class="mc-text">
                     <div class="mc-title">${esc(a.title || fallbackTitle)}</div>
@@ -2283,7 +2314,7 @@ async function loadCoachWeekly() {
   grid.innerHTML = (data.priorities || []).map((p, i) => `
     <div class="prio-card" data-goal="${esc(p.goal || "auto")}" title="${esc(tr("coach.apply_priority_title"))}">
       <div class="prio-head-row">
-        <span class="prio-num">${i + 1}.</span>
+        <span class="prio-num">${i + 1}</span>
         <div class="prio-title">${esc(p.title)}</div>
       </div>
       <div class="prio-text">${esc(p.text)}</div>
@@ -2374,26 +2405,30 @@ async function loadCoachDebrief(sessionId = null) {
   `).join("") : `<div class="empty-msg" style="padding:18px">${esc(tr("coach.debrief_no_moments"))}</div>`;
 
   const box = document.getElementById("debriefContent");
+  const accDeltaTxt = d.acc_delta != null ? `${d.acc_delta > 0 ? "+" : ""}${d.acc_delta}%` : "—";
+  const takeawaysHtml = (data.takeaways || []).length
+    ? `<div class="dv-takeaways">${data.takeaways.map(t => `<div class="dv-note"><span class="dv-note-ic">${uiIcon("target", 14)}</span><span>${esc(t)}</span></div>`).join("")}</div>`
+    : "";
   box.innerHTML = `
     <div class="debrief-verdict">
-      <div class="dv-main">
+      <div class="dv-top">
         <div class="dv-headline">${esc(data.verdict)}</div>
-        ${(data.takeaways || []).length ? `<ul class="dv-list">${data.takeaways.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
       </div>
       <div class="dv-stats">
         <div class="dv-stat">
-          <div class="v">${(s.avg_acc || 0).toFixed(1)}%</div>
-          <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: d.acc_delta != null ? (d.acc_delta > 0 ? "+" : "") + d.acc_delta + "%" : "—" }))}</div>
+          <div class="v" style="color:var(--data-green)">${(s.avg_acc || 0).toFixed(1)}%</div>
+          <div class="l">${esc(tr("coach.debrief_acc_sub", { delta: accDeltaTxt }))}</div>
         </div>
         <div class="dv-stat">
           <div class="v">${s.avg_misses != null ? s.avg_misses.toFixed(1) : "—"}</div>
           <div class="l">${esc(tr("coach.debrief_misses_s", { s: s.s_ranks ?? 0 }))}</div>
         </div>
         <div class="dv-stat">
-          <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 14)}</span></div>
+          <div class="v"><span class="inline-sr">${(s.avg_sr || 0).toFixed(2)}${uiIcon("star", 15)}</span></div>
           <div class="l">${s.avg_ur ? esc(tr("coach.debrief_sr_ur", { ur: s.avg_ur })) : esc(tr("coach.debrief_sr_only"))}</div>
         </div>
       </div>
+      ${takeawaysHtml}
     </div>
 
     <div class="debrief-grid">
@@ -2550,8 +2585,10 @@ function renderCoachWorkout(w) {
   const playedCnt = Number(w.played_maps || 0);
   const totCnt = Number(w.total_maps || 0);
   const exportColName = w.export_collection_name || "*coach/today";
-  const expBtn = document.getElementById("btnExportWorkout");
-  if (expBtn) expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: exportColName }))}</span>`;
+  setExportBtnState(
+    document.getElementById("btnExportWorkout"),
+    tr("coach.workout_export", { collection: exportColName })
+  );
   const hl = w.highlight || {};
   state.warnThresholds = {
     warn_ar_below: hl.warn_ar_below ?? 9.0,
@@ -2700,7 +2737,7 @@ async function exportWorkoutToRealm() {
   }
   const btn = document.getElementById("btnExportWorkout");
   btn.disabled = true;
-  btn.textContent = tr("common.saving");
+  setExportBtnState(btn, tr("common.saving"), true);
   banner.classList.add("hidden");
 
   try {
@@ -2731,7 +2768,7 @@ async function exportWorkoutToRealm() {
     banner.textContent = tr("common.server_error");
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: w.export_collection_name || "*coach/today" }))}</span>`;
+    setExportBtnState(btn, tr("coach.workout_export", { collection: w.export_collection_name || "*coach/today" }));
   }
 }
 
@@ -2862,7 +2899,7 @@ async function exportFarmToRealm() {
   }
   const btn = document.getElementById("btnExportFarm");
   btn.disabled = true;
-  btn.textContent = tr("common.saving");
+  setExportBtnState(btn, tr("common.saving"), true);
   banner.classList.add("hidden");
   try {
     const colName = f.export_collection_name || "*coach/farm";
@@ -2891,7 +2928,7 @@ async function exportFarmToRealm() {
     banner.textContent = tr("common.server_error");
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: f.export_collection_name || "*coach/farm" }))}</span>`;
+    setExportBtnState(btn, tr("coach.workout_export", { collection: f.export_collection_name || "*coach/farm" }));
   }
 }
 
@@ -2908,8 +2945,10 @@ function renderFarm(data) {
   });
   renderFarmSkillsetControls(data);
 
-  const expBtn = document.getElementById("btnExportFarm");
-  if (expBtn) expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: data.export_collection_name || "*coach/farm" }))}</span>`;
+  setExportBtnState(
+    document.getElementById("btnExportFarm"),
+    tr("coach.workout_export", { collection: data.export_collection_name || "*coach/farm" })
+  );
 
   const phaseEl = document.getElementById("farmFormPhase");
   if (phaseEl) {
@@ -3124,7 +3163,7 @@ function renderSimilarDropdown(items, query) {
       </div>
       <div class="sim-dd-right">
         <span class="wo-stat sr">${Number(m.star_rating || 0).toFixed(2)}${uiIcon("star", 11)}</span>
-        ${m.bpm ? `<span class="wo-stat">${Math.round(Number(m.bpm))} BPM</span>` : ""}
+        ${m.bpm ? `<span class="wo-stat"><span class="ws-v">${Math.round(Number(m.bpm))}</span><span class="ws-k">BPM</span></span>` : ""}
       </div>
     </div>
   `).join("");
@@ -3417,7 +3456,7 @@ function renderSimilarResults(data, append = false) {
   }
   if (!append && expBtn) {
     expBtn.classList.toggle("hidden", state.similarItems.length === 0);
-    expBtn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: data.export_collection_name || "*coach/similar" }))}</span>`;
+    setExportBtnState(expBtn, tr("coach.workout_export", { collection: data.export_collection_name || "*coach/similar" }));
   }
   if (moreWrap) {
     moreWrap.classList.toggle("hidden", !state.similarHasMore);
@@ -3513,7 +3552,7 @@ async function exportSimilarToRealm() {
   const btn = document.getElementById("btnExportSimilar");
   const banner = document.getElementById("similarExportBanner");
   btn.disabled = true;
-  btn.textContent = tr("coach.export_saving");
+  setExportBtnState(btn, tr("coach.export_saving"), true);
   try {
     const r = await fetch("/api/coach/export-collection", {
       method: "POST",
@@ -3540,7 +3579,7 @@ async function exportSimilarToRealm() {
     banner.textContent = tr("common.server_error");
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `${uiIcon("bookmark", 14)}<span>${esc(tr("coach.workout_export", { collection: colName }))}</span>`;
+    setExportBtnState(btn, tr("coach.workout_export", { collection: colName }));
   }
 }
 
@@ -4607,6 +4646,9 @@ async function applyLanguageChange() {
     pollLiveOnce();
   }
   refreshPeriodHeaderChips();
+  setExportBtnState(document.getElementById("btnExportWorkout"), tr("coach.workout_export", { collection: state.coachWorkout?.export_collection_name || "*coach/today" }));
+  setExportBtnState(document.getElementById("btnExportFarm"), tr("coach.workout_export", { collection: state.farmData?.export_collection_name || "*coach/farm" }));
+  setExportBtnState(document.getElementById("btnExportSimilar"), tr("coach.workout_export", { collection: state.similarData?.export_collection_name || "*coach/similar" }));
   reloadCurrentTab();
 }
 
@@ -4793,6 +4835,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (window.I18N && typeof window.I18N.load === "function") {
     await window.I18N.load();
   }
+  setExportBtnState(document.getElementById("btnExportWorkout"), tr("coach.workout_export", { collection: "*coach/today" }));
+  setExportBtnState(document.getElementById("btnExportFarm"), tr("coach.workout_export", { collection: "*coach/farm" }));
+  setExportBtnState(document.getElementById("btnExportSimilar"), tr("coach.workout_export", { collection: "*coach/similar" }));
   document.querySelectorAll(".nav-tab").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   document.querySelectorAll("#overviewQuickStart [data-go-tab]").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.goTab)));
   document.getElementById("guideBtn")?.addEventListener("click", () => {
