@@ -3513,11 +3513,11 @@ const settingsUI = {
   calibration: { corrections_count: 0, calibration_path: "" },
 };
 
-function renderEditableTagChip(col, md5, extraCls = "") {
+function renderEditableTagChip(col, md5, customTitle = "") {
   if (!col) return "";
-  const cls = extraCls ? ` ${extraCls}` : "";
-  if (!md5) return `<span class="tag-chip${cls}">${esc(cleanColName(col))}</span>`;
-  return `<button type="button" class="tag-chip tag-chip-editable${cls}" data-edit-tag-md5="${esc(md5)}" title="${esc(tr("tagger.edit_tag_title"))}">${esc(cleanColName(col))}</button>`;
+  const tip = customTitle || tr("tagger.edit_tag_title");
+  if (!md5) return `<span class="tag-chip">${esc(cleanColName(col))}</span>`;
+  return `<button type="button" class="tag-chip tag-chip-editable" data-edit-tag-md5="${esc(md5)}" title="${esc(tip)}">${esc(cleanColName(col))}</button>`;
 }
 
 function renderCardTagChips(m) {
@@ -3529,10 +3529,10 @@ function renderCardTagChips(m) {
     if (c && !uniq.includes(c)) uniq.push(c);
   }
   if (!uniq.length) return "";
-  return uniq
-    .slice(0, 3)
-    .map((c, idx) => renderEditableTagChip(c, m.md5, idx === 0 ? "" : "tag-chip-secondary"))
-    .join("");
+  const tip = uniq.length > 1
+    ? `${uniq.map(cleanColName).join(" · ")}\n${tr("tagger.edit_tag_title")}`
+    : tr("tagger.edit_tag_title");
+  return renderEditableTagChip(uniq[0], m.md5, tip);
 }
 
 function closeTagEditorModal() {
