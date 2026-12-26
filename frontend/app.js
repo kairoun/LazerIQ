@@ -58,13 +58,13 @@ const state = {
 };
 
 const FAM_COLORS = {
-  jumps: "#df6b9e",
-  streams: "#6eb1e6",
-  marathon: "#ddb765",
-  tech: "#9e8be0",
-  alt: "#7bc48b",
-  "reading/cs": "#8e89a4",
-  other: "#5d5872",
+  jumps: "var(--accent)",
+  streams: "var(--data-blue)",
+  marathon: "var(--data-amber)",
+  tech: "var(--data-violet)",
+  alt: "var(--data-green)",
+  "reading/cs": "var(--text-muted)",
+  other: "var(--text-dim)",
 };
 
 let mascotAssetsCache = null;
@@ -388,7 +388,7 @@ function bgUrl(md5, w = 512) {
 }
 
 function bgStyle(md5, w = 1280) {
-  return md5 ? `background-image: url('${bgUrl(md5, w)}')` : "";
+  return md5 ? `--card-bg: url('${bgUrl(md5, w)}')` : "";
 }
 
 function bgLazyAttr(md5, w = 512) {
@@ -405,7 +405,7 @@ function getLazyBgObserver(scrollRoot) {
       const el = entry.target;
       const url = el.dataset.bg;
       if (url) {
-        el.style.backgroundImage = `url('${url}')`;
+        el.style.setProperty("--card-bg", `url('${url}')`);
         delete el.dataset.bg;
       }
       obs.unobserve(el);
@@ -431,7 +431,7 @@ function observeLazyBackgrounds(container) {
   if (!nodes.length) return;
   if (typeof IntersectionObserver === "undefined") {
     nodes.forEach(el => {
-      el.style.backgroundImage = `url('${el.dataset.bg}')`;
+      el.style.setProperty("--card-bg", `url('${el.dataset.bg}')`);
       delete el.dataset.bg;
     });
     return;
@@ -684,7 +684,7 @@ function renderLineChart(container, points, opts) {
     const x = sx(i), y = sy(Number(p[opts.key]));
     const lbl = p[opts.xKey].length === 10 && p[opts.xKey][4] === "-" ? fmtRuDate(p[opts.xKey]).slice(0, 5) : p[opts.xKey];
     svg += `<circle class="chart-pt-halo" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(dotR + 5).toFixed(1)}" fill="${opts.color}" fill-opacity="0" pointer-events="none"/>`;
-    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="var(--bg-surface)" stroke-width="2" pointer-events="none"/>`;
     if (i % stepLbl === 0 || i === valid.length - 1) {
       svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8e88a3" font-size="12.5">${esc(lbl)}</text>`;
     }
@@ -767,7 +767,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   const secMax = useUr
     ? (secVals.length ? Math.ceil(Math.max(...secVals) + 8) : 140)
     : (secVals.length ? Math.max(3, Math.ceil(Math.max(...secVals) + 1)) : 8);
-  const secColor = useUr ? "#6eb1e6" : "#dc7580";
+  const secColor = useUr ? "var(--data-blue)" : "var(--data-red)";
 
   const sx = i => padL + (valid.length === 1 ? pw / 2 : (i / (valid.length - 1)) * pw);
   const syAcc = v => padT + ((accMax - v) / Math.max(0.5, accMax - accMin)) * ph;
@@ -806,13 +806,13 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
       ? (useUr ? vs.toFixed(0) : vs.toFixed(1))
       : (useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " " + esc(tr("overview.axis_misses")));
     svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(235,232,244,0.055)"/>`;
-    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#7bc48b" font-size="${compact ? "11" : "12.5"}">${va.toFixed(1)}%</text>`;
+    svg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--data-green)" font-size="${compact ? "11" : "12.5"}">${va.toFixed(1)}%</text>`;
     svg += `<text x="${W - padR + 8}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="${compact ? "11" : "12.5"}">${secLbl}</text>`;
   }
 
   if (valid.length >= 2) {
     const accPts = valid.map((b, i) => `${sx(i).toFixed(1)},${syAcc(b.avg_acc).toFixed(1)}`).join(" ");
-    svg += `<polyline points="${accPts}" fill="none" stroke="#7bc48b" stroke-width="2.6" stroke-linejoin="round"/>`;
+    svg += `<polyline points="${accPts}" fill="none" stroke="var(--data-green)" stroke-width="2.6" stroke-linejoin="round"/>`;
     const secPts = valid.map((b, i) => {
       const sv = useUr ? b.avg_ur : b.avg_misses;
       return sv != null ? `${sx(i).toFixed(1)},${sySec(sv).toFixed(1)}` : null;
@@ -825,9 +825,9 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   valid.forEach((b, i) => {
     const x = sx(i);
     const sv = useUr ? b.avg_ur : b.avg_misses;
-    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="#7bc48b" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="var(--data-green)" stroke="var(--bg-surface)" stroke-width="2" pointer-events="none"/>`;
     if (sv != null) {
-      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="${secColor}" stroke="#23202e" stroke-width="2" pointer-events="none"/>`;
+      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="${compact ? "4.8" : "5.5"}" fill="${secColor}" stroke="var(--bg-surface)" stroke-width="2" pointer-events="none"/>`;
     }
     const bucketShort = compact ? b.bucket.split(" ")[0].replace(/м$/, "") : b.bucket.split(" ")[0];
     const playsLbl = compact ? String(b.plays) : tr("overview.cards_count", { count: b.plays });
@@ -848,7 +848,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
 
   if (legEl) {
     legEl.innerHTML = `
-      <span><i class="swatch" style="background:#7bc48b"></i>${esc(tr("overview.legend_acc"))}</span>
+      <span><i class="swatch" style="background:var(--data-green)"></i>${esc(tr("overview.legend_acc"))}</span>
       <span><i class="swatch" style="background:${secColor}"></i>${esc(useUr ? tr("overview.legend_ur") : tr("overview.legend_misses"))}</span>
     `;
   }
@@ -959,13 +959,13 @@ function renderHistogram(hist, meanOffset, widthPx = 640) {
     const x = padL + i * bw + 1.5;
     const y = padT + ph - h;
     const mid = (b.from + b.to) / 2;
-    const col = Math.abs(mid) <= 18 ? "#6eb1e6" : (mid < 0 ? "#df6b9e" : "#ddb765");
+    const col = Math.abs(mid) <= 18 ? "var(--data-blue)" : (mid < 0 ? "var(--accent)" : "var(--data-amber)");
     svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(3, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${col}" opacity="0.88"><title>${b.from}..${b.to} ${esc(msUnit)}: ${b.count}</title></rect>`;
   });
 
   if (meanOffset !== null && meanOffset !== undefined) {
     const mx = padL + ((Math.max(-60, Math.min(60, meanOffset)) + 60) / 120) * pw;
-    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="#7bc48b" stroke-width="2.4"/>`;
+    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="var(--data-green)" stroke-width="2.4"/>`;
   }
 
   for (const t of [-60, -30, 0, 30, 60]) {
@@ -1094,14 +1094,14 @@ function renderFormCards() {
   grid.innerHTML = visibleItems.map((f, idx) => {
     const acc = f.recent.acc ?? f.baseline.acc;
     const misses = f.recent.misses ?? f.baseline.misses;
-    const barColor = f.status === "hot" ? "#7bc48b" : (f.status === "cold" ? "#dc7580" : (f.status === "rusty" ? "#ddb765" : "#6eb1e6"));
+    const barColor = f.status === "hot" ? "var(--data-green)" : (f.status === "cold" ? "var(--data-red)" : (f.status === "rusty" ? "var(--data-amber)" : "var(--data-blue)"));
     const tintColor = f.status === "hot"
-      ? "rgba(123, 196, 139, 0.16)"
+      ? "color-mix(in srgb, var(--data-green) 16%, transparent)"
       : (f.status === "cold"
-        ? "rgba(220, 117, 128, 0.16)"
+        ? "color-mix(in srgb, var(--data-red) 16%, transparent)"
         : (f.status === "rusty"
-          ? "rgba(221, 183, 101, 0.15)"
-          : "rgba(110, 177, 230, 0.11)"));
+          ? "color-mix(in srgb, var(--data-amber) 15%, transparent)"
+          : "color-mix(in srgb, var(--data-blue) 11%, transparent)"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
 
     return `
@@ -1254,13 +1254,13 @@ async function loadTrends() {
 
   // 2. Main Interactive Trend Chart (with moving average + full-column tooltip)
   const mCfg = {
-    avg_acc: { title: tr("trends.title_acc"), color: "#7bc48b", unit: "%", dec: 2, minZero: false },
-    avg_sr: { title: tr("trends.title_sr"), color: "#df6b9e", unit: " SR", dec: 2, minZero: false },
-    avg_misses: { title: tr("trends.title_misses"), color: "#dc7580", unit: "", dec: 1, minZero: true },
-    s_rate: { title: tr("trends.title_srate"), color: "#ddb765", unit: "%", dec: 1, minZero: true },
-    avg_ur: { title: tr("trends.title_ur"), color: "#6eb1e6", unit: "", dec: 1, minZero: false },
-    plays: { title: tr("trends.title_plays"), color: "#9e8be0", unit: "", dec: 0, minZero: true },
-  }[metric] || { title: tr("trends.title_acc"), color: "#7bc48b", unit: "%", dec: 2 };
+    avg_acc: { title: tr("trends.title_acc"), color: "var(--data-green)", unit: "%", dec: 2, minZero: false },
+    avg_sr: { title: tr("trends.title_sr"), color: "var(--accent)", unit: " SR", dec: 2, minZero: false },
+    avg_misses: { title: tr("trends.title_misses"), color: "var(--data-red)", unit: "", dec: 1, minZero: true },
+    s_rate: { title: tr("trends.title_srate"), color: "var(--data-amber)", unit: "%", dec: 1, minZero: true },
+    avg_ur: { title: tr("trends.title_ur"), color: "var(--data-blue)", unit: "", dec: 1, minZero: false },
+    plays: { title: tr("trends.title_plays"), color: "var(--data-violet)", unit: "", dec: 0, minZero: true },
+  }[metric] || { title: tr("trends.title_acc"), color: "var(--data-green)", unit: "%", dec: 2 };
 
   document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " — " + cleanColName(col) : ""}`;
   document.getElementById("trendPointsBadge").textContent = tr("trends.periods_plays", {
@@ -1299,7 +1299,7 @@ async function loadTrends() {
       const md = item.misses_delta;
       const cls = ad >= 0.35 ? "d-pos" : (ad <= -0.35 ? "d-neg" : "d-neu");
       const barPct = Math.min(100, Math.abs(ad) * 28);
-      const barCol = ad >= 0 ? "#7bc48b" : "#dc7580";
+      const barCol = ad >= 0 ? "var(--data-green)" : "var(--data-red)";
       const isSelected = col === item.collection;
       const missDeltaCls = md != null ? (md < -0.2 ? "d-pos" : (md > 0.2 ? "d-neg" : "")) : "";
       const srDeltaHtml = sdVal != null && Math.abs(sdVal) >= 0.01
@@ -1405,11 +1405,11 @@ function renderSessionChart() {
   const metric = state.sessionMetric || "acc";
   const mShort = tr("common.min_short");
   const cfg = {
-    acc: { key: "acc", color: "#7bc48b", unit: "%", dec: 1, minZero: false },
-    ur: { key: "ur", color: "#6eb1e6", unit: " UR", dec: 1, minZero: false },
-    sr: { key: "sr", color: "#df6b9e", unit: " SR", dec: 2, minZero: false },
-    nmiss: { key: "nmiss", color: "#dc7580", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
-  }[metric] || { key: "acc", color: "#7bc48b", unit: "%", dec: 1, minZero: false };
+    acc: { key: "acc", color: "var(--data-green)", unit: "%", dec: 1, minZero: false },
+    ur: { key: "ur", color: "var(--data-blue)", unit: " UR", dec: 1, minZero: false },
+    sr: { key: "sr", color: "var(--accent)", unit: " SR", dec: 2, minZero: false },
+    nmiss: { key: "nmiss", color: "var(--data-red)", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
+  }[metric] || { key: "acc", color: "var(--data-green)", unit: "%", dec: 1, minZero: false };
 
   const pts = plays.map(p => ({
     label: p.minute_offset + mShort,
@@ -4849,13 +4849,25 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.querySelector(".mobile-sync-trigger")?.addEventListener("click", triggerSync);
   document.querySelector(".mobile-settings-trigger")?.addEventListener("click", () => openSettingsModal("profile"));
 
-  // Collapsible Coach weekly + debrief summary
+  // Collapsible Coach weekly + debrief summary (smooth CSS grid-rows accordion)
   const applyCoachSummaryState = collapsed => {
+    const collapseEl = document.getElementById("coachSummaryCollapse");
     const body = document.getElementById("coachSummaryBody");
+    const toggleBtn = document.getElementById("btnToggleCoachSummary");
     const pill = document.getElementById("coachSummaryPill");
-    if (body) body.classList.toggle("hidden", collapsed);
+    if (collapseEl) collapseEl.classList.toggle("collapsed", collapsed);
+    if (body) {
+      body.setAttribute("aria-hidden", collapsed ? "true" : "false");
+      body.inert = collapsed;
+    }
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
     if (pill) {
-      pill.innerHTML = `<span>${esc(collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse"))}</span>${uiIcon(collapsed ? "chevronDown" : "chevronUp", 14)}`;
+      let lbl = pill.querySelector(".coach-summary-lbl");
+      if (!lbl) {
+        pill.innerHTML = `<span class="coach-summary-lbl"></span><span class="coach-summary-chev">${uiIcon("chevronUp", 14)}</span>`;
+        lbl = pill.querySelector(".coach-summary-lbl");
+      }
+      if (lbl) lbl.textContent = collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse");
     }
   };
   let coachSummaryCollapsed = false;
@@ -4868,6 +4880,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     try { localStorage.setItem("lazeriq.coachSummaryCollapsed", coachSummaryCollapsed ? "1" : "0"); } catch {}
     applyCoachSummaryState(coachSummaryCollapsed);
   });
+
+  initPaletteTuner();
 
   document.querySelectorAll("#rangePresets .seg-btn").forEach(btn => {
     btn.addEventListener("click", ev => {
@@ -5232,3 +5246,149 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.LazerOnboarding.autoCheck();
   }
 });
+
+// ---------------- TEMPORARY LIVE PALETTE CUSTOMIZER ----------------
+function initPaletteTuner() {
+  const toggleBtn = document.getElementById("paletteTunerToggle");
+  const drawer = document.getElementById("paletteTunerDrawer");
+  const closeBtn = document.getElementById("paletteTunerClose");
+  const body = document.getElementById("paletteTunerBody");
+  const resetBtn = document.getElementById("paletteTunerReset");
+  const copyBtn = document.getElementById("paletteTunerCopy");
+  if (!toggleBtn || !drawer || !body) return;
+
+  const STORAGE_KEY = "lazeriq.paletteDraft.v1";
+  const GROUPS = [
+    {
+      title: "Фоны и слои",
+      items: [
+        { key: "--bg-rail", label: "Боковая панель", def: "#15141c" },
+        { key: "--bg-canvas", label: "Основной фон", def: "#1b1924" },
+        { key: "--bg-surface", label: "Панели / карточки", def: "#23202e" },
+        { key: "--bg-elevated", label: "Ховер / активные", def: "#2c283a" },
+        { key: "--bg-inset", label: "Вложенные поля", def: "#181621" },
+      ],
+    },
+    {
+      title: "Акцент и текст",
+      items: [
+        { key: "--accent", label: "Главный акцент", def: "#df6b9e" },
+        { key: "--accent-text", label: "Акцентный текст", def: "#f3a1c5" },
+        { key: "--text-strong", label: "Заголовки / цифры", def: "#f6f4fc" },
+        { key: "--text", label: "Основной текст", def: "#eae7f3" },
+        { key: "--text-muted", label: "Вторичный текст", def: "#a29cb8" },
+        { key: "--text-dim", label: "Приглушённый", def: "#7b7592" },
+      ],
+    },
+    {
+      title: "Графики и статусы",
+      items: [
+        { key: "--data-green", label: "Рост / Acc", def: "#7bc48b" },
+        { key: "--data-blue", label: "UR / Инфо", def: "#6eb1e6" },
+        { key: "--data-amber", label: "Предупреждения", def: "#ddb765" },
+        { key: "--data-red", label: "Миссы / Спад", def: "#dc7580" },
+        { key: "--data-violet", label: "Теги / Акцент 2", def: "#9e8be0" },
+      ],
+    },
+  ];
+
+  const ALL_ITEMS = GROUPS.flatMap(g => g.items);
+  const rootStyle = document.documentElement.style;
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {};
+  } catch {}
+
+  const normalizeHex = raw => {
+    const s = String(raw || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
+    }
+    return null;
+  };
+
+  const applyVar = (key, hex, persist = true) => {
+    rootStyle.setProperty(key, hex);
+    if (persist) {
+      saved[key] = hex;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch {}
+    }
+  };
+
+  // Restore saved draft colors immediately on page load
+  ALL_ITEMS.forEach(it => {
+    const val = normalizeHex(saved[it.key]);
+    if (val) applyVar(it.key, val, false);
+  });
+
+  const renderRows = () => {
+    body.innerHTML = GROUPS.map(g => `
+      <div class="pt-group">
+        <div class="pt-group-lbl">${esc(g.title)}</div>
+        ${g.items.map(it => {
+          const cur = normalizeHex(saved[it.key]) || it.def;
+          return `
+            <div class="pt-row" data-pt-key="${esc(it.key)}">
+              <input type="color" class="pt-swatch" value="${cur}" aria-label="${esc(it.label)}"/>
+              <span class="pt-lbl" title="${esc(it.key)}">${esc(it.label)}</span>
+              <input type="text" class="pt-hex" value="${cur}" maxlength="7" spellcheck="false" autocomplete="off"/>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `).join("");
+
+    body.querySelectorAll(".pt-row").forEach(row => {
+      const key = row.dataset.ptKey;
+      const swatch = row.querySelector(".pt-swatch");
+      const hexInput = row.querySelector(".pt-hex");
+      swatch?.addEventListener("input", () => {
+        const val = swatch.value.toLowerCase();
+        if (hexInput) hexInput.value = val;
+        applyVar(key, val, true);
+      });
+      hexInput?.addEventListener("input", () => {
+        const val = normalizeHex(hexInput.value);
+        if (val) {
+          if (swatch) swatch.value = val;
+          applyVar(key, val, true);
+        }
+      });
+    });
+  };
+
+  const setOpen = open => {
+    drawer.classList.toggle("hidden", !open);
+    toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open && !body.children.length) renderRows();
+  };
+
+  toggleBtn.addEventListener("click", () => setOpen(drawer.classList.contains("hidden")));
+  closeBtn?.addEventListener("click", () => setOpen(false));
+
+  resetBtn?.addEventListener("click", () => {
+    saved = {};
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    ALL_ITEMS.forEach(it => rootStyle.removeProperty(it.key));
+    renderRows();
+    showToast("Палитра сброшена к значениям по умолчанию");
+  });
+
+  copyBtn?.addEventListener("click", async () => {
+    const lines = ALL_ITEMS.map(it => `${it.key}: ${normalizeHex(saved[it.key]) || it.def}; /* ${it.label} */`);
+    const text = lines.join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("HEX-коды палитры скопированы в буфер!");
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("HEX-коды палитры скопированы в буфер!");
+    }
+  });
+}

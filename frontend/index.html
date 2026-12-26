@@ -293,28 +293,32 @@
           </div>
 
           <div class="coach-summary-wrap" id="coachSummaryWrap">
-            <button type="button" class="coach-summary-bar" id="btnToggleCoachSummary">
+            <button type="button" class="coach-summary-bar" id="btnToggleCoachSummary" aria-expanded="true">
               <span class="coach-summary-title" data-i18n="coach.summary_bar_title">Weekly Recap & Session Debrief</span>
               <span class="coach-summary-toggle btn-with-ic" id="coachSummaryPill"></span>
             </button>
-            <div class="coach-summary-body" id="coachSummaryBody">
-              <div class="kpi-row kpi-4 hero-metrics" id="coachWeeklyKpis"></div>
+            <div class="coach-summary-collapse" id="coachSummaryCollapse">
+              <div class="coach-summary-inner">
+                <div class="coach-summary-body" id="coachSummaryBody">
+                  <div class="kpi-row kpi-4 hero-metrics" id="coachWeeklyKpis"></div>
 
-              <div class="coach-top-grid">
-                <div class="surface-block">
-                  <div class="panel-head">
-                    <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
-                    <div id="coachFormChips" class="neglected-row"></div>
-                  </div>
-                  <div id="coachPrioritiesGrid" class="coach-priorities"></div>
-                </div>
+                  <div class="coach-top-grid">
+                    <div class="surface-block">
+                      <div class="panel-head">
+                        <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
+                        <div id="coachFormChips" class="neglected-row"></div>
+                      </div>
+                      <div id="coachPrioritiesGrid" class="coach-priorities"></div>
+                    </div>
 
-                <div class="surface-block" id="coachDebriefPanel">
-                  <div class="panel-head">
-                    <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
-                    <select id="debriefSessionSelect" class="osu-select compact-select"></select>
+                    <div class="surface-block" id="coachDebriefPanel">
+                      <div class="panel-head">
+                        <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+                        <select id="debriefSessionSelect" class="osu-select compact-select"></select>
+                      </div>
+                      <div id="debriefContent"></div>
+                    </div>
                   </div>
-                  <div id="debriefContent"></div>
                 </div>
               </div>
             </div>
@@ -654,6 +658,31 @@
 
   <div id="chartTooltip" class="chart-tooltip hidden"></div>
   <div id="toast" class="toast hidden"></div>
+
+  <!-- Temporary Live Palette Customizer (dev/preview tool) -->
+  <div id="paletteTunerRoot" class="pt-root">
+    <button type="button" id="paletteTunerToggle" class="pt-fab" aria-expanded="false" title="Настройка палитры (временно)">
+      <svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+      <span>Палитра</span>
+    </button>
+    <aside id="paletteTunerDrawer" class="pt-drawer hidden" aria-label="Редактор палитры">
+      <div class="pt-head">
+        <div>
+          <div class="pt-title">Палитра (превью)</div>
+          <div class="pt-sub">Изменения применяются сразу</div>
+        </div>
+        <button type="button" id="paletteTunerClose" class="btn-icon" aria-label="Скрыть">
+          <svg class="ui-ic" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="pt-body" id="paletteTunerBody"></div>
+      <div class="pt-foot">
+        <button type="button" id="paletteTunerReset" class="btn-ghost">Сбросить</button>
+        <button type="button" id="paletteTunerCopy" class="btn-accent">Копировать HEX</button>
+      </div>
+    </aside>
+  </div>
+
   <script src="/static/i18n.js"></script>
   <script src="/static/icons.js"></script>
   <script src="/static/replay_player.js"></script>
