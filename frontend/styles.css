@@ -1,12 +1,12 @@
 :root {
-  /* Calm osu!lazer Argon / Velvet Twilight Slate palette — low-glare, zero harsh neon */
-  --bg-rail: #15141c;
-  --bg-canvas: #1b1924;
-  --bg-surface: #23202e;
+  /* User-tuned osu!lazer Velvet Obsidian palette */
+  --bg-rail: #13121c;
+  --bg-canvas: #0f0e16;
+  --bg-surface: #1b1825;
   --bg-surface-soft: color-mix(in srgb, var(--bg-surface) 60%, var(--bg-canvas));
-  --bg-elevated: #2c283a;
+  --bg-elevated: #292636;
   --bg-hover: color-mix(in srgb, var(--bg-elevated) 84%, #ffffff);
-  --bg-inset: #181621;
+  --bg-inset: #17151e;
 
   --divider: color-mix(in srgb, var(--text) 7%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 65%, transparent);
@@ -21,13 +21,19 @@
   --accent: #df6b9e;
   --accent-hover: color-mix(in srgb, var(--accent) 85%, #ffffff);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
-  --accent-text: #f3a1c5;
+  --accent-text: #c2668e;
 
-  --data-green: #7bc48b;
+  --data-green: #69ba7a;
   --data-blue: #6eb1e6;
   --data-amber: #ddb765;
-  --data-red: #dc7580;
+  --data-red: #bc5761;
   --data-violet: #9e8be0;
+
+  /* Vivid osu! grade badge accents */
+  --grade-s: #ffd15c;
+  --grade-a: #4ee07a;
+  --grade-b: #4fb3ff;
+  --grade-c: #ff5c72;
 
   /* 2 font families only; tabular-nums everywhere numerals appear */
   --font-display: "Manrope", "Onest", "Noto Sans", system-ui, -apple-system, sans-serif;
@@ -1346,10 +1352,10 @@ body:not(.is-scrolling) .audio-prev-btn:hover { background: var(--accent); color
   font-weight: 800;
   flex-shrink: 0;
 }
-.g-S { background: rgba(221, 183, 101, 0.20); color: #f2d58a; }
-.g-A { background: rgba(123, 196, 139, 0.20); color: #a3dfb0; }
-.g-B { background: rgba(110, 177, 230, 0.20); color: #96cbf5; }
-.g-C { background: rgba(220, 117, 128, 0.20); color: #f2a4ac; }
+.g-S { background: color-mix(in srgb, var(--grade-s) 24%, transparent); color: var(--grade-s); }
+.g-A { background: color-mix(in srgb, var(--grade-a) 24%, transparent); color: var(--grade-a); }
+.g-B { background: color-mix(in srgb, var(--grade-b) 24%, transparent); color: var(--grade-b); }
+.g-C { background: color-mix(in srgb, var(--grade-c) 24%, transparent); color: var(--grade-c); }
 
 .oc-badge.oc-pass { background: rgba(123, 196, 139, 0.18); color: var(--data-green); }
 .oc-badge.oc-retry { background: rgba(221, 183, 101, 0.18); color: var(--data-amber); }
@@ -1894,8 +1900,8 @@ body:not(.is-scrolling) .sess-item:hover { background: var(--bg-elevated); trans
 /* Toast — sleek rounded pill (ZERO left stripe!) */
 .toast {
   position: fixed;
-  bottom: 70px;
-  right: 20px;
+  bottom: 22px;
+  right: 24px;
   z-index: 4200;
   background: var(--bg-elevated);
   color: var(--text-strong);

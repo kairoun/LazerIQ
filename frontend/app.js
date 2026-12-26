@@ -5247,33 +5247,34 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 });
 
-// ---------------- TEMPORARY LIVE PALETTE CUSTOMIZER ----------------
+// ---------------- LIVE PALETTE CUSTOMIZER (HIDDEN BY DEFAULT) ----------------
 function initPaletteTuner() {
+  const root = document.getElementById("paletteTunerRoot");
   const toggleBtn = document.getElementById("paletteTunerToggle");
   const drawer = document.getElementById("paletteTunerDrawer");
   const closeBtn = document.getElementById("paletteTunerClose");
   const body = document.getElementById("paletteTunerBody");
   const resetBtn = document.getElementById("paletteTunerReset");
   const copyBtn = document.getElementById("paletteTunerCopy");
-  if (!toggleBtn || !drawer || !body) return;
+  if (!root || !toggleBtn || !drawer || !body) return;
 
-  const STORAGE_KEY = "lazeriq.paletteDraft.v1";
+  const STORAGE_KEY = "lazeriq.paletteDraft.v2";
   const GROUPS = [
     {
       title: "Фоны и слои",
       items: [
-        { key: "--bg-rail", label: "Боковая панель", def: "#15141c" },
-        { key: "--bg-canvas", label: "Основной фон", def: "#1b1924" },
-        { key: "--bg-surface", label: "Панели / карточки", def: "#23202e" },
-        { key: "--bg-elevated", label: "Ховер / активные", def: "#2c283a" },
-        { key: "--bg-inset", label: "Вложенные поля", def: "#181621" },
+        { key: "--bg-rail", label: "Боковая панель", def: "#13121c" },
+        { key: "--bg-canvas", label: "Основной фон", def: "#0f0e16" },
+        { key: "--bg-surface", label: "Панели / карточки", def: "#1b1825" },
+        { key: "--bg-elevated", label: "Ховер / активные", def: "#292636" },
+        { key: "--bg-inset", label: "Вложенные поля", def: "#17151e" },
       ],
     },
     {
       title: "Акцент и текст",
       items: [
         { key: "--accent", label: "Главный акцент", def: "#df6b9e" },
-        { key: "--accent-text", label: "Акцентный текст", def: "#f3a1c5" },
+        { key: "--accent-text", label: "Акцентный текст", def: "#c2668e" },
         { key: "--text-strong", label: "Заголовки / цифры", def: "#f6f4fc" },
         { key: "--text", label: "Основной текст", def: "#eae7f3" },
         { key: "--text-muted", label: "Вторичный текст", def: "#a29cb8" },
@@ -5283,14 +5284,33 @@ function initPaletteTuner() {
     {
       title: "Графики и статусы",
       items: [
-        { key: "--data-green", label: "Рост / Acc", def: "#7bc48b" },
+        { key: "--data-green", label: "Рост / Acc", def: "#69ba7a" },
         { key: "--data-blue", label: "UR / Инфо", def: "#6eb1e6" },
         { key: "--data-amber", label: "Предупреждения", def: "#ddb765" },
-        { key: "--data-red", label: "Миссы / Спад", def: "#dc7580" },
+        { key: "--data-red", label: "Миссы / Спад", def: "#bc5761" },
         { key: "--data-violet", label: "Теги / Акцент 2", def: "#9e8be0" },
       ],
     },
+    {
+      title: "Ранги карт",
+      items: [
+        { key: "--grade-s", label: "Ранг S / SS", def: "#ffd15c" },
+        { key: "--grade-a", label: "Ранг A", def: "#4ee07a" },
+        { key: "--grade-b", label: "Ранг B", def: "#4fb3ff" },
+        { key: "--grade-c", label: "Ранг C / D / F", def: "#ff5c72" },
+      ],
+    },
   ];
+
+  window.togglePaletteTuner = show => {
+    const next = typeof show === "boolean" ? show : root.classList.contains("hidden");
+    root.classList.toggle("hidden", !next);
+    if (next) {
+      drawer.classList.remove("hidden");
+      toggleBtn.setAttribute("aria-expanded", "true");
+      if (!body.children.length) renderRows();
+    }
+  };
 
   const ALL_ITEMS = GROUPS.flatMap(g => g.items);
   const rootStyle = document.documentElement.style;
