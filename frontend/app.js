@@ -1142,7 +1142,9 @@ function renderFormCards() {
     card.addEventListener("mouseleave", hideChartTooltip);
     card.addEventListener("click", () => {
       hideChartTooltip();
-      document.getElementById("trendCollection").value = card.dataset.col;
+      const tc = document.getElementById("trendCollection");
+      tc.value = card.dataset.col;
+      window.syncCustomSelect?.(tc);
       switchTab("trends");
     });
   });
@@ -1223,7 +1225,11 @@ async function loadTrends() {
     const optsHtml = data.collections.map(c => `<option value="${esc(c.name)}">${esc(cleanColName(c.name))} (${c.plays})</option>`).join("");
     document.getElementById("trendCollection").innerHTML = `<option value="">${esc(tr("common.all_skillsets"))}</option>` + optsHtml;
     document.getElementById("scoreCollection").innerHTML = `<option value="">${esc(tr("common.all_collections"))}</option>` + optsHtml;
-    if (col) document.getElementById("trendCollection").value = col;
+    if (col) {
+      const tc = document.getElementById("trendCollection");
+      tc.value = col;
+      window.syncCustomSelect?.(tc);
+    }
   }
 
   // 1. Delta Summary Strip (before -> after)
@@ -1325,6 +1331,7 @@ async function loadTrends() {
       row.addEventListener("click", () => {
         const sel = document.getElementById("trendCollection");
         sel.value = sel.value === row.dataset.col ? "" : row.dataset.col;
+        window.syncCustomSelect?.(sel);
         loadTrends();
       });
     });
@@ -4881,6 +4888,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     applyCoachSummaryState(coachSummaryCollapsed);
   });
 
+  initCustomSelects();
   initPaletteTuner();
 
   document.querySelectorAll("#rangePresets .seg-btn").forEach(btn => {
@@ -5258,7 +5266,7 @@ function initPaletteTuner() {
   const copyBtn = document.getElementById("paletteTunerCopy");
   if (!root || !toggleBtn || !drawer || !body) return;
 
-  const STORAGE_KEY = "lazeriq.paletteDraft.v3";
+  const STORAGE_KEY = "lazeriq.paletteDraft.v4";
   const GROUPS = [
     {
       title: "Фоны и слои",
@@ -5267,7 +5275,7 @@ function initPaletteTuner() {
         { key: "--bg-canvas", label: "Основной фон", def: "#0f0e16" },
         { key: "--bg-surface", label: "Панели / карточки", def: "#1d1a29" },
         { key: "--bg-elevated", label: "Ховер / активные", def: "#292636" },
-        { key: "--bg-inset", label: "Вложенные поля", def: "#251a2d" },
+        { key: "--bg-inset", label: "Вложенные поля", def: "#171320" },
       ],
     },
     {
@@ -5439,4 +5447,208 @@ function initPaletteTuner() {
       showToast("HEX-коды палитры скопированы в буфер!");
     }
   });
+}
+
+// ---------------- CROSS-BROWSER CUSTOM THEMED DROPDOWNS (ZEN / FIREFOX / CHROMIUM) ----------------
+function initCustomSelects() {
+  const SELECTOR = "select.osu-select, select.s-input";
+  const portal = document.createElement("div");
+  portal.id = "cselectPortal";
+  portal.className = "cselect-portal hidden";
+  portal.setAttribute("role", "listbox");
+  document.body.appendChild(portal);
+
+  let openSel = null;
+  let openTrigger = null;
+  let focusedIdx = -1;
+
+  const syncSelect = sel => {
+    const wrap = sel?._cselectWrap;
+    const trigger = sel?._cselectTrigger;
+    if (!wrap || !trigger) return;
+    const opt = sel.options[sel.selectedIndex] || sel.options[0];
+    const lbl = trigger.querySelector(".cselect-val");
+    if (lbl) lbl.textContent = opt ? opt.textContent : "";
+    trigger.disabled = !!sel.disabled;
+    wrap.classList.toggle("active", sel.classList.contains("active"));
+    if (sel.title) trigger.title = sel.title;
+  };
+  window.syncCustomSelect = syncSelect;
+
+  const closePortal = (restoreFocus = false) => {
+    if (!openSel) return;
+    const prevTrigger = openTrigger;
+    portal.classList.add("hidden");
+    portal.innerHTML = "";
+    prevTrigger?.classList.remove("open");
+    prevTrigger?.setAttribute("aria-expanded", "false");
+    openSel = null;
+    openTrigger = null;
+    focusedIdx = -1;
+    if (restoreFocus) prevTrigger?.focus();
+  };
+
+  const highlightOption = idx => {
+    const opts = portal.querySelectorAll(".cselect-opt:not(:disabled)");
+    if (!opts.length) return;
+    const clamped = ((idx % opts.length) + opts.length) % opts.length;
+    focusedIdx = clamped;
+    opts.forEach((b, i) => b.classList.toggle("focused", i === clamped));
+    opts[clamped]?.scrollIntoView({ block: "nearest" });
+  };
+
+  const positionPortal = trigger => {
+    const rect = trigger.getBoundingClientRect();
+    const minW = Math.max(rect.width, 190);
+    portal.style.minWidth = `${Math.round(minW)}px`;
+    portal.style.maxWidth = `${Math.min(360, window.innerWidth - 20)}px`;
+    const menuH = Math.min(portal.scrollHeight || 260, 310);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const openUp = spaceBelow < menuH && rect.top > spaceBelow;
+    const top = openUp
+      ? Math.max(10, rect.top - menuH - 6)
+      : Math.min(window.innerHeight - menuH - 10, rect.bottom + 6);
+    let left = rect.left;
+    const menuW = Math.max(minW, portal.offsetWidth || minW);
+    if (left + menuW > window.innerWidth - 10) {
+      left = Math.max(10, rect.right - menuW);
+    }
+    portal.style.top = `${Math.round(top)}px`;
+    portal.style.left = `${Math.round(left)}px`;
+  };
+
+  const openPortal = (sel, trigger) => {
+    if (openSel === sel) {
+      closePortal(false);
+      return;
+    }
+    closePortal(false);
+    syncSelect(sel);
+    openSel = sel;
+    openTrigger = trigger;
+    const options = Array.from(sel.options);
+    const curIdx = sel.selectedIndex;
+
+    portal.innerHTML = options.map((o, idx) => `
+      <button type="button" class="cselect-opt ${idx === curIdx ? "selected" : ""}" role="option" aria-selected="${idx === curIdx ? "true" : "false"}" data-opt-idx="${idx}" ${o.disabled ? "disabled" : ""}>
+        <span class="cselect-opt-lbl">${esc(o.textContent)}</span>
+        ${idx === curIdx ? `<span class="cselect-opt-chk">${uiIcon("check", 13)}</span>` : ""}
+      </button>
+    `).join("");
+
+    portal.classList.remove("hidden");
+    trigger.classList.add("open");
+    trigger.setAttribute("aria-expanded", "true");
+    positionPortal(trigger);
+
+    const activeBtn = portal.querySelector(".cselect-opt.selected");
+    activeBtn?.scrollIntoView({ block: "nearest" });
+
+    portal.querySelectorAll(".cselect-opt").forEach(btn => {
+      btn.addEventListener("click", ev => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.optIdx);
+        if (sel.selectedIndex !== idx) {
+          sel.selectedIndex = idx;
+          syncSelect(sel);
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        closePortal(true);
+      });
+    });
+  };
+
+  const enhanceSelect = sel => {
+    if (!sel || sel.dataset.cselectInit === "1") return;
+    sel.dataset.cselectInit = "1";
+
+    const wrap = document.createElement("div");
+    wrap.className = "cselect-wrap";
+    if (sel.classList.contains("compact-select")) wrap.classList.add("compact-select");
+    if (sel.classList.contains("farm-skillset-select")) wrap.classList.add("farm-skillset-select");
+    if (sel.classList.contains("s-input")) wrap.classList.add("cselect-full");
+    if (sel.classList.contains("active")) wrap.classList.add("active");
+    if (sel.style.width) wrap.style.width = sel.style.width;
+    if (sel.style.flexShrink) wrap.style.flexShrink = sel.style.flexShrink;
+
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.classList.add("cselect-native");
+    sel.tabIndex = -1;
+    sel.setAttribute("aria-hidden", "true");
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "cselect-trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.innerHTML = `<span class="cselect-val"></span><span class="cselect-chev">${uiIcon("chevronDown", 14)}</span>`;
+    wrap.appendChild(trigger);
+
+    sel._cselectWrap = wrap;
+    sel._cselectTrigger = trigger;
+    syncSelect(sel);
+
+    trigger.addEventListener("click", ev => {
+      ev.stopPropagation();
+      openPortal(sel, trigger);
+    });
+    trigger.addEventListener("keydown", ev => {
+      if (ev.key === "ArrowDown" || ev.key === "Enter" || ev.key === " ") {
+        if (openSel !== sel) {
+          ev.preventDefault();
+          openPortal(sel, trigger);
+          highlightOption(Math.max(0, sel.selectedIndex));
+        } else if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          highlightOption(focusedIdx + 1);
+        } else if (ev.key === "Enter") {
+          ev.preventDefault();
+          const opts = portal.querySelectorAll(".cselect-opt:not(:disabled)");
+          opts[focusedIdx]?.click();
+        }
+      } else if (ev.key === "ArrowUp" && openSel === sel) {
+        ev.preventDefault();
+        highlightOption(focusedIdx - 1);
+      } else if (ev.key === "Escape" && openSel === sel) {
+        ev.preventDefault();
+        closePortal(true);
+      }
+    });
+
+    sel.addEventListener("change", () => syncSelect(sel));
+    const optObs = new MutationObserver(() => syncSelect(sel));
+    optObs.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "disabled", "title"] });
+  };
+
+  const scan = root => {
+    if (!root || root.nodeType !== 1) return;
+    if (root.matches?.(SELECTOR)) enhanceSelect(root);
+    root.querySelectorAll?.(SELECTOR).forEach(enhanceSelect);
+  };
+
+  scan(document.body);
+  const bodyObs = new MutationObserver(muts => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) scan(n);
+      }
+    }
+  });
+  bodyObs.observe(document.body, { childList: true, subtree: true });
+
+  document.addEventListener("click", ev => {
+    if (openSel && !ev.target.closest?.("#cselectPortal") && !ev.target.closest?.(".cselect-trigger")) {
+      closePortal(false);
+    }
+  });
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape" && openSel) closePortal(true);
+  });
+  window.addEventListener("resize", () => closePortal(false));
+  window.addEventListener("scroll", ev => {
+    if (openSel && ev.target !== portal && !portal.contains(ev.target)) {
+      closePortal(false);
+    }
+  }, { passive: true, capture: true });
 }

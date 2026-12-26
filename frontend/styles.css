@@ -6,7 +6,7 @@
   --bg-surface-soft: color-mix(in srgb, var(--bg-surface) 60%, var(--bg-canvas));
   --bg-elevated: #292636;
   --bg-hover: color-mix(in srgb, var(--bg-elevated) 84%, #ffffff);
-  --bg-inset: #251a2d;
+  --bg-inset: #171320;
 
   --divider: color-mix(in srgb, var(--text) 7%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 65%, transparent);
@@ -817,7 +817,7 @@ body:not(.is-scrolling) .form-card:hover {
 .mod-pick-btn.active { background: var(--mb-bg, #332a45); color: var(--mb-fg, #f4f2fa); }
 .mod-pick-btn.mod-pick-nm.active { background: var(--accent-soft); color: var(--accent-text); }
 
-/* Inputs & Selects (custom themed chevron + dropdown menu) */
+/* Inputs & Custom Cross-Browser Themed Dropdowns (identical in Zen/Firefox & Chromium) */
 .osu-select,
 .osu-input {
   background-color: var(--bg-surface);
@@ -835,93 +835,7 @@ body:not(.is-scrolling) .form-card:hover {
 .osu-select:hover, .osu-input:hover { background-color: var(--bg-elevated); }
 .osu-select:focus, .osu-input:focus { background-color: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
 
-select.osu-select,
-select.s-input {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a29cb8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 11px center;
-  background-size: 14px 14px;
-}
-
-select.osu-select option,
-select.s-input option {
-  background-color: var(--bg-surface);
-  color: var(--text);
-}
-select.osu-select option:checked,
-select.s-input option:checked {
-  background-color: var(--bg-elevated);
-  color: var(--accent-text);
-}
-
-/* Modern Chromium customisable <select> popup (matches obsidian palette & rounded menus) */
-@supports (appearance: base-select) {
-  select.osu-select,
-  select.s-input {
-    appearance: base-select;
-    background-image: none;
-    padding-right: 12px;
-    align-items: center;
-  }
-  select.osu-select::picker-icon,
-  select.s-input::picker-icon {
-    color: var(--text-muted);
-    margin-left: auto;
-    transition: transform var(--t-fast), color var(--t-fast);
-  }
-  select.osu-select:open::picker-icon,
-  select.s-input:open::picker-icon {
-    transform: rotate(180deg);
-    color: var(--accent-text);
-  }
-  select.osu-select::picker(select),
-  select.s-input::picker(select) {
-    appearance: base-select;
-    background: var(--bg-elevated);
-    color: var(--text);
-    border: none;
-    border-radius: 12px;
-    padding: 6px;
-    margin-top: 6px;
-    box-shadow: 0 20px 48px rgba(8, 6, 14, 0.78), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
-    max-height: 320px;
-    overflow-y: auto;
-  }
-  select.osu-select option,
-  select.s-input option {
-    padding: 8px 11px;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--text);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    transition: background-color var(--t-fast), color var(--t-fast);
-  }
-  select.osu-select option:hover,
-  select.s-input option:hover {
-    background: var(--bg-hover);
-    color: var(--text-strong);
-  }
-  select.osu-select option:checked,
-  select.s-input option:checked {
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-weight: 700;
-  }
-  select.osu-select option::checkmark,
-  select.s-input option::checkmark {
-    color: var(--accent-text);
-  }
-}
-
-.compact-select { padding: 0 32px 0 11px; height: 38px; }
-@supports (appearance: base-select) {
-  .compact-select { padding: 0 11px; }
-}
+.compact-select { padding: 0 11px; height: 38px; }
 
 .surface-block .osu-select,
 .surface-block .osu-input { background-color: var(--bg-inset); }
@@ -930,11 +844,124 @@ select.s-input option:checked {
 .surface-block .osu-select:focus,
 .surface-block .osu-input:focus { background-color: var(--bg-elevated); }
 
-.farm-skillset-select { min-width: 190px; max-width: 260px; height: 38px; padding: 0 32px 0 12px; }
-@supports (appearance: base-select) {
-  .farm-skillset-select { padding: 0 12px; }
-}
+.farm-skillset-select { min-width: 190px; max-width: 260px; height: 38px; padding: 0 12px; }
 .farm-skillset-select.active { background-color: var(--bg-elevated); color: var(--accent-text); }
+
+/* Custom Select Wrapper & Trigger */
+.cselect-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+.cselect-wrap.cselect-full { display: flex; width: 100%; }
+.cselect-wrap.farm-skillset-select { min-width: 190px; max-width: 260px; height: 38px; padding: 0; background: none; }
+.cselect-wrap.compact-select { height: 38px; padding: 0; background: none; }
+
+.cselect-native {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cselect-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
+}
+.surface-block .cselect-trigger,
+.s-group .cselect-trigger { background-color: var(--bg-inset); }
+.s-group .cselect-trigger { background-color: var(--bg-surface); border-radius: 9px; }
+
+.cselect-trigger:hover,
+.cselect-trigger.open { background-color: var(--bg-elevated); color: var(--text-strong); }
+.cselect-trigger:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
+.cselect-wrap.active .cselect-trigger { background-color: var(--bg-elevated); color: var(--accent-text); font-weight: 600; }
+.cselect-trigger:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.cselect-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cselect-chev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform var(--t-fast), color var(--t-fast);
+}
+.cselect-trigger.open .cselect-chev { transform: rotate(180deg); color: var(--accent-text); }
+
+/* Floating Custom Dropdown Portal (100% identical in Zen/Firefox & Chromium) */
+.cselect-portal {
+  position: fixed;
+  z-index: 4500;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 20px 52px rgba(8, 6, 14, 0.80), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+  max-height: 310px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-sans);
+  animation: panelReveal 140ms var(--ease-out);
+}
+
+.cselect-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 11px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color var(--t-fast), color var(--t-fast);
+}
+.cselect-opt:hover,
+.cselect-opt.focused { background: var(--bg-hover); color: var(--text-strong); outline: none; }
+.cselect-opt.selected { background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
+.cselect-opt:disabled { opacity: 0.45; cursor: not-allowed; }
+.cselect-opt-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cselect-opt-chk { display: inline-flex; flex-shrink: 0; color: var(--accent-text); }
 
 /* ---------- COLLAPSIBLE COACH SUMMARY & DEBRIEF (smooth grid accordion, ZERO left stripes, ZERO bullets) ---------- */
 .coach-summary-wrap { display: flex; flex-direction: column; gap: 0; }
@@ -1505,6 +1532,7 @@ body:not(.is-scrolling) .audio-prev-btn:hover { background: var(--accent); color
 .sim-search-box:focus-within { background: var(--bg-elevated); box-shadow: 0 0 0 2px var(--focus-ring); }
 .sim-search-ic { display: inline-flex; align-items: center; padding-left: 15px; color: var(--text-muted); pointer-events: none; }
 .sim-search-input { flex: 1 1 auto; min-width: 0; background: transparent; border: none; outline: none; color: var(--text-strong); font-size: var(--text-body); padding: 12px 13px; }
+.sim-search-input:focus-visible { outline: none; }
 .sim-search-input::placeholder { color: var(--text-dim); }
 .sim-search-clear { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin-right: 6px; border: none; border-radius: 8px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .sim-search-clear:hover { background: var(--bg-hover); color: var(--text-strong); }
@@ -1712,30 +1740,50 @@ body:not(.is-scrolling) .audio-prev-btn:hover { background: var(--accent); color
 .live-hero {
   position: relative;
   min-height: 192px;
-  background-color: var(--bg-inset);
-  background-image:
-    linear-gradient(180deg,
-      color-mix(in srgb, var(--bg-surface) 64%, transparent) 0%,
-      color-mix(in srgb, var(--bg-surface) 91%, transparent) 76%,
-      var(--bg-surface) 100%),
-    var(--card-bg, none);
-  background-size: cover;
-  background-position: center;
+  border-radius: inherit;
+  overflow: hidden;
+  background-color: var(--bg-surface);
   padding: 20px 22px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
+  container-type: inline-size;
 }
-.live-hero > * { position: relative; z-index: 1; }
+.live-hero::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 15px;
+  background-image: var(--card-bg, none);
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+  z-index: 0;
+}
+.live-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--bg-surface) 64%, transparent) 0%,
+    color-mix(in srgb, var(--bg-surface) 91%, transparent) 76%,
+    var(--bg-surface) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+.live-hero > * { position: relative; z-index: 2; }
 .live-top-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .live-top-row > div { flex: 1 1 0; min-width: 0; }
 .live-state-badge { flex-shrink: 0; font-size: var(--text-sm); font-weight: 700; color: var(--data-green); }
 .live-state-badge.idle { color: var(--text-muted); }
 
 .live-metrics-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-.lm-cell { background: rgba(24, 22, 33, 0.84); border-radius: 10px; padding: 10px 13px; }
-.lm-cell .v { font-family: var(--font-display); font-size: 1.375rem; font-weight: 800; color: var(--text-strong); line-height: 1.15; }
+@container (max-width: 580px) { .live-metrics-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 380px) { .live-metrics-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lm-cell { background: color-mix(in srgb, var(--bg-inset) 86%, transparent); border-radius: 10px; padding: 10px 12px; min-width: 0; overflow: hidden; }
+.lm-cell .v { font-family: var(--font-display); font-size: clamp(1rem, 3.1cqi, 1.375rem); font-weight: 800; color: var(--text-strong); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lm-cell .l { font-size: var(--text-sm); color: var(--text-muted); margin-top: 2px; }
 
 .live-he-bar { position: relative; height: 20px; border-radius: 6px; background: rgba(20, 18, 28, 0.72); overflow: hidden; }
@@ -1874,7 +1922,8 @@ body:not(.is-scrolling) .sess-item:hover { background: var(--bg-elevated); trans
 .replays-filter-bar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; flex-shrink: 0; }
 .replays-filter-bar .osu-input { width: 100%; height: 39px; }
 .replays-filter-selects { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.replays-filter-selects > select { width: 100%; min-width: 0; }
+.replays-filter-selects > select,
+.replays-filter-selects > .cselect-wrap { width: 100%; min-width: 0; }
 
 /* Replay Inspector */
 .inspector-panel { padding: 0; overflow: hidden; }
@@ -1882,21 +1931,38 @@ body:not(.is-scrolling) .sess-item:hover { background: var(--bg-elevated); trans
   position: relative;
   flex-shrink: 0;
   min-height: 158px;
-  background-color: var(--bg-inset);
-  background-image:
-    linear-gradient(180deg,
-      color-mix(in srgb, var(--bg-surface) 44%, transparent) 0%,
-      color-mix(in srgb, var(--bg-surface) 88%, transparent) 68%,
-      var(--bg-surface) 100%),
-    var(--card-bg, none);
-  background-size: cover;
-  background-position: center;
+  border-radius: 16px 16px 0 0;
+  overflow: hidden;
+  background-color: var(--bg-surface);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   padding: 20px 24px;
 }
-.replay-hero-inner { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 10px; }
+.replay-hero::before {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 0 1px;
+  border-radius: 15px 15px 0 0;
+  background-image: var(--card-bg, none);
+  background-size: cover;
+  background-position: center;
+  pointer-events: none;
+  z-index: 0;
+}
+.replay-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--bg-surface) 44%, transparent) 0%,
+    color-mix(in srgb, var(--bg-surface) 88%, transparent) 68%,
+    var(--bg-surface) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+.replay-hero-inner { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 10px; }
 .rh-top-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px 18px; }
 .rh-top-row > div:first-child { min-width: 0; }
 .rh-meta-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
