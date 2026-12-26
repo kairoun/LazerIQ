@@ -5,31 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>LAZERIQ — osu!lazer Performance Coach</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="/static/styles.css"/>
 </head>
 <body>
   <header class="site-nav">
     <div class="nav-inner">
       <div class="nav-left">
-        <img src="/static/logo.svg" width="38" height="38" alt="LAZERIQ" class="brand-logo"/>
-        <div class="brand-stack">
-          <span class="brand-name">LAZERIQ</span>
-          <span class="brand-tag" data-i18n="app.subtitle">OSU!LAZER COACH</span>
-        </div>
+        <img src="/static/logo.svg" width="32" height="32" alt="LAZERIQ" class="brand-logo"/>
+        <span class="brand-name">LAZERIQ</span>
       </div>
 
-      <nav class="nav-tabs" id="navTabs">
-        <button class="nav-tab active" data-tab="overview" data-i18n="nav.overview">Overview</button>
-        <button class="nav-tab" data-tab="live"><span class="live-dot" id="navLiveDot"></span><span data-i18n="nav.live">Live</span></button>
-        <button class="nav-tab" data-tab="training" data-i18n="nav.training">Training</button>
-        <button class="nav-tab" data-tab="analytics" data-i18n="nav.analytics">Analytics</button>
+      <nav class="nav-tabs" id="navTabs" aria-label="Main navigation">
+        <button type="button" class="nav-tab active" data-tab="overview" data-i18n="nav.overview">Overview</button>
+        <button type="button" class="nav-tab" data-tab="live"><span class="live-dot" id="navLiveDot"></span><span data-i18n="nav.live">Live</span></button>
+        <button type="button" class="nav-tab" data-tab="training" data-i18n="nav.training">Training</button>
+        <button type="button" class="nav-tab" data-tab="analytics" data-i18n="nav.analytics">Analytics</button>
       </nav>
 
       <div class="nav-right">
-        <button id="guideBtn" class="btn-ghost" data-i18n="nav.guide" data-i18n-title="nav.guide_title" title="Interactive guide with Iris">Guide</button>
-        <button id="syncBtn" class="btn-subtle" data-i18n="common.refresh" data-i18n-title="common.refresh_title" title="Sync osu!lazer database and profile">Refresh</button>
-        <button id="settingsBtn" class="btn-icon" data-i18n-title="common.settings" data-i18n-aria="common.settings" title="Settings" aria-label="Settings">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button type="button" id="guideBtn" class="btn-ghost nav-action-btn" data-i18n="nav.guide" data-i18n-title="nav.guide_title" title="Interactive guide with Iris">Guide</button>
+        <button type="button" id="syncBtn" class="btn-subtle nav-action-btn" data-i18n="common.refresh" data-i18n-title="common.refresh_title" title="Sync osu!lazer database and profile">Refresh</button>
+        <button type="button" id="settingsBtn" class="btn-icon" data-i18n-title="common.settings" data-i18n-aria="common.settings" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
@@ -41,84 +41,98 @@
   <div id="syncBanner" class="sync-banner hidden"></div>
 
   <div class="page-sheet">
-    <!-- Contextual Sub-navigation Bar (Training / Analytics) -->
-    <div id="contextSubnav" class="context-subnav hidden">
-      <div class="subtab-group hidden" id="subtabs-training">
-        <span class="subtab-parent" data-i18n="nav.training">Training</span>
-        <span class="subtab-sep" aria-hidden="true">›</span>
-        <div class="subtab-rail">
-          <button class="subtab active" data-subtab="coach" data-i18n="nav.coach_day">Daily Coach</button>
-          <button class="subtab" data-subtab="farm" data-i18n="nav.farm">PP Farm</button>
-          <button class="subtab" data-subtab="similar" data-i18n="nav.similar">Similar</button>
+    <!-- Unified Contextual Bar: Sub-navigation + Profile & Period (Single clean row) -->
+    <div id="workspaceBar" class="workspace-bar">
+      <div class="workspace-bar-inner">
+        <div id="contextSubnav" class="context-subnav hidden">
+          <div class="subtab-group hidden" id="subtabs-training">
+            <div class="subtab-rail">
+              <button type="button" class="subtab active" data-subtab="coach" data-i18n="nav.coach_day">Daily Coach</button>
+              <button type="button" class="subtab" data-subtab="farm" data-i18n="nav.farm">PP Farm</button>
+              <button type="button" class="subtab" data-subtab="similar" data-i18n="nav.similar">Similar</button>
+            </div>
+          </div>
+          <div class="subtab-group hidden" id="subtabs-analytics">
+            <div class="subtab-rail">
+              <button type="button" class="subtab active" data-subtab="trends" data-i18n="nav.trends">Trends</button>
+              <button type="button" class="subtab" data-subtab="sessions" data-i18n="nav.sessions">Sessions</button>
+              <button type="button" class="subtab" data-subtab="replays" data-i18n="nav.replays">Replays</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div class="subtab-group hidden" id="subtabs-analytics">
-        <span class="subtab-parent" data-i18n="nav.analytics">Analytics</span>
-        <span class="subtab-sep" aria-hidden="true">›</span>
-        <div class="subtab-rail">
-          <button class="subtab active" data-subtab="trends" data-i18n="nav.trends">Trends</button>
-          <button class="subtab" data-subtab="sessions" data-i18n="nav.sessions">Sessions</button>
-          <button class="subtab" data-subtab="replays" data-i18n="nav.replays">Replays</button>
-        </div>
+
+        <section class="profile-strip" id="profileStrip">
+          <div class="profile-meta" id="profileIdentity">
+            <div class="profile-line">
+              <span class="player-name" id="playerName">Player</span>
+              <span class="profile-sep" aria-hidden="true"></span>
+              <span class="rank-pill" id="profileRankPill">—</span>
+              <span class="meta-val" id="profilePpText"></span>
+            </div>
+          </div>
+
+          <div class="period-controls">
+            <span class="profile-window" id="activeWindowText"></span>
+            <div class="seg-group" id="rangePresets">
+              <button type="button" class="seg-btn" data-days="7" data-i18n="period.7d">7d</button>
+              <button type="button" class="seg-btn" data-days="30" data-i18n="period.30d">30d</button>
+              <button type="button" class="seg-btn active" data-days="90" data-i18n="period.90d">90d</button>
+              <button type="button" class="seg-btn" data-days="180" data-i18n="period.6m">6m</button>
+              <button type="button" class="seg-btn" data-days="365" data-i18n="period.1y">1y</button>
+              <button type="button" class="seg-btn" data-days="0" data-i18n="period.all">All</button>
+              <button type="button" class="seg-btn" data-days="custom" id="customRangeToggle" data-i18n="period.calendar">Custom</button>
+            </div>
+
+            <div class="date-popover hidden" id="customDateBar">
+              <input type="date" id="dateFrom" class="date-input" aria-label="From"/>
+              <span class="date-dash">—</span>
+              <input type="date" id="dateTo" class="date-input" aria-label="To"/>
+              <button type="button" id="applyDateBtn" class="btn-accent">OK</button>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
-
-    <!-- Profile & Period Strip (Contextual: Overview & Analytics only) -->
-    <section class="profile-strip" id="profileStrip">
-      <div class="profile-meta">
-        <div class="profile-line">
-          <span class="player-name" id="playerName">Player</span>
-          <span class="rank-pill" id="profileRankPill">—</span>
-          <span class="meta-val" id="profilePpText"></span>
-          <span class="profile-window" id="activeWindowText"></span>
-        </div>
-      </div>
-
-      <div class="period-controls">
-        <div class="seg-group" id="rangePresets">
-          <button class="seg-btn" data-days="7" data-i18n="period.7d">7d</button>
-          <button class="seg-btn" data-days="30" data-i18n="period.30d">30d</button>
-          <button class="seg-btn active" data-days="90" data-i18n="period.90d">90d</button>
-          <button class="seg-btn" data-days="180" data-i18n="period.6m">6m</button>
-          <button class="seg-btn" data-days="365" data-i18n="period.1y">1y</button>
-          <button class="seg-btn" data-days="0" data-i18n="period.all">All</button>
-          <button class="seg-btn" data-days="custom" id="customRangeToggle" data-i18n="period.calendar">Custom</button>
-        </div>
-
-        <div class="date-popover hidden" id="customDateBar">
-          <input type="date" id="dateFrom" class="date-input" aria-label="From"/>
-          <span class="date-dash">—</span>
-          <input type="date" id="dateTo" class="date-input" aria-label="To"/>
-          <button id="applyDateBtn" class="btn-accent">OK</button>
-        </div>
-      </div>
-    </section>
 
     <main class="content">
       <!-- TAB 1: OVERVIEW -->
       <section id="tab-overview" class="tab-panel active">
-        <div class="quick-start-grid" id="overviewQuickStart">
-          <button type="button" class="qs-card" data-go-tab="coach">
-            <div class="qs-title" data-i18n="overview.qs_coach_title">Build Today's Workout</div>
-            <div class="qs-sub" data-i18n="overview.qs_coach_sub">3-phase playlist tailored to your form and goals</div>
-          </button>
-          <button type="button" class="qs-card" data-go-tab="farm">
-            <div class="qs-title" data-i18n="overview.qs_farm_title">Find PP Farm Picks</div>
-            <div class="qs-sub" data-i18n="overview.qs_farm_sub">Comfortable FC targets, close chokes, and ceiling maps</div>
-          </button>
-          <button type="button" class="qs-card" data-go-tab="live">
-            <div class="qs-title" data-i18n="overview.qs_live_title">Open Live Monitor</div>
-            <div class="qs-sub" data-i18n="overview.qs_live_sub">Real-time UR, retries, session phase, and alerts</div>
-          </button>
+        <div class="companion-strip" id="overviewQuickStart">
+          <div class="companion-art" id="overviewIrisWrap">
+            <img src="/static/assets/mascot/welcome.webp" alt="Iris" class="companion-iris-img" id="overviewIrisImg" decoding="async"/>
+          </div>
+          <div class="quick-start-grid">
+            <button type="button" class="qs-card" data-go-tab="coach">
+              <div class="qs-head">
+                <span class="qs-title" data-i18n="overview.qs_coach_title">Build Today's Workout</span>
+                <span class="qs-arrow" aria-hidden="true">→</span>
+              </div>
+              <div class="qs-sub" data-i18n="overview.qs_coach_sub">3-phase playlist tailored to your form and goals</div>
+            </button>
+            <button type="button" class="qs-card" data-go-tab="farm">
+              <div class="qs-head">
+                <span class="qs-title" data-i18n="overview.qs_farm_title">Find PP Farm Picks</span>
+                <span class="qs-arrow" aria-hidden="true">→</span>
+              </div>
+              <div class="qs-sub" data-i18n="overview.qs_farm_sub">Comfortable FC targets, close chokes, and ceiling maps</div>
+            </button>
+            <button type="button" class="qs-card" data-go-tab="live">
+              <div class="qs-head">
+                <span class="qs-title" data-i18n="overview.qs_live_title">Open Live Monitor</span>
+                <span class="qs-arrow" aria-hidden="true">→</span>
+              </div>
+              <div class="qs-sub" data-i18n="overview.qs_live_sub">Real-time UR, retries, session phase, and alerts</div>
+            </button>
+          </div>
         </div>
 
-        <div class="panel" id="overviewFormPanel">
+        <div class="section-block" id="overviewFormPanel">
           <div class="panel-head">
-            <div>
+            <div class="section-title-group">
               <h2 id="formHeading" data-i18n="overview.form_heading">Skillset Form</h2>
+              <div id="neglectedPills" class="neglected-row"></div>
             </div>
             <div class="head-actions">
-              <div id="neglectedPills" class="neglected-row"></div>
               <div class="sort-menu-wrap" id="formSortMenuWrap">
                 <button type="button" class="btn-subtle btn-with-ic" id="formSortMenuBtn"></button>
                 <div class="sort-menu-pop hidden" id="formSortMenu">
@@ -133,31 +147,33 @@
           </div>
           <div id="formGrid" class="form-grid"></div>
           <div id="formToggleWrap" class="form-toggle-wrap hidden">
-            <button type="button" id="btnFormToggleAll" class="btn-subtle"></button>
+            <button type="button" id="btnFormToggleAll" class="btn-ghost"></button>
           </div>
         </div>
 
-        <div class="panel" id="overviewFatiguePanel">
+        <div class="section-block section-divided" id="overviewFatiguePanel">
           <div class="panel-head">
-            <div>
+            <div class="section-title-group">
               <h2 data-i18n="overview.fatigue_title">Fatigue</h2>
-              <div class="panel-sub" id="fatigueSub"></div>
+              <span class="panel-sub-inline" id="fatigueSub"></span>
             </div>
             <div class="head-actions">
               <div class="seg-group seg-neutral" id="fatigueModeGroup">
-                <button class="seg-btn active" data-fmode="misses" data-i18n="overview.mode_misses">Acc + Misses</button>
-                <button class="seg-btn" data-fmode="ur" data-i18n="overview.mode_ur">Acc + UR</button>
+                <button type="button" class="seg-btn active" data-fmode="misses" data-i18n="overview.mode_misses">Acc + Misses</button>
+                <button type="button" class="seg-btn" data-fmode="ur" data-i18n="overview.mode_ur">Acc + UR</button>
               </div>
             </div>
           </div>
-          <div id="fatigueChart" class="chart-area fatigue-tall"></div>
-          <div class="fatigue-legend" id="fatigueLegend"></div>
+          <div class="chart-stage">
+            <div id="fatigueChart" class="chart-area fatigue-tall"></div>
+            <div class="fatigue-legend" id="fatigueLegend"></div>
+          </div>
         </div>
       </section>
 
       <!-- TAB 2: LIVE MONITOR & 1-CLICK TOSU SETUP -->
       <section id="tab-live" class="tab-panel">
-        <div class="panel setup-card" id="tosuSetupCard"></div>
+        <div class="setup-card" id="tosuSetupCard"></div>
         <div id="liveAlertsBox" class="alerts-stack hidden"></div>
 
         <div class="live-layout-grid">
@@ -165,12 +181,10 @@
             <div class="panel live-map-panel hidden" id="liveMapPanel"></div>
 
             <!-- Live Session Phase & Counters -->
-            <div class="panel" id="liveSessionPanel">
+            <div class="section-surface" id="liveSessionPanel">
               <div class="panel-head">
-                <div>
-                  <h2 data-i18n="live.session_title">Current Session</h2>
-                </div>
-                <span class="panel-pill" id="livePhasePill" data-i18n="live.phase_idle">Not started</span>
+                <h2 data-i18n="live.session_title">Current Session</h2>
+                <span class="status-meta-txt" id="livePhasePill" data-i18n="live.phase_idle">Not started</span>
               </div>
               <div class="phase-track-wrap">
                 <div class="phase-track" id="livePhaseTrack">
@@ -180,24 +194,24 @@
                   <div class="phase-marker hidden" id="livePhaseMarker"></div>
                 </div>
               </div>
-              <div class="live-counters" id="liveCounters">
-                <div class="lc-box"><div class="v" id="cntPass">0</div><div class="l" data-i18n="live.cnt_passes">Passes</div></div>
-                <div class="lc-box"><div class="v" id="cntRetry">0</div><div class="l" data-i18n="live.cnt_retries">Retries</div></div>
-                <div class="lc-box"><div class="v" id="cntQuit">0</div><div class="l" data-i18n="live.cnt_quits">Quits</div></div>
-                <div class="lc-box"><div class="v" id="cntFail">0</div><div class="l" data-i18n="live.cnt_fails">Fails</div></div>
+              <div class="kpi-strip kpi-4 live-counters" id="liveCounters">
+                <div class="kpi-cell lc-box"><div class="v" id="cntPass">0</div><div class="l" data-i18n="live.cnt_passes">Passes</div></div>
+                <div class="kpi-cell lc-box"><div class="v" id="cntRetry">0</div><div class="l" data-i18n="live.cnt_retries">Retries</div></div>
+                <div class="kpi-cell lc-box"><div class="v" id="cntQuit">0</div><div class="l" data-i18n="live.cnt_quits">Quits</div></div>
+                <div class="kpi-cell lc-box"><div class="v" id="cntFail">0</div><div class="l" data-i18n="live.cnt_fails">Fails</div></div>
               </div>
             </div>
           </div>
 
           <!-- Live Attempts Feed -->
-          <div class="panel live-feed-panel">
+          <div class="section-surface live-feed-panel">
             <div class="panel-head">
-              <div>
+              <div class="section-title-group">
                 <h2 data-i18n="live.feed_title">Attempt Feed</h2>
+                <span class="count-meta" id="liveAttemptsCount">0</span>
               </div>
               <div class="head-actions">
-                <span class="panel-pill" id="liveAttemptsCount">0</span>
-                <button class="btn-ghost" id="btnClearAttempts" data-i18n="common.clear">Clear</button>
+                <button type="button" class="btn-ghost" id="btnClearAttempts" data-i18n="common.clear">Clear</button>
               </div>
             </div>
             <div id="liveAttemptsList" class="live-attempts-list">
@@ -212,28 +226,24 @@
         <div class="coach-summary-wrap" id="coachSummaryWrap">
           <button type="button" class="coach-summary-bar" id="btnToggleCoachSummary">
             <span class="coach-summary-title" data-i18n="coach.summary_bar_title">Weekly Recap & Session Debrief</span>
-            <span class="btn-subtle btn-with-ic coach-summary-pill" id="coachSummaryPill"></span>
+            <span class="coach-summary-toggle btn-with-ic" id="coachSummaryPill"></span>
           </button>
           <div class="coach-summary-body" id="coachSummaryBody">
-            <div class="hero-metrics" id="coachWeeklyKpis"></div>
+            <div class="kpi-strip kpi-4 hero-metrics" id="coachWeeklyKpis"></div>
 
             <div class="coach-top-grid">
-              <div class="panel">
+              <div class="section-surface">
                 <div class="panel-head">
-                  <div>
-                    <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
-                  </div>
+                  <h2 data-i18n="coach.weekly_title">Weekly Recap</h2>
                   <div id="coachFormChips" class="neglected-row"></div>
                 </div>
                 <div id="coachPrioritiesGrid" class="coach-priorities"></div>
               </div>
 
-              <div class="panel" id="coachDebriefPanel">
+              <div class="section-surface" id="coachDebriefPanel">
                 <div class="panel-head">
-                  <div>
-                    <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
-                  </div>
-                  <select id="debriefSessionSelect" class="osu-select"></select>
+                  <h2 data-i18n="coach.debrief_title">Session Debrief</h2>
+                  <select id="debriefSessionSelect" class="osu-select compact-select"></select>
                 </div>
                 <div id="debriefContent"></div>
               </div>
@@ -241,20 +251,22 @@
           </div>
         </div>
 
-        <div class="panel" id="coachWorkoutPanel">
+        <div class="section-block" id="coachWorkoutPanel">
           <div class="panel-head workout-head">
             <div>
               <h2 data-i18n="coach.workout_title">Today's Workout</h2>
               <div class="panel-sub" id="workoutReason" data-i18n="coach.workout_loading">Building a 3-phase playlist...</div>
             </div>
             <div class="head-actions">
-              <button class="btn-subtle btn-with-ic" id="btnShuffleWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span data-i18n="common.shuffle">Reshuffle</span></button>
-              <button class="btn-accent btn-with-ic" id="btnExportWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Save to *coach/today</span></button>
+              <button type="button" class="btn-ghost btn-with-ic" id="btnShuffleWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span data-i18n="common.shuffle">Reshuffle</span></button>
+              <button type="button" class="btn-accent btn-with-ic" id="btnExportWorkout"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Save to *coach/today</span></button>
             </div>
           </div>
 
-          <div class="goal-chips" id="workoutGoalChips"></div>
-          <div class="mod-picker-row" id="coachModPicker"></div>
+          <div class="filter-toolbar">
+            <div class="goal-chips" id="workoutGoalChips"></div>
+            <div class="mod-picker-row" id="coachModPicker"></div>
+          </div>
           <div id="workoutProgressBar" class="wo-prog-wrap hidden"></div>
           <div id="coachExportBanner" class="coach-banner hidden"></div>
           <div id="workoutPhases" class="workout-phases"></div>
@@ -263,21 +275,24 @@
 
       <!-- TAB 3B: PP FARM RECOMMENDATIONS -->
       <section id="tab-farm" class="tab-panel">
-        <div class="panel" id="farmHeaderPanel">
+        <div class="section-block" id="farmHeaderPanel">
           <div class="panel-head workout-head">
             <div>
               <h2 data-i18n="farm.title">PP Farm Picks</h2>
               <div class="panel-sub" id="farmFormPhase" data-i18n="farm.loading_sub">Analyzing your current form and Top-100...</div>
             </div>
             <div class="head-actions">
-              <button class="btn-subtle btn-with-ic" id="btnRefreshFarm"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span data-i18n="common.shuffle">Reshuffle</span></button>
-              <button class="btn-accent btn-with-ic" id="btnExportFarm"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Save to *coach/farm</span></button>
+              <button type="button" class="btn-ghost btn-with-ic" id="btnRefreshFarm"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg><span data-i18n="common.shuffle">Reshuffle</span></button>
+              <button type="button" class="btn-accent btn-with-ic" id="btnExportFarm"><svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Save to *coach/farm</span></button>
             </div>
           </div>
 
-          <div class="farm-summary-grid" id="farmSummaryStrip"></div>
-          <div class="farm-skillset-bar" id="farmSkillsetBar"></div>
-          <div class="mod-picker-row" id="farmModPicker"></div>
+          <div class="kpi-strip farm-summary-grid" id="farmSummaryStrip"></div>
+
+          <div class="filter-toolbar">
+            <div class="farm-skillset-bar" id="farmSkillsetBar"></div>
+            <div class="mod-picker-row" id="farmModPicker"></div>
+          </div>
           <div id="farmExportBanner" class="coach-banner hidden"></div>
         </div>
 
@@ -286,18 +301,18 @@
 
       <!-- TAB 3C: SIMILAR BEATMAPS FINDER -->
       <section id="tab-similar" class="tab-panel">
-        <div class="panel" id="similarHeaderPanel">
+        <div class="section-block" id="similarHeaderPanel">
           <div class="panel-head workout-head">
             <div>
               <h2 data-i18n="similar.title">Similar Maps</h2>
               <div class="panel-sub" data-i18n="similar.subtitle">Pick any beatmap from your library to find maps with matching mapping style and skillset</div>
             </div>
             <div class="head-actions">
-              <button class="btn-subtle btn-with-ic hidden" id="btnSimilarFromLive" data-i18n-title="similar.from_live_title" title="Use the map currently open in osu!lazer">
+              <button type="button" class="btn-subtle btn-with-ic hidden" id="btnSimilarFromLive" data-i18n-title="similar.from_live_title" title="Use the map currently open in osu!lazer">
                 <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/></svg>
                 <span data-i18n="similar.from_live">Current in osu!lazer</span>
               </button>
-              <button class="btn-accent btn-with-ic hidden" id="btnExportSimilar">
+              <button type="button" class="btn-accent btn-with-ic hidden" id="btnExportSimilar">
                 <svg class="ui-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
                 <span>Save to *coach/similar</span>
               </button>
@@ -324,17 +339,17 @@
               <div class="mod-picker-row sim-mod-row" id="similarTargetModPicker"></div>
               <div class="sim-sr-wrap">
                 <span class="mod-pick-label" data-i18n="similar.sr_window_label">Difficulty</span>
-                <div class="seg-group" id="similarSrModeGroup">
-                  <button class="seg-btn active" data-srmode="exact" data-i18n="similar.sr_exact">Exact SR</button>
-                  <button class="seg-btn" data-srmode="wide" data-i18n="similar.sr_wide">Wider</button>
-                  <button class="seg-btn" data-srmode="harder" data-i18n="similar.sr_harder">Harder</button>
-                  <button class="seg-btn" data-srmode="any" data-i18n="similar.sr_any">Any SR</button>
+                <div class="seg-group seg-neutral" id="similarSrModeGroup">
+                  <button type="button" class="seg-btn active" data-srmode="exact" data-i18n="similar.sr_exact">Exact SR</button>
+                  <button type="button" class="seg-btn" data-srmode="wide" data-i18n="similar.sr_wide">Wider</button>
+                  <button type="button" class="seg-btn" data-srmode="harder" data-i18n="similar.sr_harder">Harder</button>
+                  <button type="button" class="seg-btn" data-srmode="any" data-i18n="similar.sr_any">Any SR</button>
                 </div>
               </div>
               <div class="sim-toggles">
-                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleRanked" data-i18n="similar.filter_ranked">Ranked only</button>
-                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleMapper" data-i18n="similar.filter_mapper">Same mapper</button>
-                <button type="button" class="goal-chip sim-toggle-chip" id="simToggleUnplayed" data-i18n="similar.filter_unplayed">Unplayed only</button>
+                <button type="button" class="sim-check-btn" id="simToggleRanked"><span class="sim-check-box" aria-hidden="true"></span><span data-i18n="similar.filter_ranked">Ranked only</span></button>
+                <button type="button" class="sim-check-btn" id="simToggleMapper"><span class="sim-check-box" aria-hidden="true"></span><span data-i18n="similar.filter_mapper">Same mapper</span></button>
+                <button type="button" class="sim-check-btn" id="simToggleUnplayed"><span class="sim-check-box" aria-hidden="true"></span><span data-i18n="similar.filter_unplayed">Unplayed only</span></button>
               </div>
             </div>
           </div>
@@ -342,7 +357,7 @@
           <div id="similarExportBanner" class="coach-banner hidden"></div>
         </div>
 
-        <div class="panel" id="similarRecentPanel">
+        <div class="section-block section-divided" id="similarRecentPanel">
           <div class="panel-head">
             <div>
               <h2 data-i18n="similar.recent_title">Recently Played</h2>
@@ -352,13 +367,13 @@
           <div id="similarRecentGrid" class="sim-recent-grid"></div>
         </div>
 
-        <div class="panel hidden" id="similarResultsPanel">
+        <div class="section-block section-divided hidden" id="similarResultsPanel">
           <div class="panel-head">
-            <div>
+            <div class="section-title-group">
               <h2 id="similarResultsHeading" data-i18n="similar.results_title">Matching Beatmaps</h2>
-              <div class="panel-sub" id="similarResultsSub"></div>
+              <span class="panel-sub-inline" id="similarResultsSub"></span>
             </div>
-            <span class="panel-pill" id="similarResultsCount">0</span>
+            <span class="count-meta" id="similarResultsCount">0</span>
           </div>
           <div id="similarResultsGrid" class="wp-cards"></div>
           <div id="similarLoadMoreWrap" class="sim-more-wrap hidden">
@@ -374,52 +389,46 @@
       <section id="tab-trends" class="tab-panel">
         <div class="trends-toolbar">
           <div class="seg-group seg-neutral" id="trendMetricTabs">
-            <button class="seg-btn active" data-tmetric="avg_acc" data-i18n="trends.metric_acc">Accuracy %</button>
-            <button class="seg-btn" data-tmetric="avg_sr" data-i18n="trends.metric_sr">Star Rating</button>
-            <button class="seg-btn" data-tmetric="avg_misses" data-i18n="trends.metric_misses">Misses</button>
-            <button class="seg-btn" data-tmetric="s_rate" data-i18n="trends.metric_srate">S-Ranks %</button>
-            <button class="seg-btn" data-tmetric="avg_ur" data-i18n="trends.metric_ur">UR</button>
-            <button class="seg-btn" data-tmetric="plays" data-i18n="trends.metric_plays">Playcount</button>
+            <button type="button" class="seg-btn active" data-tmetric="avg_acc" data-i18n="trends.metric_acc">Accuracy %</button>
+            <button type="button" class="seg-btn" data-tmetric="avg_sr" data-i18n="trends.metric_sr">Star Rating</button>
+            <button type="button" class="seg-btn" data-tmetric="avg_misses" data-i18n="trends.metric_misses">Misses</button>
+            <button type="button" class="seg-btn" data-tmetric="s_rate" data-i18n="trends.metric_srate">S-Ranks %</button>
+            <button type="button" class="seg-btn" data-tmetric="avg_ur" data-i18n="trends.metric_ur">UR</button>
+            <button type="button" class="seg-btn" data-tmetric="plays" data-i18n="trends.metric_plays">Playcount</button>
           </div>
           <div class="head-actions">
-            <select id="trendCollection" class="osu-select">
+            <select id="trendCollection" class="osu-select compact-select">
               <option value="" data-i18n="common.all_skillsets">All Skillsets</option>
             </select>
             <div class="seg-group seg-neutral" id="trendGroupBtns">
-              <button class="seg-btn" data-tgrp="day" data-i18n="trends.group_day">Days</button>
-              <button class="seg-btn active" data-tgrp="week" data-i18n="trends.group_week">Weeks</button>
-              <button class="seg-btn" data-tgrp="month" data-i18n="trends.group_month">Months</button>
+              <button type="button" class="seg-btn" data-tgrp="day" data-i18n="trends.group_day">Days</button>
+              <button type="button" class="seg-btn active" data-tgrp="week" data-i18n="trends.group_week">Weeks</button>
+              <button type="button" class="seg-btn" data-tgrp="month" data-i18n="trends.group_month">Months</button>
             </div>
           </div>
         </div>
 
-        <div class="hero-metrics" id="trendDeltaStrip"></div>
+        <div class="kpi-strip kpi-4 hero-metrics" id="trendDeltaStrip"></div>
 
-        <div class="panel">
+        <div class="section-surface">
           <div class="panel-head">
-            <div>
-              <h2 id="trendChartTitle" data-i18n="trends.title_acc">Accuracy Trend</h2>
-            </div>
-            <span class="panel-pill" id="trendPointsBadge">0 periods</span>
+            <h2 id="trendChartTitle" data-i18n="trends.title_acc">Accuracy Trend</h2>
+            <span class="count-meta" id="trendPointsBadge">0 periods</span>
           </div>
           <div id="trendMainChart" class="chart-area tall"></div>
         </div>
 
         <div class="two-col trends-bottom-grid">
-          <div class="panel">
+          <div class="section-surface">
             <div class="panel-head">
-              <div>
-                <h2 data-i18n="trends.skill_progress_title">Skillset Gains & Slumps</h2>
-              </div>
+              <h2 data-i18n="trends.skill_progress_title">Skillset Gains & Slumps</h2>
             </div>
             <div id="trendSkillProgress" class="skill-prog-list"></div>
           </div>
 
-          <div class="panel">
+          <div class="section-surface">
             <div class="panel-head">
-              <div>
-                <h2 data-i18n="trends.focus_title">Focus & Interest Shift</h2>
-              </div>
+              <h2 data-i18n="trends.focus_title">Focus & Interest Shift</h2>
             </div>
             <div id="focusShareBar" class="focus-share-wrap"></div>
             <div id="driftChart" class="chart-area"></div>
@@ -430,25 +439,27 @@
       <!-- TAB 5: SESSIONS -->
       <section id="tab-sessions" class="tab-panel">
         <div class="split-view full-height-split">
-          <div class="panel flex-panel">
+          <div class="section-surface flex-panel">
             <div class="panel-head">
-              <h2 data-i18n="sessions.title">Sessions</h2>
-              <span class="panel-pill" id="sessionsCountNote">0</span>
+              <div class="section-title-group">
+                <h2 data-i18n="sessions.title">Sessions</h2>
+                <span class="count-meta" id="sessionsCountNote">0</span>
+              </div>
             </div>
             <div id="sessionsList" class="scroll-list flex-scroll"></div>
           </div>
 
-          <div class="panel flex-panel">
+          <div class="section-surface flex-panel">
             <div class="panel-head">
               <div>
                 <h2 id="sessionDetailTitle" data-i18n="sessions.select_prompt">Select a session</h2>
                 <div class="panel-sub" id="sessionDetailSub"></div>
               </div>
-              <div class="seg-group" id="sessionMetricGroup">
-                <button class="seg-btn active" data-smetric="acc" data-i18n="sessions.metric_acc">Acc %</button>
-                <button class="seg-btn" data-smetric="nmiss" data-i18n="sessions.metric_misses">Misses</button>
-                <button class="seg-btn" data-smetric="sr" data-i18n="sessions.metric_sr">SR</button>
-                <button class="seg-btn" data-smetric="ur" data-i18n="sessions.metric_ur">UR</button>
+              <div class="seg-group seg-neutral" id="sessionMetricGroup">
+                <button type="button" class="seg-btn active" data-smetric="acc" data-i18n="sessions.metric_acc">Acc %</button>
+                <button type="button" class="seg-btn" data-smetric="nmiss" data-i18n="sessions.metric_misses">Misses</button>
+                <button type="button" class="seg-btn" data-smetric="sr" data-i18n="sessions.metric_sr">SR</button>
+                <button type="button" class="seg-btn" data-smetric="ur" data-i18n="sessions.metric_ur">UR</button>
               </div>
             </div>
             <div id="sessionTimelineChart" class="chart-area short"></div>
@@ -459,31 +470,34 @@
 
       <!-- TAB 6: REPLAYS -->
       <section id="tab-replays" class="tab-panel">
-        <div class="filter-bar">
-          <select id="scoreCollection" class="osu-select">
-            <option value="" data-i18n="common.all_skillsets">All Skillsets</option>
-          </select>
-          <select id="scoreSort" class="osu-select">
-            <option value="date" selected data-i18n="replays.sort_date">Newest</option>
-            <option value="pp" data-i18n="replays.sort_pp">Highest PP</option>
-            <option value="sr" data-i18n="replays.sort_sr">Hardest (SR)</option>
-            <option value="acc" data-i18n="replays.sort_acc">Best Acc</option>
-            <option value="misses" data-i18n="replays.sort_misses">Most Misses</option>
-            <option value="ur_asc" data-i18n="replays.sort_ur_asc">Lowest UR</option>
-          </select>
-          <input type="text" id="scoreSearch" class="osu-input grow" data-i18n-placeholder="replays.search_placeholder" placeholder="Search by map title or artist..."/>
-        </div>
-
-        <div class="split-view replays-split full-height-split replays-tall-split">
-          <div class="panel flex-panel">
+        <div class="split-view replays-split full-height-split">
+          <div class="section-surface flex-panel replays-list-pane">
             <div class="panel-head">
-              <h2 data-i18n="replays.title">Replays</h2>
-              <span class="panel-pill" id="scoresCountNote">0</span>
+              <div class="section-title-group">
+                <h2 data-i18n="replays.title">Replays</h2>
+                <span class="count-meta" id="scoresCountNote">0</span>
+              </div>
+            </div>
+            <div class="filter-bar replays-filter-bar">
+              <input type="text" id="scoreSearch" class="osu-input grow" data-i18n-placeholder="replays.search_placeholder" placeholder="Search by map title or artist..."/>
+              <div class="replays-filter-selects">
+                <select id="scoreCollection" class="osu-select compact-select">
+                  <option value="" data-i18n="common.all_skillsets">All Skillsets</option>
+                </select>
+                <select id="scoreSort" class="osu-select compact-select">
+                  <option value="date" selected data-i18n="replays.sort_date">Newest</option>
+                  <option value="pp" data-i18n="replays.sort_pp">Highest PP</option>
+                  <option value="sr" data-i18n="replays.sort_sr">Hardest (SR)</option>
+                  <option value="acc" data-i18n="replays.sort_acc">Best Acc</option>
+                  <option value="misses" data-i18n="replays.sort_misses">Most Misses</option>
+                  <option value="ur_asc" data-i18n="replays.sort_ur_asc">Lowest UR</option>
+                </select>
+              </div>
             </div>
             <div id="scoresList" class="scroll-list flex-scroll"></div>
           </div>
 
-          <div class="panel inspector-panel flex-panel" id="replayInspector">
+          <div class="section-surface inspector-panel flex-panel" id="replayInspector">
             <div class="empty-msg" data-i18n="replays.select_prompt">Select a replay from the list.</div>
           </div>
         </div>
@@ -501,9 +515,9 @@
         </div>
         <div class="head-actions">
           <span id="plErrBadge" class="pl-err-badge hidden"></span>
-          <button id="plOpenSkinSettings" class="btn-subtle btn-with-ic" data-i18n-title="player.skin_title" title="Skin & Player Settings">Skin</button>
-          <button id="plOpenInGame" class="btn-ghost btn-with-ic" data-i18n-title="common.play_score_title" title="Open this score in osu!lazer">In Game</button>
-          <button id="plCloseBtn" class="btn-icon" data-i18n-aria="common.close" aria-label="Close"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          <button type="button" id="plOpenSkinSettings" class="btn-subtle btn-with-ic" data-i18n-title="player.skin_title" title="Skin & Player Settings">Skin</button>
+          <button type="button" id="plOpenInGame" class="btn-ghost btn-with-ic" data-i18n-title="common.play_score_title" title="Open this score in osu!lazer">In Game</button>
+          <button type="button" id="plCloseBtn" class="btn-icon" data-i18n-aria="common.close" aria-label="Close"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
       </div>
 
@@ -522,28 +536,28 @@
 
       <div class="pl-controls">
         <div class="pl-ctrl-group">
-          <button id="plPlayBtn" class="btn-accent btn-with-ic">Play</button>
-          <button id="plStepBack" class="btn-subtle" data-i18n-title="player.step_back_title" title="Step back 10 ms (←)">−10ms</button>
-          <button id="plStepFwd" class="btn-subtle" data-i18n-title="player.step_fwd_title" title="Step forward 10 ms (→)">+10ms</button>
-          <button id="plReplayMoment" class="btn-subtle btn-with-ic" data-i18n-title="player.replay_title" title="Jump to -1.8s before this miss">Replay</button>
+          <button type="button" id="plPlayBtn" class="btn-accent btn-with-ic">Play</button>
+          <button type="button" id="plStepBack" class="btn-subtle" data-i18n-title="player.step_back_title" title="Step back 10 ms (←)">−10ms</button>
+          <button type="button" id="plStepFwd" class="btn-subtle" data-i18n-title="player.step_fwd_title" title="Step forward 10 ms (→)">+10ms</button>
+          <button type="button" id="plReplayMoment" class="btn-subtle btn-with-ic" data-i18n-title="player.replay_title" title="Jump to -1.8s before this miss">Replay</button>
         </div>
 
         <div class="pl-ctrl-group">
-          <button id="plPrevErr" class="btn-ghost btn-with-ic" data-i18n-title="player.prev_miss_title" title="Previous miss (Ctrl + ←)">Prev Miss</button>
-          <button id="plNextErr" class="btn-ghost btn-with-ic" data-i18n-title="player.next_miss_title" title="Next miss (Ctrl + →)">Next Miss</button>
+          <button type="button" id="plPrevErr" class="btn-ghost btn-with-ic" data-i18n-title="player.prev_miss_title" title="Previous miss (Ctrl + ←)">Prev Miss</button>
+          <button type="button" id="plNextErr" class="btn-ghost btn-with-ic" data-i18n-title="player.next_miss_title" title="Next miss (Ctrl + →)">Next Miss</button>
         </div>
 
         <div class="pl-ctrl-group">
-          <div class="seg-group" id="plSpeedGroup">
-            <button class="seg-btn" data-speed="0.25">0.25×</button>
-            <button class="seg-btn active" data-speed="0.5">0.5×</button>
-            <button class="seg-btn" data-speed="0.75">0.75×</button>
-            <button class="seg-btn" data-speed="1">1×</button>
+          <div class="seg-group seg-neutral" id="plSpeedGroup">
+            <button type="button" class="seg-btn" data-speed="0.25">0.25×</button>
+            <button type="button" class="seg-btn active" data-speed="0.5">0.5×</button>
+            <button type="button" class="seg-btn" data-speed="0.75">0.75×</button>
+            <button type="button" class="seg-btn" data-speed="1">1×</button>
           </div>
-          <button id="plToggleHd" class="btn-ghost pl-toggle btn-with-ic hidden" data-i18n-title="player.hd_title" title="Toggle Hidden visual effect (view as NM)">HD</button>
-          <button id="plToggleFl" class="btn-ghost pl-toggle btn-with-ic hidden" data-i18n-title="player.fl_title" title="Toggle Flashlight dim">FL</button>
-          <button id="plToggleCoach" class="btn-ghost pl-toggle active" data-i18n="player.coach_btn" data-i18n-title="player.coach_title" title="Cursor trail, miss vector, and K1/K2 keys">Coach</button>
-          <button id="plToggleMute" class="btn-ghost pl-toggle btn-with-ic active">Sound</button>
+          <button type="button" id="plToggleHd" class="btn-ghost pl-toggle btn-with-ic hidden" data-i18n-title="player.hd_title" title="Toggle Hidden visual effect (view as NM)">HD</button>
+          <button type="button" id="plToggleFl" class="btn-ghost pl-toggle btn-with-ic hidden" data-i18n-title="player.fl_title" title="Toggle Flashlight dim">FL</button>
+          <button type="button" id="plToggleCoach" class="btn-ghost pl-toggle active" data-i18n="player.coach_btn" data-i18n-title="player.coach_title" title="Cursor trail, miss vector, and K1/K2 keys">Coach</button>
+          <button type="button" id="plToggleMute" class="btn-ghost pl-toggle btn-with-ic active">Sound</button>
         </div>
       </div>
     </div>
@@ -557,24 +571,24 @@
           <h2 id="settingsModalTitle" data-i18n="settings.title">LAZERIQ Settings</h2>
           <div class="modal-sub" data-i18n="settings.subtitle">Language, profile, osu!lazer paths, workout filters, replay player & service</div>
         </div>
-        <button id="closeSettingsBtn" class="btn-icon" data-i18n-aria="common.close" aria-label="Close"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+        <button type="button" id="closeSettingsBtn" class="btn-icon" data-i18n-aria="common.close" aria-label="Close"><svg class="ui-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="modal-tabs" id="settingsTabs">
-        <button class="mtab active" data-stab="profile" data-i18n="settings.tab_profile">General & Profile</button>
-        <button class="mtab" data-stab="paths" data-i18n="settings.tab_paths">Game & Paths</button>
-        <button class="mtab" data-stab="workout" data-i18n="settings.tab_workout">Workouts</button>
-        <button class="mtab" data-stab="player" data-i18n="settings.tab_player">Player & Skin</button>
-        <button class="mtab" data-stab="service" data-i18n="settings.tab_service">Live & Service</button>
+        <button type="button" class="mtab active" data-stab="profile" data-i18n="settings.tab_profile">General & Profile</button>
+        <button type="button" class="mtab" data-stab="paths" data-i18n="settings.tab_paths">Game & Paths</button>
+        <button type="button" class="mtab" data-stab="workout" data-i18n="settings.tab_workout">Workouts</button>
+        <button type="button" class="mtab" data-stab="player" data-i18n="settings.tab_player">Player & Skin</button>
+        <button type="button" class="mtab" data-stab="service" data-i18n="settings.tab_service">Live & Service</button>
       </div>
 
       <div class="modal-body" id="settingsBody"></div>
 
       <div class="modal-foot">
-        <button id="resetSettingsBtn" class="btn-ghost" data-i18n="common.reset">Reset</button>
+        <button type="button" id="resetSettingsBtn" class="btn-ghost" data-i18n="common.reset">Reset</button>
         <div class="head-actions">
-          <button id="cancelSettingsBtn" class="btn-subtle" data-i18n="common.cancel">Cancel</button>
-          <button id="saveSettingsBtn" class="btn-accent" data-i18n="common.save">Save Settings</button>
+          <button type="button" id="cancelSettingsBtn" class="btn-subtle" data-i18n="common.cancel">Cancel</button>
+          <button type="button" id="saveSettingsBtn" class="btn-accent" data-i18n="common.save">Save Settings</button>
         </div>
       </div>
     </div>

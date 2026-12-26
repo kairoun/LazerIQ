@@ -58,14 +58,49 @@ const state = {
 };
 
 const FAM_COLORS = {
-  jumps: "#e866a0",
-  streams: "#5ea9e6",
-  marathon: "#d9ad48",
-  tech: "#9d85d6",
-  alt: "#7ea88c",
-  "reading/cs": "#8a8599",
-  other: "#595566",
+  jumps: "#f0629e",
+  streams: "#5cb8f2",
+  marathon: "#e6b450",
+  tech: "#9f86f5",
+  alt: "#6fd387",
+  "reading/cs": "#8c89a2",
+  other: "#5a576d",
 };
+
+let mascotAssetsCache = null;
+async function ensureMascotAssets() {
+  if (mascotAssetsCache) return mascotAssetsCache;
+  try {
+    const res = await apiGet("/api/mascot/assets");
+    mascotAssetsCache = res?.assets || {};
+  } catch {
+    mascotAssetsCache = {};
+  }
+  return mascotAssetsCache;
+}
+
+function mascotUrl(pose = "welcome") {
+  const fromApi = mascotAssetsCache?.[pose] || mascotAssetsCache?.welcome;
+  return fromApi || `/static/assets/mascot/${pose}.webp`;
+}
+
+function updateOverviewIrisPose(formItems) {
+  const img = document.getElementById("overviewIrisImg");
+  if (!img) return;
+  const items = Array.isArray(formItems) ? formItems : [];
+  let hot = 0;
+  let cold = 0;
+  for (const it of items) {
+    if (it.status === "hot") hot += 1;
+    else if (it.status === "cold" || it.status === "rusty") cold += 1;
+  }
+  const pose = hot >= 2 && hot >= cold ? "excited" : (cold > 0 ? "focus" : "welcome");
+  const nextSrc = mascotUrl(pose);
+  if (img.dataset.pose !== pose) {
+    img.dataset.pose = pose;
+    img.src = nextSrc;
+  }
+}
 
 function tr(key, vars) {
   return window.I18N ? window.I18N.t(key, vars) : key;
@@ -605,13 +640,13 @@ function renderLineChart(container, points, opts) {
   for (let k = 0; k <= 3; k++) {
     const v = vmin + (vmax - vmin) * (k / 3);
     const y = sy(v);
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
-    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#9a95ab" font-size="12">${v.toFixed(opts.dec ?? 1)}${opts.unit || ""}</text>`;
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.055)"/>`;
+    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8b879e" font-size="12.5">${v.toFixed(opts.dec ?? 1)}${opts.unit || ""}</text>`;
   }
 
   if (opts.zeroLine && vmin < 0 && vmax > 0) {
     const y0 = sy(0);
-    svg += `<line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="#deb24c" stroke-dasharray="4,4" stroke-opacity="0.6"/>`;
+    svg += `<line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="#e6b450" stroke-dasharray="4,4" stroke-opacity="0.6"/>`;
   }
 
   const linePts = valid.map((p, i) => `${sx(i).toFixed(1)},${sy(Number(p[opts.key])).toFixed(1)}`).join(" ");
@@ -641,9 +676,9 @@ function renderLineChart(container, points, opts) {
     const x = sx(i), y = sy(Number(p[opts.key]));
     const lbl = p[opts.xKey].length === 10 && p[opts.xKey][4] === "-" ? fmtRuDate(p[opts.xKey]).slice(0, 5) : p[opts.xKey];
     svg += `<circle class="chart-pt-halo" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(dotR + 5).toFixed(1)}" fill="${opts.color}" fill-opacity="0" pointer-events="none"/>`;
-    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="chart-pt" data-idx="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${dotR.toFixed(1)}" fill="${opts.color}" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
     if (i % stepLbl === 0 || i === valid.length - 1) {
-      svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#9a95ab" font-size="12">${esc(lbl)}</text>`;
+      svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8b879e" font-size="12.5">${esc(lbl)}</text>`;
     }
   });
 
@@ -721,7 +756,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   const secMax = useUr
     ? (secVals.length ? Math.ceil(Math.max(...secVals) + 8) : 140)
     : (secVals.length ? Math.max(3, Math.ceil(Math.max(...secVals) + 1)) : 8);
-  const secColor = useUr ? "#5ea9e6" : "#de6e6e";
+  const secColor = useUr ? "#5cb8f2" : "#ef6b73";
 
   const sx = i => padL + (valid.length === 1 ? pw / 2 : (i / (valid.length - 1)) * pw);
   const syAcc = v => padT + ((accMax - v) / Math.max(0.5, accMax - accMin)) * ph;
@@ -745,40 +780,42 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="100%" class="interactive-svg">`;
   if (bestIdx >= 0 && valid.length >= 2) {
     const bx = sx(bestIdx);
-    svg += `<rect x="${(bx - 64).toFixed(1)}" y="${padT}" width="128" height="${ph}" rx="10" fill="rgba(130, 196, 76, 0.09)"/>`;
-    svg += `<text x="${bx.toFixed(1)}" y="${padT + 15}" text-anchor="middle" fill="#9fd86f" font-size="11.5" font-weight="700">${esc(tr("overview.peak_label"))}</text>`;
+    const rawPeak = tr("overview.peak_label");
+    const peakText = rawPeak ? rawPeak.charAt(0).toUpperCase() + rawPeak.slice(1).toLowerCase() : "";
+    svg += `<rect x="${(bx - 64).toFixed(1)}" y="${padT}" width="128" height="${ph}" rx="10" fill="rgba(111, 211, 135, 0.08)"/>`;
+    svg += `<text x="${bx.toFixed(1)}" y="${padT + 16}" text-anchor="middle" fill="#89df9d" font-size="12.5" font-weight="600">${esc(peakText)}</text>`;
   }
 
   for (let k = 0; k <= 3; k++) {
     const y = padT + (k / 3) * ph;
     const va = accMax - (accMax - accMin) * (k / 3);
     const vs = secMax - (secMax - secMin) * (k / 3);
-    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`;
-    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#82c44c" font-size="12">${va.toFixed(1)}%</text>`;
-    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " " + esc(tr("overview.axis_misses"))}</text>`;
+    svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.055)"/>`;
+    svg += `<text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#6fd387" font-size="12.5">${va.toFixed(1)}%</text>`;
+    svg += `<text x="${W - padR + 10}" y="${(y + 4).toFixed(1)}" text-anchor="start" fill="${secColor}" font-size="12.5">${useUr ? vs.toFixed(0) + " UR" : vs.toFixed(1) + " " + esc(tr("overview.axis_misses"))}</text>`;
   }
 
   if (valid.length >= 2) {
     const accPts = valid.map((b, i) => `${sx(i).toFixed(1)},${syAcc(b.avg_acc).toFixed(1)}`).join(" ");
-    svg += `<polyline points="${accPts}" fill="none" stroke="#82c44c" stroke-width="3" stroke-linejoin="round"/>`;
+    svg += `<polyline points="${accPts}" fill="none" stroke="#6fd387" stroke-width="2.8" stroke-linejoin="round"/>`;
     const secPts = valid.map((b, i) => {
       const sv = useUr ? b.avg_ur : b.avg_misses;
       return sv != null ? `${sx(i).toFixed(1)},${sySec(sv).toFixed(1)}` : null;
     }).filter(Boolean).join(" ");
     if (secPts) {
-      svg += `<polyline points="${secPts}" fill="none" stroke="${secColor}" stroke-width="2.6" stroke-dasharray="6,4" stroke-linejoin="round"/>`;
+      svg += `<polyline points="${secPts}" fill="none" stroke="${secColor}" stroke-width="2.4" stroke-dasharray="6,4" stroke-linejoin="round"/>`;
     }
   }
 
   valid.forEach((b, i) => {
     const x = sx(i);
     const sv = useUr ? b.avg_ur : b.avg_misses;
-    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="6.2" fill="#82c44c" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
+    svg += `<circle class="f-pt-acc" data-idx="${i}" cx="${x.toFixed(1)}" cy="${syAcc(b.avg_acc).toFixed(1)}" r="5.6" fill="#6fd387" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
     if (sv != null) {
-      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="6.2" fill="${secColor}" stroke="#272430" stroke-width="2" pointer-events="none"/>`;
+      svg += `<circle class="f-pt-sec" data-idx="${i}" cx="${x.toFixed(1)}" cy="${sySec(sv).toFixed(1)}" r="5.6" fill="${secColor}" stroke="#14141c" stroke-width="2" pointer-events="none"/>`;
     }
-    svg += `<text x="${x.toFixed(1)}" y="${H - 28}" text-anchor="middle" fill="#e5e1f0" font-size="13" font-weight="700">${esc(b.bucket.split(" ")[0])}</text>`;
-    svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#9a95ab" font-size="11.5">${esc(tr("overview.cards_count", { count: b.plays }))}</text>`;
+    svg += `<text x="${x.toFixed(1)}" y="${H - 28}" text-anchor="middle" fill="#e8e5f2" font-size="13" font-weight="600">${esc(b.bucket.split(" ")[0])}</text>`;
+    svg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#8b879e" font-size="12">${esc(tr("overview.cards_count", { count: b.plays }))}</text>`;
   });
 
   // Wide hover columns for effortless tooltip inspection
@@ -794,7 +831,7 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
 
   if (legEl) {
     legEl.innerHTML = `
-      <span><i class="swatch" style="background:#82c44c"></i>${esc(tr("overview.legend_acc"))}</span>
+      <span><i class="swatch" style="background:#6fd387"></i>${esc(tr("overview.legend_acc"))}</span>
       <span><i class="swatch" style="background:${secColor}"></i>${esc(useUr ? tr("overview.legend_ur") : tr("overview.legend_misses"))}</span>
     `;
   }
@@ -812,11 +849,11 @@ function renderFatigueChart(container, curve, mode = "misses", peakWindow = null
       const html = `
         <div class="ct-title">${esc(b.bucket)}</div>
         <div class="ct-row"><span>${esc(tr("overview.tt_plays"))}</span><strong>${b.plays}${esc(sessInline)}</strong></div>
-        <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:#82c44c">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
-        <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong style="color:#de6e6e">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
+        <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:var(--data-green)">${b.avg_acc != null ? b.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
+        <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong style="color:var(--data-red)">${b.avg_misses != null ? b.avg_misses.toFixed(1) : "—"}</strong></div>
         <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong>${b.s_rate != null ? b.s_rate + "%" : "—"}</strong></div>
         <div class="ct-row"><span>${esc(tr("overview.tt_sr"))}</span><strong>${b.avg_sr != null ? b.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
-        <div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:#5ea9e6">${b.avg_ur ?? "—"}</strong></div>
+        <div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:var(--data-blue)">${b.avg_ur ?? "—"}</strong></div>
       `;
       showChartTooltip(html, ev);
     });
@@ -905,18 +942,18 @@ function renderHistogram(hist, meanOffset, widthPx = 640) {
     const x = padL + i * bw + 1.5;
     const y = padT + ph - h;
     const mid = (b.from + b.to) / 2;
-    const col = Math.abs(mid) <= 18 ? "#5ea9e6" : (mid < 0 ? "#e866a0" : "#deb24c");
+    const col = Math.abs(mid) <= 18 ? "#5cb8f2" : (mid < 0 ? "#f0629e" : "#e6b450");
     svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(3, bw - 3).toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${col}" opacity="0.88"><title>${b.from}..${b.to} ${esc(msUnit)}: ${b.count}</title></rect>`;
   });
 
   if (meanOffset !== null && meanOffset !== undefined) {
     const mx = padL + ((Math.max(-60, Math.min(60, meanOffset)) + 60) / 120) * pw;
-    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="#82c44c" stroke-width="2.4"/>`;
+    svg += `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${H - padB}" stroke="#6fd387" stroke-width="2.4"/>`;
   }
 
   for (const t of [-60, -30, 0, 30, 60]) {
     const tx = padL + ((t + 60) / 120) * pw;
-    svg += `<text x="${tx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#9a95ab" font-size="11.5">${t > 0 ? "+" + t : t} ${esc(msUnit)}</text>`;
+    svg += `<text x="${tx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#8b879e" font-size="12">${t > 0 ? "+" + t : t} ${esc(msUnit)}</text>`;
   }
   svg += `</svg>`;
   return svg;
@@ -972,7 +1009,7 @@ function buildFormTooltipHtml(f, statusTagHtml) {
     <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong><span>${misses != null ? misses : "—"}</span>${dMiss}</strong></div>
     <div class="ct-row"><span>${esc(tr("overview.tt_sr"))}</span><strong><span class="inline-sr">${sr != null ? sr.toFixed(2) + uiIcon("star", 12) : "—"}</span>${dSr}</strong></div>
     <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong>${sRate != null ? Math.round(sRate) + "%" : "—"}</strong></div>
-    ${ur != null ? `<div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:#5ea9e6">${ur} UR</strong></div>` : ""}
+    ${ur != null ? `<div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:var(--data-blue)">${ur} UR</strong></div>` : ""}
     <div class="ct-row"><span>${esc(tr("overview.tt_period_plays"))}</span><strong>${f.recent.plays}</strong></div>
     <div class="ct-row"><span>${esc(tr("overview.tt_total_plays"))}</span><strong>${f.total_plays ?? f.recent.plays}</strong></div>
     <div class="ct-row"><span>${esc(tr("overview.tt_last_played"))}</span><strong>${esc(idleTxt)}</strong></div>
@@ -1040,7 +1077,7 @@ function renderFormCards() {
   grid.innerHTML = visibleItems.map((f, idx) => {
     const acc = f.recent.acc ?? f.baseline.acc;
     const misses = f.recent.misses ?? f.baseline.misses;
-    const barColor = f.status === "hot" ? "#82c44c" : (f.status === "cold" ? "#de6e6e" : (f.status === "rusty" ? "#deb24c" : "#5ea9e6"));
+    const barColor = f.status === "hot" ? "#6fd387" : (f.status === "cold" ? "#ef6b73" : (f.status === "rusty" ? "#e6b450" : "#5cb8f2"));
     const barW = acc ? Math.max(15, Math.min(100, (acc - 90) * 10)) : 20;
 
     return `
@@ -1108,10 +1145,10 @@ async function loadOverview() {
 
   const win = data.window || {};
   const rangeLabel = win.start && win.end && win.start !== "1970-01-01"
-    ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
+    ? `${fmtRuDate(win.start)} – ${fmtRuDate(win.end)}`
     : tr("common.all_time");
   document.getElementById("activeWindowText").innerHTML =
-    `<span class="win-chip">${esc(rangeLabel)}</span> <span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
+    `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-sep">·</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
   document.getElementById("formHeading").textContent = tr("overview.form_heading_window", { label: win.form_label || tr("be.analytics.form_21d") });
 
   state.lastFatigueCurve = data.fatigue_curve || [];
@@ -1137,6 +1174,7 @@ async function loadOverview() {
 
   state.lastFormItems = data.form || [];
   renderFormCards();
+  updateOverviewIrisPose(state.lastFormItems);
 }
 
 async function loadTrends() {
@@ -1192,13 +1230,13 @@ async function loadTrends() {
 
   // 2. Main Interactive Trend Chart (with moving average + full-column tooltip)
   const mCfg = {
-    avg_acc: { title: tr("trends.title_acc"), color: "#82c44c", unit: "%", dec: 2, minZero: false },
-    avg_sr: { title: tr("trends.title_sr"), color: "#e866a0", unit: " SR", dec: 2, minZero: false },
-    avg_misses: { title: tr("trends.title_misses"), color: "#de6e6e", unit: "", dec: 1, minZero: true },
-    s_rate: { title: tr("trends.title_srate"), color: "#deb24c", unit: "%", dec: 1, minZero: true },
-    avg_ur: { title: tr("trends.title_ur"), color: "#5ea9e6", unit: "", dec: 1, minZero: false },
-    plays: { title: tr("trends.title_plays"), color: "#9d85d6", unit: "", dec: 0, minZero: true },
-  }[metric] || { title: tr("trends.title_acc"), color: "#82c44c", unit: "%", dec: 2 };
+    avg_acc: { title: tr("trends.title_acc"), color: "#6fd387", unit: "%", dec: 2, minZero: false },
+    avg_sr: { title: tr("trends.title_sr"), color: "#f0629e", unit: " SR", dec: 2, minZero: false },
+    avg_misses: { title: tr("trends.title_misses"), color: "#ef6b73", unit: "", dec: 1, minZero: true },
+    s_rate: { title: tr("trends.title_srate"), color: "#e6b450", unit: "%", dec: 1, minZero: true },
+    avg_ur: { title: tr("trends.title_ur"), color: "#5cb8f2", unit: "", dec: 1, minZero: false },
+    plays: { title: tr("trends.title_plays"), color: "#9f86f5", unit: "", dec: 0, minZero: true },
+  }[metric] || { title: tr("trends.title_acc"), color: "#6fd387", unit: "%", dec: 2 };
 
   document.getElementById("trendChartTitle").textContent = `${mCfg.title}${col ? " — " + cleanColName(col) : ""}`;
   document.getElementById("trendPointsBadge").textContent = tr("trends.periods_plays", {
@@ -1217,11 +1255,11 @@ async function loadTrends() {
     pointRadius: 6.0,
     tooltipHtml: p => `
       <div class="ct-title">${esc(p.period)} (${esc(tr("overview.cards_count", { count: p.plays }))})</div>
-      <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:#82c44c">${p.avg_acc != null ? p.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
-      <div class="ct-row"><span>${esc(tr("trends.metric_sr"))}</span><strong style="color:#e866a0">${p.avg_sr != null ? p.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
-      <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong style="color:#de6e6e">${p.avg_misses != null ? p.avg_misses.toFixed(1) : "—"}</strong></div>
-      <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong style="color:#deb24c">${p.s_rate != null ? p.s_rate + "%" : "—"}</strong></div>
-      <div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:#5ea9e6">${p.avg_ur ?? "—"}</strong></div>
+      <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:var(--data-green)">${p.avg_acc != null ? p.avg_acc.toFixed(2) + "%" : "—"}</strong></div>
+      <div class="ct-row"><span>${esc(tr("trends.metric_sr"))}</span><strong style="color:var(--accent)">${p.avg_sr != null ? p.avg_sr.toFixed(2) + " " + uiIcon("star", 11) : "—"}</strong></div>
+      <div class="ct-row"><span>${esc(tr("overview.tt_misses"))}</span><strong style="color:var(--data-red)">${p.avg_misses != null ? p.avg_misses.toFixed(1) : "—"}</strong></div>
+      <div class="ct-row"><span>${esc(tr("overview.tt_srates"))}</span><strong style="color:var(--data-amber)">${p.s_rate != null ? p.s_rate + "%" : "—"}</strong></div>
+      <div class="ct-row"><span>${esc(tr("overview.tt_ur"))}</span><strong style="color:var(--data-blue)">${p.avg_ur ?? "—"}</strong></div>
     `,
   });
 
@@ -1237,7 +1275,7 @@ async function loadTrends() {
       const md = item.misses_delta;
       const cls = ad >= 0.35 ? "d-pos" : (ad <= -0.35 ? "d-neg" : "d-neu");
       const barPct = Math.min(100, Math.abs(ad) * 28);
-      const barCol = ad >= 0 ? "#82c44c" : "#de6e6e";
+      const barCol = ad >= 0 ? "#6fd387" : "#ef6b73";
       const isSelected = col === item.collection;
       const missPrefix = md != null ? tr("trends.sp_misses", { delta: `${md > 0 ? "+" : ""}${md}` }) : "";
       return `
@@ -1339,11 +1377,11 @@ function renderSessionChart() {
   const metric = state.sessionMetric || "acc";
   const mShort = tr("common.min_short");
   const cfg = {
-    acc: { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false },
-    ur: { key: "ur", color: "#5ea9e6", unit: " UR", dec: 1, minZero: false },
-    sr: { key: "sr", color: "#e866a0", unit: " SR", dec: 2, minZero: false },
-    nmiss: { key: "nmiss", color: "#de6e6e", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
-  }[metric] || { key: "acc", color: "#82c44c", unit: "%", dec: 1, minZero: false };
+    acc: { key: "acc", color: "#6fd387", unit: "%", dec: 1, minZero: false },
+    ur: { key: "ur", color: "#5cb8f2", unit: " UR", dec: 1, minZero: false },
+    sr: { key: "sr", color: "#f0629e", unit: " SR", dec: 2, minZero: false },
+    nmiss: { key: "nmiss", color: "#ef6b73", unit: " " + tr("overview.axis_misses"), dec: 0, minZero: true },
+  }[metric] || { key: "acc", color: "#6fd387", unit: "%", dec: 1, minZero: false };
 
   const pts = plays.map(p => ({
     label: p.minute_offset + mShort,
@@ -1368,10 +1406,10 @@ function renderSessionChart() {
       return `
         <div class="ct-title">${esc(p.title || "?")}</div>
         <div class="ct-sub">${metaRowHtml([`[${esc(p.diff_name || "")}]`, mb, pt.label])}</div>
-        <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:#82c44c">${(p.acc || 0).toFixed(2)}%</strong></div>
-        <div class="ct-row"><span>${esc(tr("sessions.play_misses"))}</span><strong style="color:${p.nmiss ? "#de6e6e" : "#82c44c"}">${p.nmiss ?? 0}</strong></div>
-        <div class="ct-row"><span>${esc(tr("trends.metric_sr"))}</span><strong style="color:#e866a0">${(p.star_rating || 0).toFixed(2)} ${uiIcon("star", 11)}</strong></div>
-        <div class="ct-row"><span>UR</span><strong style="color:#5ea9e6">${p.ur ?? "—"}</strong></div>
+        <div class="ct-row"><span>${esc(tr("overview.tt_acc"))}</span><strong style="color:var(--data-green)">${(p.acc || 0).toFixed(2)}%</strong></div>
+        <div class="ct-row"><span>${esc(tr("sessions.play_misses"))}</span><strong style="color:${p.nmiss ? "var(--data-red)" : "var(--data-green)"}">${p.nmiss ?? 0}</strong></div>
+        <div class="ct-row"><span>${esc(tr("trends.metric_sr"))}</span><strong style="color:var(--accent)">${(p.star_rating || 0).toFixed(2)} ${uiIcon("star", 11)}</strong></div>
+        <div class="ct-row"><span>UR</span><strong style="color:var(--data-blue)">${p.ur ?? "—"}</strong></div>
         <div class="ct-hint">${esc(tr("sessions.click_replay"))}</div>
       `;
     },
@@ -1542,7 +1580,7 @@ async function selectReplay(scoreId) {
 
   if (!a) {
     html += `
-      <div class="insp-metrics">${scoreBoxesHtml}</div>
+      <div class="kpi-strip insp-metrics">${scoreBoxesHtml}</div>
       <div class="empty-msg">${esc(tr("replays.not_analyzed"))}</div></div>`;
     box.innerHTML = html;
   } else {
@@ -1552,7 +1590,7 @@ async function selectReplay(scoreId) {
     const urSplitVal = `${a.ur_jumps ?? "—"} / ${a.ur_streams ?? "—"}`;
 
     html += `
-      <div class="insp-metrics">
+      <div class="kpi-strip kpi-6 insp-metrics">
         ${scoreBoxesHtml}
         <div class="insp-box"><div class="v" style="color:var(--accent)">${esc(urSplitVal)}</div><div class="l">${esc(tr("replays.kpi_ur_split"))}</div></div>
         <div class="insp-box"><div class="v">${esc(offStr)}</div><div class="l">${esc(tr("replays.kpi_timing"))}</div></div>
@@ -1571,7 +1609,7 @@ async function selectReplay(scoreId) {
               <button class="ts-btn btn-with-ic" data-play-ms="${ev.time_ms}" data-ts="${esc(ev.timestamp)}" title="${esc(tr("replays.error_watch_title"))}">${uiIcon("play", 11)}<span>${esc(ev.timestamp)}</span></button>
               <button class="ts-copy-btn" data-copy-ts="${esc(ev.timestamp)}" title="${esc(tr("replays.copy_ts"))}">${uiIcon("copy", 13)}</button>
             </span>
-            <span class="tag-chip" style="text-align:center">${esc(ev.pattern)}</span>
+            <span class="err-pattern">${esc(ev.pattern)}</span>
             <span>${esc(subtypeShort(ev.subtype))}</span>
             <span style="text-align:right;color:${ev.offset_ms < 0 ? "var(--accent)" : "var(--data-amber)"}">${ev.offset_ms != null ? (ev.offset_ms > 0 ? "+" : "") + ev.offset_ms + " " + esc(msUnit) : "—"}</span>
           </div>
@@ -1619,29 +1657,23 @@ let lastLiveSessionSig = "";
 let lastNavDotState = "";
 
 function renderSetupSvg(mode, percent) {
+  if (mode !== "downloading") {
+    const pose = mode === "waiting" ? "focus" : (mode === "done" ? "excited" : "welcome");
+    return `
+      <div class="setup-visual">
+        <img src="${esc(mascotUrl(pose))}" alt="Iris" class="setup-iris-img" decoding="async"/>
+      </div>
+    `;
+  }
   const r = 56, circ = 2 * Math.PI * r;
   const pct = Math.max(0, Math.min(100, percent || 0));
   const dash = (pct / 100) * circ;
-  const isDl = mode === "downloading";
-  const isWaiting = mode === "waiting";
-  const isDone = mode === "done";
-  const ringColor = isDone ? "#82c44c" : "#e866a0";
-
-  let centerGlyph = `<path d="M80 56 V92 M66 80 L80 94 L94 80 M62 104 H98" stroke="#f2f0f7" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`;
-  if (isDone) {
-    centerGlyph = `<path d="M62 82 L75 95 L100 66" stroke="#82c44c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
-  } else if (isDl) {
-    centerGlyph = `<text x="80" y="88" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">${Math.round(pct)}%</text>`;
-  } else if (isWaiting) {
-    centerGlyph = `<polygon points="71 62 102 80 71 98 71 62" fill="none" stroke="#e866a0" stroke-width="4" stroke-linejoin="round"/>`;
-  }
-
   return `
     <div class="setup-visual">
-      <svg viewBox="0 0 160 160" width="138" height="138" fill="none" aria-hidden="true">
-        <circle cx="80" cy="80" r="${r}" stroke="rgba(255,255,255,0.08)" stroke-width="7"/>
-        ${pct > 0 ? `<circle cx="80" cy="80" r="${r}" stroke="${ringColor}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" transform="rotate(-90 80 80)"/>` : ""}
-        ${centerGlyph}
+      <svg viewBox="0 0 160 160" width="136" height="136" fill="none" aria-hidden="true">
+        <circle cx="80" cy="80" r="${r}" stroke="rgba(255,255,255,0.08)" stroke-width="6"/>
+        ${pct > 0 ? `<circle cx="80" cy="80" r="${r}" stroke="#f0629e" stroke-width="6" stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${(circ - dash).toFixed(1)}" transform="rotate(-90 80 80)"/>` : ""}
+        <text x="80" y="88" text-anchor="middle" fill="#fff" font-size="24" font-weight="800">${Math.round(pct)}%</text>
       </svg>
     </div>
   `;
@@ -1859,10 +1891,11 @@ function renderLiveSnapshot(snap) {
   const bm = snap.beatmap || {};
   const pl = snap.play || {};
   const hasMap = !!(snap.tosu_connected && bm.title);
+  const showIdleCompanion = !!(snap.tosu_connected && !hasMap);
   const heArr = pl.recent_hit_errors || [];
   const mapSig = hasMap
     ? `${window.I18N?.lang() || "en"}|${snap.game_state}|${bm.md5}|${bm.title}|${bm.diff_name}|${bm.star_rating}|${Math.round(bm.bpm || 0)}|${(bm.progress_pct || 0).toFixed(1)}|${pl.mods || "NM"}|${(pl.acc ?? 0).toFixed(2)}|${pl.ur ?? ""}|${pl.combo ?? 0}|${pl.max_combo ?? 0}|${pl.misses ?? 0}|${Math.round(pl.pp ?? 0)}|${Math.round(pl.pp_fc ?? 0)}|${heArr.length}:${heArr.slice(-4).join(",")}`
-    : "hidden";
+    : (showIdleCompanion ? `idle|${window.I18N?.lang() || "en"}` : "hidden");
 
   if (mapSig !== lastLiveMapSig) {
     lastLiveMapSig = mapSig;
@@ -1870,15 +1903,15 @@ function renderLiveSnapshot(snap) {
       mapPanel.classList.remove("hidden");
       const isPlaying = snap.game_state === "playing";
       const stateLabels = {
-        playing: tr("live.state_playing").toUpperCase(),
-        replay: tr("live.state_replay").toUpperCase(),
-        song_select: tr("live.state_song_select").toUpperCase(),
-        results: tr("live.state_results").toUpperCase(),
-        menu: tr("live.state_menu").toUpperCase(),
+        playing: tr("live.state_playing"),
+        replay: tr("live.state_replay"),
+        song_select: tr("live.state_song_select"),
+        results: tr("live.state_results"),
+        menu: tr("live.state_menu"),
       };
       const heTicks = heArr.map(e => {
         const pct = Math.max(2, Math.min(98, 50 + (e / 65) * 48));
-        const col = Math.abs(e) <= 18 ? "#5ea9e6" : (e < 0 ? "#e866a0" : "#deb24c");
+        const col = Math.abs(e) <= 18 ? "#5cb8f2" : (e < 0 ? "#f0629e" : "#e6b450");
         return `<div class="live-he-tick" style="left:${pct.toFixed(1)}%;background:${col}"></div>`;
       }).join("");
 
@@ -1912,6 +1945,19 @@ function renderLiveSnapshot(snap) {
           </div>
 
           <div class="song-prog-track"><div class="song-prog-fill" style="width:${(bm.progress_pct || 0).toFixed(1)}%"></div></div>
+        </div>
+      `;
+    } else if (showIdleCompanion) {
+      mapPanel.classList.remove("hidden");
+      mapPanel.innerHTML = `
+        <div class="live-idle-card">
+          <div class="live-idle-art">
+            <img src="${esc(mascotUrl("focus"))}" alt="Iris" class="live-idle-iris" decoding="async"/>
+          </div>
+          <div class="live-idle-copy">
+            <div class="live-idle-title">${esc(tr("live.hero_waiting_title"))}</div>
+            <div class="live-idle-sub">${esc(tr("live.setup_waiting_desc"))}</div>
+          </div>
         </div>
       `;
     } else {
@@ -2160,11 +2206,13 @@ function renderGoalChips() {
   const isPreset = state.coachGoals.some(g => g.id === cur);
   const avail = state.coachSkillsets || [];
   box.innerHTML = `
-    ${state.coachGoals.map(g => `
-      <button class="goal-chip ${cur === g.id ? "active" : ""}" data-goal="${esc(g.id)}" title="${esc(g.desc)}">
-        ${esc(g.label)}
-      </button>
-    `).join("")}
+    <div class="goal-seg-rail">
+      ${state.coachGoals.map(g => `
+        <button type="button" class="goal-chip ${cur === g.id ? "active" : ""}" data-goal="${esc(g.id)}" title="${esc(g.desc)}">
+          ${esc(g.label)}
+        </button>
+      `).join("")}
+    </div>
     ${avail.length ? `
       <select id="coachSkillsetSelect" class="osu-select farm-skillset-select ${!isPreset ? "active" : ""}" title="${esc(tr("farm.exact_skillset_title"))}">
         <option value="">${esc(tr("farm.exact_skillset"))}</option>
@@ -2225,11 +2273,11 @@ async function loadCoachWeekly() {
   const grid = document.getElementById("coachPrioritiesGrid");
   grid.innerHTML = (data.priorities || []).map((p, i) => `
     <div class="prio-card" data-goal="${esc(p.goal || "auto")}" title="${esc(tr("coach.apply_priority_title"))}">
-      <div>
-        <div class="prio-num">${i + 1}</div>
+      <div class="prio-head-row">
+        <span class="prio-num">${i + 1}.</span>
         <div class="prio-title">${esc(p.title)}</div>
-        <div class="prio-text" style="margin-top:8px">${esc(p.text)}</div>
       </div>
+      <div class="prio-text">${esc(p.text)}</div>
       <div class="prio-cta btn-with-ic">${uiIcon("arrowRight", 13)}<span>${esc(tr("coach.priority_cta"))}</span></div>
     </div>
   `).join("");
@@ -2528,9 +2576,9 @@ function renderCoachWorkout(w) {
       <div class="wp-head">
         <span class="wp-title">${esc(ph.title)}</span>
         <div class="wp-head-right">
-          <span class="panel-pill inline-sr">${esc(srTxt)}${uiIcon("star", 11)}</span>
-          <span class="panel-pill">${esc(tr("coach.phase_closed", { done: phDone, total: phTot }))}</span>
-          <button class="btn-ghost btn-expand-phase btn-with-ic" data-expand-phase="${esc(ph.id)}" title="${esc(tr("coach.expand_phase_title"))}">${uiIcon("plus", 13)}<span>${esc(tr("common.more"))}</span></button>
+          <span class="wp-meta-txt inline-sr">${esc(srTxt)}${uiIcon("star", 11)}</span>
+          <span class="wp-meta-txt">${esc(tr("coach.phase_closed", { done: phDone, total: phTot }))}</span>
+          <button type="button" class="btn-ghost btn-expand-phase btn-with-ic" data-expand-phase="${esc(ph.id)}" title="${esc(tr("coach.expand_phase_title"))}">${uiIcon("plus", 13)}<span>${esc(tr("common.more"))}</span></button>
         </div>
       </div>
       <div class="wp-cards">
@@ -2863,7 +2911,7 @@ function renderFarm(data) {
   const hotHtml = (form.hot_collections || []).length
     ? form.hot_collections.map(c => {
       const lbl = c.collection ? cleanColName(c.collection) : (c.label || "");
-      return `<button type="button" class="tag-chip farm-hot-tag ${state.farmSkillset === c.collection ? "active" : ""}" data-farm-hot-col="${esc(c.collection)}" title="${esc(tr("farm.hot_chip_title", { label: lbl, acc: c.avg_acc, misses: c.avg_miss }))}">${esc(lbl)}</button>`;
+      return `<button type="button" class="farm-hot-tag ${state.farmSkillset === c.collection ? "active" : ""}" data-farm-hot-col="${esc(c.collection)}" title="${esc(tr("farm.hot_chip_title", { label: lbl, acc: c.avg_acc, misses: c.avg_miss }))}">${esc(lbl)}</button>`;
     }).join("")
     : `<span class="muted">${esc(tr("farm.hot_empty"))}</span>`;
 
@@ -2904,15 +2952,15 @@ function renderFarm(data) {
   secEl.innerHTML = (data.sections || []).map(sec => {
     const maps = sec.maps || [];
     return `
-    <div class="panel workout-phase farm-section-panel">
+    <div class="workout-phase farm-section-panel">
       <div class="wp-head">
         <div>
           <span class="wp-title">${esc(sec.title)}</span>
           <div class="panel-sub">${esc(sec.subtitle || "")}</div>
         </div>
         <div class="wp-head-right">
-          <span class="panel-pill">${esc(tr("farm.maps_count", { count: maps.length }))}</span>
-          <button class="btn-ghost btn-expand-phase btn-with-ic" data-farm-expand="${esc(sec.id)}" title="${esc(tr("farm.expand_sec_title"))}">${uiIcon("plus", 13)}<span>${esc(tr("common.more"))}</span></button>
+          <span class="wp-meta-txt">${esc(tr("farm.maps_count", { count: maps.length }))}</span>
+          <button type="button" class="btn-ghost btn-expand-phase btn-with-ic" data-farm-expand="${esc(sec.id)}" title="${esc(tr("farm.expand_sec_title"))}">${uiIcon("plus", 13)}<span>${esc(tr("common.more"))}</span></button>
         </div>
       </div>
       <div class="wp-cards">
@@ -2999,9 +3047,9 @@ function renderFarm(data) {
         <div class="ct-title">${esc(tr("farm.tt_pp_title"))}</div>
         ${p95 ? `<div class="ct-row"><span>95% FC</span><strong>${p95} pp</strong></div>` : ""}
         ${p98 ? `<div class="ct-row"><span>98% FC</span><strong>${p98} pp</strong></div>` : ""}
-        ${p99 ? `<div class="ct-row"><span>99% FC</span><strong style="color:#82c44c">${p99} pp</strong></div>` : ""}
-        ${p100 ? `<div class="ct-row"><span>100% SS</span><strong style="color:#ff84b7">${p100} pp</strong></div>` : ""}
-        ${gain >= 0.1 ? `<div class="ct-row"><span>${esc(tr("farm.tt_gain"))}</span><strong style="color:#82c44c">+${gain.toFixed(1)} pp</strong></div>` : ""}
+        ${p99 ? `<div class="ct-row"><span>99% FC</span><strong style="color:var(--data-green)">${p99} pp</strong></div>` : ""}
+        ${p100 ? `<div class="ct-row"><span>100% SS</span><strong style="color:var(--accent)">${p100} pp</strong></div>` : ""}
+        ${gain >= 0.1 ? `<div class="ct-row"><span>${esc(tr("farm.tt_gain"))}</span><strong style="color:var(--data-green)">+${gain.toFixed(1)} pp</strong></div>` : ""}
       `;
       showChartTooltip(html, ev);
     });
@@ -4608,7 +4656,13 @@ const ANALYTICS_TABS = new Set(["trends", "sessions", "replays"]);
 
 function syncPeriodBarVisibility() {
   const showStrip = PERIOD_TABS.has(state.tab);
+  const showSub = TRAINING_TABS.has(state.tab) || ANALYTICS_TABS.has(state.tab);
   document.getElementById("profileStrip")?.classList.toggle("hidden", !showStrip);
+  const bar = document.getElementById("workspaceBar");
+  if (bar) {
+    bar.classList.toggle("hidden", !showStrip && !showSub);
+    bar.classList.toggle("has-subnav", showSub);
+  }
   if (!showStrip) {
     document.getElementById("customDateBar")?.classList.add("hidden");
   }
@@ -4620,11 +4674,11 @@ async function refreshPeriodHeaderChips() {
     const win = data.window || {};
     const loc = localeTag();
     const rangeLabel = win.start && win.end && win.start !== "1970-01-01"
-      ? `${fmtRuDate(win.start)} — ${fmtRuDate(win.end)}`
+      ? `${fmtRuDate(win.start)} – ${fmtRuDate(win.end)}`
       : tr("common.all_time");
     const el = document.getElementById("activeWindowText");
     if (el) {
-      el.innerHTML = `<span class="win-chip">${esc(rangeLabel)}</span> <span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
+      el.innerHTML = `<span class="win-chip">${esc(rangeLabel)}</span><span class="win-sep">·</span><span class="win-chip">${esc(tr("period.plays_chip", { count: (data.range_scores || 0).toLocaleString(loc) }))}</span>`;
     }
   } catch {}
 }
@@ -4751,7 +4805,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const pill = document.getElementById("coachSummaryPill");
     if (body) body.classList.toggle("hidden", collapsed);
     if (pill) {
-      pill.innerHTML = `${uiIcon(collapsed ? "arrowDown" : "arrowUp", 13)}<span>${esc(collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse"))}</span>`;
+      pill.innerHTML = `<span>${esc(collapsed ? tr("coach.summary_expand") : tr("coach.summary_collapse"))}</span>${uiIcon(collapsed ? "chevronDown" : "chevronUp", 14)}`;
     }
   };
   let coachSummaryCollapsed = false;
@@ -5042,6 +5096,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     getActiveTab: () => state.tab,
   };
 
+  ensureMascotAssets().then(() => updateOverviewIrisPose(state.lastFormItems));
   const qs = new URLSearchParams(window.location.search);
   const initTab = qs.get("tab");
   if (initTab && ["overview", "live", "coach", "farm", "similar", "trends", "sessions", "replays"].includes(initTab)) {
