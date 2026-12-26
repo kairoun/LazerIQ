@@ -797,3 +797,545 @@ async fn test_session_segmentation_dotnet_timestamps_and_gameplay_duration() {
     // Gap between 18:50 and 22:00 is 190 min > 180 min -> still 2 sessions, rebuilt_sessions == 2
     assert_eq!(put_res["rebuilt_sessions"], json!(2));
 }
+
+#[test]
+fn test_tagger_v7_confidence_ranking_timing_sliders_and_rhythm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files_dir = tmp.path().join("files");
+
+    let write_osu = |h: &str, body: &str| {
+        let p = files_dir.join(&h[..1]).join(&h[..2]).join(h);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+    };
+
+    // 1. Confidence-ranked stream tags (no alphabetical BTreeSet truncation):
+    // 240 BPM long deathstreams (10 x 24 notes) with 14 cutstream hits must prioritize speed + stamina
+    // over alphabetically earlier *streams/cutstreams and *streams/flow aim.
+    {
+        let h = "d00100112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,250,4,1,0,100,1,0".to_string(), // 240 BPM (1/4 = 62.5 ms)
+            "[HitObjects]".to_string(),
+        ];
+        let mut t = 1000.0_f64;
+        for s in 0..10 {
+            for i in 0..24 {
+                let (x, y) = if i == 10 || (s < 4 && i == 18) {
+                    // 14 total cutstream jumps inside streams
+                    (430, 320)
+                } else {
+                    let ang = (i as f64) * 0.25 + (s as f64) * 0.4;
+                    (
+                        (200.0 + 48.0 * ang.cos()).round() as i32,
+                        (180.0 + 48.0 * ang.sin()).round() as i32,
+                    )
+                };
+                lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+                t += 62.5;
+            }
+            t += 450.0;
+        }
+        write_osu(h, &lines.join("\n"));
+
+        let tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "deathstream_240".to_string(),
+                bm_hash: h.to_string(),
+                sr: 7.4,
+                bpm: 240.0,
+                ar: 9.6,
+                cs: 4.0,
+                length_ms: 150_000.0,
+                total_objects: 240,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            tags.contains(&"*streams/speed".to_string())
+                && tags.contains(&"*streams/stamina".to_string()),
+            "240 BPM deathstream should rank speed + stamina over alphabetical cutstreams/flow: {tags:?}"
+        );
+    }
+
+    // 2. Timing-aware 220 BPM 1/2 jumps (dt = 136.4 ms < 145 ms) must stay in Jumps, not Streams/Alt.
+    {
+        let h = "d00200112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,272.727,4,1,0,100,1,0".to_string(), // 220 BPM (1/2 = 136.36 ms)
+            "[HitObjects]".to_string(),
+        ];
+        let mut t = 1000.0_f64;
+        let pts = [(90, 80), (410, 300), (100, 290), (400, 90)];
+        for i in 0..160 {
+            let (x, y) = pts[i % pts.len()];
+            lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+            t += 136.36;
+        }
+        write_osu(h, &lines.join("\n"));
+
+        let tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "jumps_220bpm".to_string(),
+                bm_hash: h.to_string(),
+                sr: 6.7,
+                bpm: 220.0,
+                ar: 9.5,
+                cs: 4.0,
+                length_ms: 95_000.0,
+                total_objects: 160,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            tags.iter().any(|t| t.starts_with("*jumps/")),
+            "220 BPM 1/2 jumps must be tagged as jumps, got {tags:?}"
+        );
+        assert!(
+            !tags.iter().any(|t| t.starts_with("*streams/")),
+            "220 BPM 1/2 jumps must not be tagged as streams: {tags:?}"
+        );
+    }
+
+    // 3. Curved/repeat/SV sliders trigger *tech/slider tech; plain straight sliders do not.
+    {
+        let h_tech = "d00300112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[Difficulty]".to_string(),
+            "SliderMultiplier:1.8".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,333.333,4,1,0,100,1,0".to_string(), // 180 BPM
+        ];
+        // Frequent green SV changes
+        for k in 0..16 {
+            let sv_val = if k % 2 == 0 { -50.0 } else { -140.0 };
+            lines.push(format!("{},{},4,1,0,100,0,0", 1000 + k * 2000, sv_val));
+        }
+        lines.push("[HitObjects]".to_string());
+        let mut t = 1000.0_f64;
+        for i in 0..140 {
+            if i % 2 == 0 {
+                // Curved Bezier slider with red anchor kink + 2 repeats
+                lines.push(format!(
+                    "160,140,{},2,0,B|260:110|260:110|210:250|130:220,2,210",
+                    t.round() as i64
+                ));
+                t += 500.0;
+            } else {
+                lines.push(format!("210,190,{},1,0,0:0:0:0:", t.round() as i64));
+                t += 250.0;
+            }
+        }
+        write_osu(h_tech, &lines.join("\n"));
+
+        let tech_tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "slidertech_real".to_string(),
+                bm_hash: h_tech.to_string(),
+                sr: 6.1,
+                bpm: 180.0,
+                ar: 9.3,
+                cs: 4.0,
+                length_ms: 120_000.0,
+                total_objects: 140,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            tech_tags.contains(&"*tech/slider tech".to_string()),
+            "curved/SV/repeat slider map must get *tech/slider tech, got {tech_tags:?}"
+        );
+
+        // Plain straight 2-point sliders (no curves, no repeats, no SV changes)
+        let h_plain = "d00400112233445566778899aabbccdd";
+        let mut plines = vec![
+            "osu file format v14".to_string(),
+            "[Difficulty]".to_string(),
+            "SliderMultiplier:1.4".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,333.333,4,1,0,100,1,0".to_string(),
+            "[HitObjects]".to_string(),
+        ];
+        let mut tp = 1000.0_f64;
+        for i in 0..140 {
+            if i % 2 == 0 {
+                plines.push(format!(
+                    "140,180,{},2,0,L|220:180,1,80",
+                    tp.round() as i64
+                ));
+            } else {
+                plines.push(format!("240,180,{},1,0,0:0:0:0:", tp.round() as i64));
+            }
+            tp += 333.33;
+        }
+        write_osu(h_plain, &plines.join("\n"));
+
+        let plain_tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "plain_sliders".to_string(),
+                bm_hash: h_plain.to_string(),
+                sr: 5.0,
+                bpm: 180.0,
+                ar: 9.2,
+                cs: 4.0,
+                length_ms: 110_000.0,
+                total_objects: 140,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            !plain_tags.contains(&"*tech/slider tech".to_string()),
+            "plain straight low-SV sliders must NOT get *tech/slider tech, got {plain_tags:?}"
+        );
+    }
+
+    // 4. Finger control map with mixed rhythms (1/4 bursts, 1/3 triplets, 3/4 syncopation, 1/2 gaps).
+    {
+        let h = "d00500112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,352.941,4,1,0,100,1,0".to_string(), // 170 BPM (1/4 = 88.2 ms, 1/3 = 117.6 ms, 1/2 = 176.5 ms, 3/4 = 264.7 ms)
+            "[HitObjects]".to_string(),
+        ];
+        let mut t = 1000.0_f64;
+        for block in 0..24 {
+            let bx = 180 + (block % 4) * 35;
+            // 5-note 1/4 burst
+            for k in 0..5 {
+                lines.push(format!("{},{},{},1,0,0:0:0:0:", bx + k * 14, 180, t.round() as i64));
+                t += 88.235;
+            }
+            // 3/4 syncopated jump + 1/3 triplet + 1/2 circle + 1/1 gap
+            t += 264.706;
+            for k in 0..3 {
+                lines.push(format!("{},{},{},1,0,0:0:0:0:", bx + k * 16, 220, t.round() as i64));
+                t += 117.647;
+            }
+            t += 176.47;
+            lines.push(format!("{},{},{},1,0,0:0:0:0:", bx + 20, 150, t.round() as i64));
+            t += 352.941;
+        }
+        write_osu(h, &lines.join("\n"));
+
+        let fc_tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "finger_control_rhythm".to_string(),
+                bm_hash: h.to_string(),
+                sr: 6.2,
+                bpm: 170.0,
+                ar: 9.3,
+                cs: 4.0,
+                length_ms: 115_000.0,
+                total_objects: 216,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            fc_tags.contains(&"*tech/finger control".to_string()),
+            "high-entropy mixed-rhythm burst map must get *tech/finger control, got {fc_tags:?}"
+        );
+    }
+
+    // 5. Slider-tail aim control: long sliders with head_dt = 500ms, end_t = t + 333ms, aim_dt = 167ms,
+    // and large jump measured from the slider TAIL (400, 300) to next head (110, 90).
+    {
+        let h = "d00600112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[Difficulty]".to_string(),
+            "SliderMultiplier:2.4".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,333.333,4,1,0,100,1,0".to_string(), // 180 BPM: 240px @ SM 2.4 = 1 beat = 333.3ms
+            "[HitObjects]".to_string(),
+        ];
+        let mut t = 1000.0_f64;
+        for i in 0..120 {
+            if i % 2 == 0 {
+                // Starts at (120, 100), ends at (360, 100) after 333ms -> next object at (130, 300) at +500ms (aim_dt = 167ms!)
+                lines.push(format!(
+                    "120,100,{},2,0,L|360:100,1,240",
+                    t.round() as i64
+                ));
+                t += 500.0;
+            } else {
+                // Starts at (130, 300), ends at (370, 300) after 333ms -> next at (120, 100) (aim_dt = 167ms!)
+                lines.push(format!(
+                    "130,300,{},2,0,L|370:300,1,240",
+                    t.round() as i64
+                ));
+                t += 500.0;
+            }
+        }
+        write_osu(h, &lines.join("\n"));
+
+        let ac_tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "slider_tail_aim_control".to_string(),
+                bm_hash: h.to_string(),
+                sr: 6.3,
+                bpm: 180.0,
+                ar: 9.4,
+                cs: 4.0,
+                length_ms: 90_000.0,
+                total_objects: 120,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            ac_tags.contains(&"*tech/aim control".to_string()),
+            "slider-tail jump map must get *tech/aim control, got {ac_tags:?}"
+        );
+    }
+
+    // 6. Geometric reading: AR 9.0 (above old <= 8.5 rule) with heavy delayed overlaps.
+    {
+        let h = "d00700112233445566778899aabbccdd";
+        let mut lines = vec![
+            "osu file format v14".to_string(),
+            "[TimingPoints]".to_string(),
+            "0,333.333,4,1,0,100,1,0".to_string(),
+            "[HitObjects]".to_string(),
+        ];
+        let mut t = 1000.0_f64;
+        // Alternate two tight clusters 220ms apart so every note overlaps a still-visible earlier note (preempt @ AR9 = 600ms)
+        let pts = [(220, 190), (275, 190), (225, 195), (270, 185)];
+        for i in 0..140 {
+            let (x, y) = pts[i % pts.len()];
+            lines.push(format!("{x},{y},{},1,0,0:0:0:0:", t.round() as i64));
+            t += 166.67;
+        }
+        write_osu(h, &lines.join("\n"));
+
+        let read_tags = skillset_tagger::classify_single_map(
+            &skillset_tagger::TaggerMapInput {
+                md5: "reading_overlaps_ar9".to_string(),
+                bm_hash: h.to_string(),
+                sr: 5.5,
+                bpm: 180.0,
+                ar: 9.0,
+                cs: 4.0,
+                length_ms: 85_000.0,
+                total_objects: 140,
+                user_tags_json: String::new(),
+            },
+            &files_dir,
+        );
+        assert!(
+            read_tags.contains(&"*skillset/reading".to_string()),
+            "AR 9.0 dense overlap map must get *skillset/reading geometrically, got {read_tags:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_tagger_v7_calibration_guards_and_v1_migration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = AppState::for_test(tmp.path());
+    {
+        let mut cfg = state.load_settings();
+        cfg.paths.osu_dir = tmp.path().to_string_lossy().to_string();
+        std::fs::create_dir_all(tmp.path().join("files")).unwrap();
+        let _ = lazeriq::settings::save_settings_with_db(
+            &serde_json::to_value(&cfg).unwrap(),
+            Some(&state.settings_path),
+            Some(&state.db_path),
+        );
+    }
+    let osu_files = tmp.path().join("files");
+    let write_osu = |h: &str, body: &str| {
+        let p = osu_files.join(&h[..1]).join(&h[..2]).join(h);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+    };
+
+    let mut jump_lines = vec![
+        "osu file format v14".to_string(),
+        "[TimingPoints]".to_string(),
+        "0,361.446,4,1,0,100,1,0".to_string(),
+        "[HitObjects]".to_string(),
+    ];
+    let mut tj = 1000.0;
+    let jpts = [(80, 70), (420, 310), (95, 300), (410, 80)];
+    for i in 0..160 {
+        let (x, y) = jpts[i % jpts.len()];
+        jump_lines.push(format!("{x},{y},{},1,0,0:0:0:0:", tj as i64));
+        tj += 180.0;
+    }
+    let jump_body = jump_lines.join("\n");
+    write_osu("e1100011122233344455566677788899", &jump_body);
+    write_osu("e2200011122233344455566677788899", &jump_body);
+    write_osu("e3300011122233344455566677788899", &jump_body);
+    write_osu("e4400011122233344455566677788899", &jump_body);
+
+    {
+        let conn = state.open_db().unwrap();
+        conn.execute(
+            "INSERT INTO beatmaps (md5, hash, online_id, set_online_id, artist, title, diff_name, creator, star_rating, bpm, ar, cs, od, hp, length_ms, total_objects, user_tags_json, status)
+             VALUES
+             ('g_edit', 'e1100011122233344455566677788899', 201, 20, 'Art', 'Edit Target', 'Extra', 'Mapper', 6.2, 166.0, 9.4, 4.0, 9.0, 5.0, 140000, 160, '[]', 1),
+             ('g_peer', 'e2200011122233344455566677788899', 202, 21, 'Art', 'Identical Peer', 'Extra', 'Mapper', 6.2, 166.0, 9.4, 4.0, 9.0, 5.0, 140000, 160, '[]', 1),
+             ('g_comm', 'e3300011122233344455566677788899', 203, 22, 'Art', 'Community Tagged', 'Extra', 'Mapper', 6.2, 166.0, 9.4, 4.0, 9.0, 5.0, 140000, 160, '[\"jumps/sharp\"]', 1),
+             ('g_diff', 'e4400011122233344455566677788899', 204, 23, 'Art', 'Different Stats', 'Extra', 'Mapper', 7.8, 220.0, 9.8, 5.6, 9.5, 6.0, 320000, 1100, '[]', 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let app = build_router(state.clone());
+
+    // User manually assigns objective modifiers + reading + alt to g_edit (AR 9.4, CS 4.0, 2:20).
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/skillsets/correct")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "md5": "g_edit",
+                        "tags": ["*skillset/alt", "*precision/high cs", "*consistency/marathon", "*skillset/reading"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    {
+        let conn = state.open_db().unwrap();
+        let tags_of = |md5: &str| -> HashSet<String> {
+            let mut stmt = conn
+                .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ?")
+                .unwrap();
+            stmt.query_map([md5], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+
+        // 1. Exact edited map gets every tag the user picked.
+        let t_edit = tags_of("g_edit");
+        assert!(t_edit.contains("*skillset/alt"));
+        assert!(t_edit.contains("*precision/high cs"));
+        assert!(t_edit.contains("*consistency/marathon"));
+        assert!(t_edit.contains("*skillset/reading"));
+
+        // 2. Identical peer adapts to *skillset/alt, but NEVER inherits objective modifiers
+        //    (*precision/high cs, *consistency/marathon) nor incompatible *skillset/reading on AR 9.4!
+        let t_peer = tags_of("g_peer");
+        assert!(
+            t_peer.contains("*skillset/alt"),
+            "identical peer should inherit style tag *skillset/alt: {t_peer:?}"
+        );
+        assert!(
+            !t_peer.contains("*precision/high cs") && !t_peer.contains("*consistency/marathon"),
+            "objective modifiers must never propagate via k-NN: {t_peer:?}"
+        );
+        assert!(
+            !t_peer.contains("*skillset/reading"),
+            "reading tag must not propagate to sparse high-AR peer: {t_peer:?}"
+        );
+
+        // 3. Community-tagged peer is protected against a single neighbor edit.
+        let t_comm = tags_of("g_comm");
+        assert!(
+            t_comm.contains("*jumps/sharp") && !t_comm.contains("*skillset/alt"),
+            "single k-NN correction must not overwrite community tags: {t_comm:?}"
+        );
+
+        // 4. Stat-divergent map (higher BPM/AR/CS/length/SR) must not be hijacked by g_edit.
+        let t_diff = tags_of("g_diff");
+        assert!(
+            !t_diff.contains("*skillset/alt"),
+            "stat-divergent map should not adapt from g_edit: {t_diff:?}"
+        );
+    }
+
+    // 5. Legacy v1 calibration JSON (only 11 TaggerFeatures fields, schema_version: 1) loads & works cleanly.
+    let v1_json = json!({
+        "schema_version": 1,
+        "tagger_version": "6",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "corrections": [{
+            "md5": "g_edit",
+            "online_id": 201,
+            "set_online_id": 20,
+            "artist": "Art",
+            "title": "Edit Target",
+            "diff_name": "Extra",
+            "creator": "Mapper",
+            "star_rating": 6.2,
+            "bpm": 166.0,
+            "ar": 9.4,
+            "cs": 4.0,
+            "length_sec": 140,
+            "total_objects": 160,
+            "previous_tags": ["*jumps/cross-screen", "*jumps/sharp"],
+            "user_tags": ["*tech/aim control"],
+            "features": {
+                "stream_ratio": 0.0,
+                "burst_ratio": 0.0,
+                "spaced_stream_ratio": 0.0,
+                "long_stream_norm": 0.0,
+                "cutstream_norm": 0.0,
+                "alt_ratio": 0.0,
+                "jump_ratio": 0.99,
+                "cross_jump_norm": 1.0,
+                "sharp_ratio": 0.99,
+                "slider_ratio": 0.0,
+                "bpm_norm": 0.3286
+            },
+            "updated_at": "2026-01-01T00:00:00Z"
+        }]
+    });
+    std::fs::write(
+        state.calibration_path(),
+        serde_json::to_string_pretty(&v1_json).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = skillset_tagger::load_calibration(&state.calibration_path());
+    assert_eq!(loaded.corrections.len(), 1);
+    assert!(
+        loaded.corrections[0].features.ar_norm > 0.5
+            && loaded.corrections[0].features.cs_norm > 0.3,
+        "v1 calibration should backfill metadata-derived v2 features"
+    );
+
+    let conn = state.open_db().unwrap();
+    skillset_tagger::tag_beatmaps_locally_with_calibration(
+        &conn,
+        &osu_files,
+        Some(&state.calibration_path()),
+        Some("en"),
+        true,
+    )
+    .unwrap();
+    let mut stmt = conn
+        .prepare("SELECT collection_name FROM beatmap_collections WHERE md5 = ?")
+        .unwrap();
+    let peer_after_v1: HashSet<String> = stmt
+        .query_map(["g_peer"], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        peer_after_v1.contains("*tech/aim control"),
+        "legacy v1 calibration should migrate and still adapt identical peer: {peer_after_v1:?}"
+    );
+}
