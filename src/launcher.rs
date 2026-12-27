@@ -79,6 +79,7 @@ pub fn port_is_open(host: &str, port: u16) -> bool {
 
 pub async fn probe_existing_instance(url: &str) -> Option<Value> {
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(1))
         .build()
         .ok()?;
@@ -96,6 +97,7 @@ pub async fn probe_existing_instance(url: &str) -> Option<Value> {
 
 pub async fn request_graceful_shutdown(url: &str, old_pid: u32, host: &str, port: u16) -> bool {
     let shutdown_sent = if let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_millis(1500))
         .build()
     {
@@ -165,12 +167,53 @@ pub fn current_identity(app_version: &str) -> (String, String) {
     (ident, app_version.to_string())
 }
 
+/// Ask an already-running LAZERIQ desktop instance to reveal and focus its native window.
+/// Returns `true` when a desktop window handled the request (so no browser tab should be opened).
+pub async fn request_focus_existing_window(url: &str) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(1200))
+        .build()
+    else {
+        return false;
+    };
+    let Ok(resp) = client
+        .post(format!("{url}/api/system/focus"))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !resp.status().is_success() {
+        return false;
+    }
+    resp.json::<Value>()
+        .await
+        .ok()
+        .map(|v| {
+            v.get("ok").and_then(Value::as_bool) == Some(true)
+                && v.get("mode").and_then(Value::as_str) == Some("desktop")
+        })
+        .unwrap_or(false)
+}
+
 pub async fn handle_existing_instance(
     host: &str,
     port: u16,
     url: &str,
     headless: bool,
     app_version: &str,
+) -> ExistingInstanceAction {
+    handle_existing_instance_with_mode(host, port, url, headless, app_version, false).await
+}
+
+pub async fn handle_existing_instance_with_mode(
+    host: &str,
+    port: u16,
+    url: &str,
+    headless: bool,
+    app_version: &str,
+    force_browser: bool,
 ) -> ExistingInstanceAction {
     if !port_is_open(host, port) {
         return ExistingInstanceAction::StartNew;
@@ -207,7 +250,9 @@ pub async fn handle_existing_instance(
 
     if same_ver && same_bin && same_build {
         if !headless {
-            open_url_in_browser(url);
+            if force_browser || !request_focus_existing_window(url).await {
+                open_url_in_browser(url);
+            }
         }
         println!("LAZERIQ ({this_ver}) is already running at {url}");
         return ExistingInstanceAction::AlreadyRunning;
@@ -298,6 +343,7 @@ pub fn spawn_detached_self(data_dir: &Path) -> Result<(), String> {
 /// Request server restart via localhost HTTP API (used by system tray Restart action).
 pub async fn request_self_restart(url: &str) -> bool {
     let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(2))
         .build()
     else {

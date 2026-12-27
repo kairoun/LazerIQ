@@ -106,11 +106,17 @@ pub struct LiveSettings {
     pub alert_fatigue: bool,
 }
 
+fn default_close_to_tray() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ServiceSettings {
     pub web_port: u16,
     pub tosu_port: u16,
     pub tosu_autostart: bool,
+    #[serde(default = "default_close_to_tray")]
+    pub close_to_tray: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -853,6 +859,7 @@ pub fn default_settings_for_db(db_path: Option<&Path>) -> Settings {
             web_port,
             tosu_port,
             tosu_autostart: true,
+            close_to_tray: true,
         },
         player: PlayerSettings {
             skin_id: "builtin".to_string(),
@@ -1138,6 +1145,9 @@ pub fn sanitize_settings(raw: &Value, base: Option<&Settings>) -> Settings {
         }
         if let Some(v) = sv.get("tosu_autostart") {
             out.service.tosu_autostart = value_truthy(v);
+        }
+        if let Some(v) = sv.get("close_to_tray") {
+            out.service.close_to_tray = value_truthy(v);
         }
     }
 

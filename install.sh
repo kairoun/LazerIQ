@@ -3,7 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT_DIR="$(pwd)"
 
-echo "[1/3] Building LAZERIQ native Rust backend (release)..."
+if ! pkg-config --exists webkit2gtk-4.1 gtk+-3.0 2>/dev/null; then
+  echo "ERROR: Native desktop window requires GTK 3 and WebKitGTK 4.1 development libraries." >&2
+  echo "Install them for your distro:" >&2
+  echo "  Arch Linux:    sudo pacman -S webkit2gtk-4.1 gtk3" >&2
+  echo "  Ubuntu/Debian: sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev" >&2
+  echo "  Fedora:        sudo dnf install webkit2gtk4.1-devel gtk3-devel" >&2
+  exit 1
+fi
+
+echo "[1/3] Building LAZERIQ native Rust desktop app (release)..."
 cargo build --release
 
 echo "[2/3] Building RealmBridge (.NET 10)..."
@@ -17,13 +26,15 @@ cat > "${APP_DIR}/lazeriq.desktop" <<EOF
 Type=Application
 Version=1.0
 Name=LAZERIQ
+GenericName=osu!lazer Coach
 Comment=osu!lazer Coach & Real-Time Analytics
 Exec="${ROOT_DIR}/target/release/lazeriq"
 Path=${ROOT_DIR}
 Icon=${ROOT_DIR}/frontend/logo.png
 Terminal=false
 Categories=Game;Utility;
-StartupNotify=false
+StartupNotify=true
+StartupWMClass=lazeriq
 EOF
 
 echo "Done! Launch LAZERIQ from your application menu or run:"

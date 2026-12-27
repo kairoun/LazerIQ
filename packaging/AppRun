@@ -11,4 +11,35 @@ export LAZERIQ_BIN_DIR="${LAZERIQ_BIN_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/
 
 mkdir -p "${LAZERIQ_DATA_DIR}" "${LAZERIQ_BIN_DIR}"
 
+# Pre-flight check for system WebKitGTK 4.1 (used for the native hardware-accelerated desktop window)
+has_webkit=0
+if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.1\.so\.0'; then
+  has_webkit=1
+else
+  for libdir in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu; do
+    if [[ -e "${libdir}/libwebkit2gtk-4.1.so.0" ]]; then
+      has_webkit=1
+      break
+    fi
+  done
+fi
+
+if [[ "${has_webkit}" -eq 0 ]]; then
+  MSG="LAZERIQ требует системную библиотеку WebKitGTK 4.1 (libwebkit2gtk-4.1.so.0) для нативного окна.
+
+Установите её одной командой:
+  • Arch Linux:     sudo pacman -S webkit2gtk-4.1
+  • Ubuntu/Debian:  sudo apt install libwebkit2gtk-4.1-0
+  • Fedora:         sudo dnf install webkit2gtk4.1"
+  echo "${MSG}" >&2
+  if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+    if command -v zenity >/dev/null 2>&1; then
+      zenity --error --title="LAZERIQ" --text="${MSG}" 2>/dev/null || true
+    elif command -v kdialog >/dev/null 2>&1; then
+      kdialog --title "LAZERIQ" --error "${MSG}" 2>/dev/null || true
+    fi
+  fi
+  exit 1
+fi
+
 exec "${HERE}/usr/bin/lazeriq" "$@"

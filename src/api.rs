@@ -83,6 +83,8 @@ pub struct AppState {
     pub notices: Arc<Mutex<Vec<Value>>>,
     pub browser_seen: Arc<AtomicBool>,
     pub allow_process_exit: bool,
+    pub desktop: Option<Arc<crate::desktop::DesktopHandle>>,
+    pub shutdown_notify: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl AppState {
@@ -135,6 +137,8 @@ impl AppState {
             notices: Arc::new(Mutex::new(Vec::new())),
             browser_seen: Arc::new(AtomicBool::new(false)),
             allow_process_exit: true,
+            desktop: None,
+            shutdown_notify: None,
         }
     }
 
@@ -190,6 +194,8 @@ impl AppState {
             notices: Arc::new(Mutex::new(Vec::new())),
             browser_seen: Arc::new(AtomicBool::new(false)),
             allow_process_exit: false,
+            desktop: None,
+            shutdown_notify: None,
         }
     }
 
@@ -353,6 +359,10 @@ pub fn build_router(state: AppState) -> Router {
             get(api_export_skillset_calibration),
         )
         .route(
+            "/api/skillsets/calibration/export-native",
+            post(api_export_skillset_calibration_native),
+        )
+        .route(
             "/api/maintenance/reanalyze-replays",
             post(api_reanalyze_replays),
         )
@@ -366,6 +376,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/system/autostart",
             get(api_get_autostart).post(api_set_autostart),
         )
+        .route("/api/system/focus", post(api_system_focus))
         .route("/api/system/shutdown", post(api_system_shutdown))
         .route("/api/system/restart", post(api_system_restart))
         // Local beatmap media & open-in-game
@@ -532,6 +543,7 @@ async fn api_health(State(state): State<AppState>) -> Json<Value> {
         "status": "ok",
         "stage": 3,
         "platform": if IS_WINDOWS { "windows" } else { "linux" },
+        "desktop_mode": state.desktop.is_some(),
         "app_version": state.app_version,
         "appimage": real_app,
         "launcher_exe": real_win,
@@ -560,6 +572,24 @@ async fn api_set_autostart(
     Json(state.autostart.set_autostart_with(req.enabled, None, port))
 }
 
+async fn api_system_focus(
+    State(state): State<AppState>,
+    req: AxumRequest,
+) -> Result<Json<Value>, ApiError> {
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        if !addr.ip().is_loopback() {
+            return Err(ApiError::forbidden("Forbidden"));
+        }
+    }
+
+    if let Some(ref desktop) = state.desktop {
+        let ok = desktop.show_window();
+        Ok(Json(json!({ "ok": ok, "mode": "desktop" })))
+    } else {
+        Ok(Json(json!({ "ok": false, "mode": "web" })))
+    }
+}
+
 async fn api_system_shutdown(
     State(state): State<AppState>,
     req: AxumRequest,
@@ -573,10 +603,19 @@ async fn api_system_shutdown(
     if state.allow_process_exit && env::var_os("PYTEST_CURRENT_TEST").is_none() {
         let tosu_mgr = Arc::clone(&state.tosu_manager);
         let live_mon = Arc::clone(&state.live_monitor);
+        let desktop = state.desktop.clone();
+        let shutdown = state.shutdown_notify.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(120)).await;
             live_mon.stop();
-            let _ = tosu_mgr.stop_tosu();
+            let _ = tokio::task::spawn_blocking(move || tosu_mgr.stop_tosu_managed()).await;
+            if let Some(ref d) = desktop {
+                d.quit();
+            }
+            if let Some(ref n) = shutdown {
+                n.notify_waiters();
+            }
+            tokio::time::sleep(Duration::from_millis(1200)).await;
             std::process::exit(0);
         });
     }
@@ -585,6 +624,13 @@ async fn api_system_shutdown(
 }
 
 async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
+    let reopen_window = state
+        .desktop
+        .as_ref()
+        .map(|d| d.is_window_visible())
+        .unwrap_or(false);
+    let launch_ui_flag = if reopen_window { "--open" } else { "--headless" };
+
     if IS_WINDOWS {
         let exe = env::var("LAZERIQ_LAUNCHER_EXE")
             .ok()
@@ -596,18 +642,27 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
             if let Some(bin) = exe {
                 let tosu_mgr = Arc::clone(&state.tosu_manager);
                 let live_mon = Arc::clone(&state.live_monitor);
+                let desktop = state.desktop.clone();
+                let shutdown = state.shutdown_notify.clone();
+                let flag = launch_ui_flag.to_string();
                 tokio::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    tokio::time::sleep(Duration::from_millis(200)).await;
                     live_mon.stop();
-                    let _ = tosu_mgr.stop_tosu();
+                    let _ = tokio::task::spawn_blocking(move || tosu_mgr.stop_tosu_managed()).await;
                     let mut cmd = Command::new(bin);
-                    cmd.arg("--headless")
+                    cmd.arg(&flag)
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null());
                     configure_detached_command(&mut cmd);
                     let _ = cmd.spawn();
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    if let Some(ref d) = desktop {
+                        d.quit();
+                    }
+                    if let Some(ref n) = shutdown {
+                        n.notify_waiters();
+                    }
+                    tokio::time::sleep(Duration::from_millis(600)).await;
                     std::process::exit(0);
                 });
             }
@@ -615,6 +670,7 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
         return Json(json!({
             "ok": true,
             "service": "windows",
+            "reopen_window": reopen_window,
             "message": state.t("be.api.restarting_win", &[]),
         }));
     }
@@ -623,14 +679,20 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
         if state.allow_process_exit {
             let tosu_mgr = Arc::clone(&state.tosu_manager);
             let live_mon = Arc::clone(&state.live_monitor);
+            let desktop = state.desktop.clone();
+            let shutdown = state.shutdown_notify.clone();
+            let flag = launch_ui_flag.to_string();
             tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                live_mon.stop();
+                let _ = tokio::task::spawn_blocking(move || tosu_mgr.stop_tosu_managed()).await;
                 let quoted = shlex::try_quote(&appimage_path)
                     .map(|c| c.into_owned())
                     .unwrap_or(appimage_path);
                 let mut cmd = Command::new("bash");
                 cmd.args([
                     "-c",
-                    &format!("sleep 0.8 && exec {quoted} --headless --foreground"),
+                    &format!("sleep 0.6 && exec {quoted} {flag} --foreground"),
                 ])
                 .env_clear()
                 .envs(clean_subprocess_env(None))
@@ -640,15 +702,20 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
                 .stderr(Stdio::null());
                 configure_detached_command(&mut cmd);
                 let _ = cmd.spawn();
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                live_mon.stop();
-                let _ = tosu_mgr.stop_tosu();
+                if let Some(ref d) = desktop {
+                    d.quit();
+                }
+                if let Some(ref n) = shutdown {
+                    n.notify_waiters();
+                }
+                tokio::time::sleep(Duration::from_millis(600)).await;
                 std::process::exit(0);
             });
         }
         return Json(json!({
             "ok": true,
             "service": "appimage",
+            "reopen_window": reopen_window,
             "message": state.t("be.api.restarting_appimage", &[]),
         }));
     }
@@ -658,16 +725,22 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
             if state.allow_process_exit {
                 let tosu_mgr = Arc::clone(&state.tosu_manager);
                 let live_mon = Arc::clone(&state.live_monitor);
+                let desktop = state.desktop.clone();
+                let shutdown = state.shutdown_notify.clone();
                 let port = state.load_settings().service.web_port;
                 let exe_str = exe_path.to_string_lossy().into_owned();
+                let flag = launch_ui_flag.to_string();
                 tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    live_mon.stop();
+                    let _ = tokio::task::spawn_blocking(move || tosu_mgr.stop_tosu_managed()).await;
                     let quoted = shlex::try_quote(&exe_str)
                         .map(|c| c.into_owned())
                         .unwrap_or(exe_str);
                     let mut cmd = Command::new("bash");
                     cmd.args([
                         "-c",
-                        &format!("sleep 0.6 && exec {quoted} --headless --foreground --port {port}"),
+                        &format!("sleep 0.6 && exec {quoted} {flag} --foreground --port {port}"),
                     ])
                     .env("LAZERIQ_DETACHED", "1")
                     .stdin(Stdio::null())
@@ -675,15 +748,20 @@ async fn api_system_restart(State(state): State<AppState>) -> Json<Value> {
                     .stderr(Stdio::null());
                     configure_detached_command(&mut cmd);
                     let _ = cmd.spawn();
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    live_mon.stop();
-                    let _ = tosu_mgr.stop_tosu();
+                    if let Some(ref d) = desktop {
+                        d.quit();
+                    }
+                    if let Some(ref n) = shutdown {
+                        n.notify_waiters();
+                    }
+                    tokio::time::sleep(Duration::from_millis(600)).await;
                     std::process::exit(0);
                 });
             }
             return Json(json!({
                 "ok": true,
                 "service": "native",
+                "reopen_window": reopen_window,
                 "message": state.t("be.api.restarting_svc", &[]),
             }));
         }
@@ -1676,6 +1754,48 @@ async fn api_export_skillset_calibration(State(state): State<AppState>) -> Respo
         body,
     )
         .into_response()
+}
+
+async fn api_export_skillset_calibration_native(
+    State(state): State<AppState>,
+    req: AxumRequest,
+) -> Result<Json<Value>, ApiError> {
+    if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
+        if !addr.ip().is_loopback() {
+            return Err(ApiError::forbidden("Forbidden"));
+        }
+    }
+
+    let cal_path = state.calibration_path();
+    let cal = skillset_tagger::load_calibration(&cal_path);
+    let body = serde_json::to_string_pretty(&cal).unwrap_or_else(|_| "{}".to_string());
+
+    let chosen = tokio::task::spawn_blocking(|| {
+        crate::desktop::pick_save_file_native("lazeriq_tagger_calibration.json", None)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("Save dialog task failed: {e}")))?;
+
+    let Some(dst) = chosen else {
+        return Ok(Json(json!({ "ok": false, "cancelled": true })));
+    };
+
+    if let Some(parent) = dst.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&dst, body)
+        .map_err(|e| ApiError::internal(format!("Failed to write export file: {e}")))?;
+
+    let filename = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "lazeriq_tagger_calibration.json".to_string());
+
+    Ok(Json(json!({
+        "ok": true,
+        "path": dst.to_string_lossy(),
+        "filename": filename,
+    })))
 }
 
 async fn api_reanalyze_replays(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {

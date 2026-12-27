@@ -121,23 +121,25 @@
 
 ## Установка и запуск
 
-Работает на **Windows 10/11** и **Linux** полностью локально. Не блокирует базу игры во время каток, а при экспорте подборок всегда делает резервную копию.
+Полноценное нативное десктоп-приложение для **Windows 10/11** и **Linux** — открывается в собственном тёмном окне с нативной частотой монитора (120–360 Гц без лока 60 FPS), а при закрытии (`×`) сворачивается в системный трей с выгрузкой WebView (~20 МБ RAM, 0% GPU во время игры в `osu!lazer`). Не блокирует базу игры во время каток, а при экспорте подборок всегда делает резервную копию.
 
-- **Windows 10/11:** скачай `LAZERIQ-*-win64-setup.exe` (установщик) или `LAZERIQ-*-win64-portable.zip` из [**Releases**](https://github.com/kairoun/LazerIQ/releases) и запусти `LAZERIQ.exe`.
-- **Linux:** скачай `LAZERIQ-*-x86_64.AppImage` из [**Releases**](https://github.com/kairoun/LazerIQ/releases) и запусти:
+- **Windows 10/11:** скачай `LAZERIQ-*-win64-setup.exe` (установщик с ярлыком) или `LAZERIQ-*-win64-portable.zip` из [**Releases**](https://github.com/kairoun/LazerIQ/releases) и запусти `LAZERIQ.exe` (использует встроенный в Windows WebView2).
+- **Linux:** требуется системный `webkit2gtk-4.1` (уже есть на Ubuntu/Fedora/Mint; на Arch: `sudo pacman -S webkit2gtk-4.1`). Скачай `LAZERIQ-*-x86_64.AppImage` из [**Releases**](https://github.com/kairoun/LazerIQ/releases) и запусти:
 
 ```bash
 chmod +x LAZERIQ-*-x86_64.AppImage
 ./LAZERIQ-*-x86_64.AppImage
 ```
 
-- **Из исходников** (Rust 1.80+, .NET SDK 10):
+- **Из исходников** (Rust 1.92+, .NET SDK 10, `webkit2gtk-4.1` + `gtk3` на Linux):
 
 ```bash
 git clone https://github.com/kairoun/LazerIQ.git
 cd LazerIQ
 ./install.sh && ./run.sh
 ```
+
+> Полезные флаги CLI: `--engine=auto|chromium|webview` (выбор движка окна на Linux: `auto` использует Chromium app-window для нативных 144–360 Гц на GPU с автофолбэком на WebKitGTK), `--browser` (открыть во вкладке браузера), `--headless` (тихий старт в трей), `--devtools` (инспектор), `--software-gl` (безопасный рендер WebKitGTK на Linux), `F11` (полноэкранный режим).
 
 ---
 

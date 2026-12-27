@@ -570,3 +570,187 @@ fn focus_osu_window_x11() -> bool {
     let _ = conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
     conn.flush().is_ok()
 }
+
+/// Best-effort raise/focus an existing LAZERIQ desktop window on Linux (Wayland / X11 EWMH).
+#[cfg(target_os = "linux")]
+pub fn focus_lazeriq_window() -> bool {
+    let is_wayland = env::var_os("WAYLAND_DISPLAY")
+        .filter(|v| !v.is_empty())
+        .is_some();
+
+    let env_map = clean_subprocess_env(None);
+    let try_cmd = |bin: &str, args: &[&str]| -> bool {
+        Command::new(bin)
+            .args(args)
+            .env_clear()
+            .envs(&env_map)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    if is_wayland {
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            && try_cmd("hyprctl", &["dispatch", "focuswindow", "class:^(?i)lazeriq$"])
+        {
+            return true;
+        }
+        if env::var_os("SWAYSOCK").is_some()
+            && try_cmd("swaymsg", &["[app_id=\"lazeriq\"] focus"])
+        {
+            return true;
+        }
+        if try_cmd("kdotool", &["search", "--class", "lazeriq", "windowactivate"]) {
+            return true;
+        }
+    }
+
+    if focus_lazeriq_window_x11() {
+        return true;
+    }
+
+    if !is_wayland {
+        if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            && try_cmd("hyprctl", &["dispatch", "focuswindow", "class:^(?i)lazeriq$"])
+        {
+            return true;
+        }
+        if env::var_os("SWAYSOCK").is_some()
+            && try_cmd("swaymsg", &["[app_id=\"lazeriq\"] focus"])
+        {
+            return true;
+        }
+        if try_cmd("kdotool", &["search", "--class", "lazeriq", "windowactivate"]) {
+            return true;
+        }
+    }
+    if try_cmd("wmctrl", &["-x", "-a", "lazeriq"]) {
+        return true;
+    }
+    try_cmd("xdotool", &["search", "--classname", "lazeriq", "windowactivate"])
+}
+
+#[cfg(target_os = "linux")]
+fn find_lazeriq_x11_window(
+    conn: &impl x11rb::connection::Connection,
+    root: u32,
+) -> Option<u32> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    let atom_client_list = conn
+        .intern_atom(false, b"_NET_CLIENT_LIST")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let prop = conn
+        .get_property(false, root, atom_client_list, AtomEnum::WINDOW, 0, 1024)
+        .ok()?
+        .reply()
+        .ok()?;
+    let windows = prop.value32()?;
+
+    for win in windows {
+        if let Some(r) = conn
+            .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        {
+            let low = String::from_utf8_lossy(&r.value).to_lowercase();
+            if low.split('\0').any(|s| s == "lazeriq") {
+                return Some(win);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn focus_lazeriq_window_x11() -> bool {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{
+        ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, StackMode,
+        CLIENT_MESSAGE_EVENT,
+    };
+
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let root = conn.setup().roots[screen_num].root;
+    let Some(win) = find_lazeriq_x11_window(&conn, root) else {
+        return false;
+    };
+    let Some(atom_active_win) = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+    let ev = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: win,
+        type_: atom_active_win.atom,
+        data: [2u32, x11rb::CURRENT_TIME, 0, 0, 0].into(),
+    };
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    let _ = conn.send_event(false, root, mask, ev);
+    let _ = conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+    conn.flush().is_ok()
+}
+
+/// Apply `_NET_WM_ICON` (32x32 + 64x64 ARGB) directly onto the LAZERIQ X11 window so the
+/// taskbar and titlebar always display the crisp LAZERIQ icon (even without a .desktop file).
+#[cfg(target_os = "linux")]
+pub fn set_lazeriq_x11_window_icon(icons_rgba: &[(u32, u32, Vec<u8>)]) -> bool {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let root = conn.setup().roots[screen_num].root;
+    let Some(win) = find_lazeriq_x11_window(&conn, root) else {
+        return false;
+    };
+    let Some(atom_wm_icon) = conn
+        .intern_atom(false, b"_NET_WM_ICON")
+        .ok()
+        .and_then(|c| c.reply().ok())
+    else {
+        return false;
+    };
+
+    let mut data: Vec<u32> = Vec::new();
+    for (w, h, rgba) in icons_rgba {
+        data.push(*w);
+        data.push(*h);
+        for px in rgba.chunks_exact(4) {
+            let argb = ((px[3] as u32) << 24)
+                | ((px[0] as u32) << 16)
+                | ((px[1] as u32) << 8)
+                | (px[2] as u32);
+            data.push(argb);
+        }
+    }
+    if data.is_empty() {
+        return false;
+    }
+
+    let ok = conn
+        .change_property32(
+            PropMode::REPLACE,
+            win,
+            atom_wm_icon.atom,
+            AtomEnum::CARDINAL,
+            &data,
+        )
+        .is_ok();
+    ok && conn.flush().is_ok()
+}

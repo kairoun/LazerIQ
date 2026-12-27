@@ -55,6 +55,33 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\LAZERIQ.exe"; Description: "Запустить LAZERIQ"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function IsWebView2Installed: Boolean;
+var
+  Ver: String;
+begin
+  Result :=
+    (RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) and (Ver <> '') and (Ver <> '0.0.0.0')) or
+    (RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) and (Ver <> '') and (Ver <> '0.0.0.0')) or
+    (RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) and (Ver <> '') and (Ver <> '0.0.0.0'));
+end;
+
+function InitializeSetup: Boolean;
+var
+  ErrCode: Integer;
+begin
+  Result := True;
+  if (not WizardSilent) and (not IsWebView2Installed) then
+  begin
+    if MsgBox(
+      'Для нативного окна LAZERIQ требуется Microsoft Edge WebView2 Runtime (обычно уже встроен в Windows 10/11).' + #13#10 +
+      'Открыть официальную страницу загрузки WebView2 прямо сейчас?',
+      mbConfirmation, MB_YESNO) = IDYES then
+    begin
+      ShellExec('open', 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/', '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;

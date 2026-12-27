@@ -6,6 +6,7 @@ pub mod cli;
 pub mod coach_engine;
 pub mod config;
 pub mod db;
+pub mod desktop;
 pub mod farm_engine;
 pub mod i18n;
 pub mod launcher;

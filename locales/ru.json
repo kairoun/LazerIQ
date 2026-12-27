@@ -516,6 +516,7 @@
   "tagger.saved_toast": "Тег сохранён, разметка подстроена (активных правок: {count})",
   "tagger.cal_status": "Активных правок калибровки: {count}",
   "tagger.cal_export_btn": "Скачать калибровку (.json)",
+  "tagger.cal_export_ok": "Калибровка сохранена: {file}",
   "tagger.cal_reset_btn": "Сбросить калибровку",
   "tagger.cal_reset_confirm": "Подтвердить сброс?",
   "tagger.cal_reset_ok": "Калибровка сброшена, базовые теги восстановлены",
@@ -597,6 +598,7 @@
   "settings.svc_tosu_port": "Порт tosu WebSocket",
   "settings.svc_tosu_auto": "Автозапуск tosu при старте LAZERIQ",
   "settings.svc_sys_auto": "Автозапуск сервиса LAZERIQ",
+  "settings.svc_close_to_tray": "Сворачивать в трей при закрытии (выгружать WebView)",
   "settings.svc_restart": "Перезапустить сервис",
   "settings.svc_restarting": "Перезапускаю LAZERIQ…",
   "settings.svc_reanalyze": "Переразобрать все реплеи ({count})",
@@ -662,7 +664,7 @@
   "ob.step_finish_text": "Если захочешь сменить язык, скин плеера, подкрутить громкость, настроить рамки AR/CS или пройти это обучение снова — заглядывай в Настройки в правом верхнем углу. Удачных сессий и новых рекордов!",
   "ob.step_finish_tip": "Совет от Айрис: нажимай «Обновить» в шапке после долгой сессии или держи включённым Live, чтобы новые реплеи подтягивались сами.",
 
-  "tray.open": "Открыть в браузере",
+  "tray.open": "Открыть LAZERIQ",
   "tray.restart": "Перезапустить",
   "tray.quit": "Выход",
 

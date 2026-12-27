@@ -81,10 +81,8 @@
     if (musicBufCache.has(md5)) return musicBufCache.get(md5);
     const buf = await loadAudioBuffer(`/api/audio/${encodeURIComponent(md5)}`);
     if (buf) {
-      if (musicBufCache.size > 6) {
-        const firstKey = musicBufCache.keys().next().value;
-        musicBufCache.delete(firstKey);
-      }
+      // Decoded stereo PCM AudioBuffers can take 40–90 MB each; keep only the active track.
+      musicBufCache.clear();
       musicBufCache.set(md5, buf);
     }
     return buf;
@@ -1680,7 +1678,7 @@
         const r = await fetch(`/api/scores/${encodeURIComponent(scoreId)}/scene`);
         if (!r.ok) return null;
         const data = await r.json();
-        if (sceneCache.size > 8) {
+        if (sceneCache.size >= 2) {
           const firstKey = sceneCache.keys().next().value;
           sceneCache.delete(firstKey);
         }
@@ -1696,6 +1694,26 @@
       this.open = false;
       document.removeEventListener("keydown", this._boundKeyDown);
       document.getElementById("playerModal")?.classList.add("hidden");
+      // Release large PCM audio buffers, decoded background bitmaps, and canvas backing stores.
+      this.musicBuf = null;
+      this.bgImg = null;
+      this.scene = null;
+      this.hsEvents = [];
+      musicBufCache.clear();
+      const canvas = document.getElementById("replayCanvas");
+      if (canvas) {
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+      if (sliderLayerCanvas) {
+        sliderLayerCanvas.width = 1;
+        sliderLayerCanvas.height = 1;
+        sliderLayerCanvas = null;
+        sliderLayerCtx = null;
+      }
+      if (sharedAudioCtx && sharedAudioCtx.state === "running") {
+        sharedAudioCtx.suspend().catch(() => {});
+      }
     }
 
     async refreshSkinAndSettings() {

@@ -15,13 +15,29 @@ use crate::sync;
     about = "LAZERIQ — osu!lazer Coach & Real-Time Analytics"
 )]
 pub struct Cli {
-    /// Do not open browser on startup
+    /// Start minimized in system tray without opening the UI window on startup
     #[arg(long, visible_alias = "no-browser", global = true)]
     pub headless: bool,
 
-    /// Explicitly open browser on startup (default unless --headless is passed)
+    /// Explicitly open the UI on startup (default unless --headless is passed)
     #[arg(long, global = true)]
     pub open: bool,
+
+    /// Open LAZERIQ in the default web browser instead of the native desktop window
+    #[arg(long, global = true)]
+    pub browser: bool,
+
+    /// Enable WebView developer tools (F12 / Inspect) in the desktop window
+    #[arg(long, global = true)]
+    pub devtools: bool,
+
+    /// Desktop window engine on Linux: auto (Chromium app-window for native 144-360Hz GPU, else WebKitGTK), chromium, or webview
+    #[arg(long, default_value = "auto", global = true)]
+    pub engine: String,
+
+    /// Disable WebKitGTK DMABUF/GPU acceleration on Linux (safe render fallback)
+    #[arg(long, global = true)]
+    pub software_gl: bool,
 
     /// Disable system tray icon
     #[arg(long, global = true)]
@@ -82,12 +98,35 @@ pub enum Commands {
 }
 
 impl Cli {
-    /// True when browser should auto-open on startup: matches Python launcher.py default (open unless --headless).
+    /// True when the UI (desktop window or browser tab) should auto-open on startup.
     pub fn should_open_browser(&self) -> bool {
         if self.open {
             return true;
         }
         !self.headless
+    }
+
+    /// Semantic alias for `should_open_browser` in desktop mode.
+    pub fn should_show_ui_on_start(&self) -> bool {
+        self.should_open_browser()
+    }
+
+    /// True when LAZERIQ should host its native desktop window runtime (`tao` + `wry`)
+    /// instead of running as a pure browser/headless HTTP daemon.
+    pub fn should_use_desktop_mode(&self, gui_available: bool) -> bool {
+        if self.command.is_some() || self.browser || !gui_available {
+            return false;
+        }
+        // `--headless --no-tray` is used for CI smoke tests and pure background servers: skip GUI init completely.
+        if self.headless && self.no_tray && !self.open {
+            return false;
+        }
+        true
+    }
+
+    /// True when WebView DevTools should be enabled.
+    pub fn enable_devtools(&self) -> bool {
+        self.devtools || cfg!(debug_assertions)
     }
 }
 

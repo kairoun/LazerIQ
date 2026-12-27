@@ -294,6 +294,9 @@ async function toggleAudioPreview(md5) {
   if (!info) {
     try {
       info = await apiGet(`/api/audio/${encodeURIComponent(md5)}/preview-info`);
+      if (previewInfoCache.size >= 200) {
+        previewInfoCache.delete(previewInfoCache.keys().next().value);
+      }
       previewInfoCache.set(md5, info);
     } catch {
       info = { has_audio: false, preview_ms: 0 };
@@ -1900,9 +1903,22 @@ function renderLiveSnapshot(snap) {
         else showToast(d.error || tr("live.toast_start_fail"));
         pollLiveOnce();
       });
-      document.getElementById("btnStopTosu")?.addEventListener("click", async () => {
-        await fetch("/api/tosu/stop", { method: "POST" });
-        showToast(tr("live.toast_stopped"));
+      document.getElementById("btnStopTosu")?.addEventListener("click", async ev => {
+        const btn = ev.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+          const r = await fetch("/api/tosu/stop", { method: "POST" });
+          const res = await r.json().catch(() => ({}));
+          if (res.ok && !res.status?.running) {
+            showToast(tr("live.toast_stopped"));
+          } else {
+            showToast(res.error || tr("common.server_error"));
+          }
+        } catch {
+          showToast(tr("common.server_error"));
+        } finally {
+          if (btn) btn.disabled = false;
+        }
         pollLiveOnce();
       });
     }
@@ -4027,7 +4043,7 @@ function renderSettingsBody() {
           <div class="s-cal-block">
             <div class="s-hint">${esc(tr("tagger.cal_status", { count: settingsUI.calibration?.corrections_count ?? 0 }))}</div>
             <div class="s-cal-actions">
-              <a href="/api/skillsets/calibration/export" download="lazeriq_tagger_calibration.json" class="btn-subtle btn-with-ic s-cal-btn">${uiIcon("upload", 13)}<span>${esc(tr("tagger.cal_export_btn"))}</span></a>
+              <a id="btnExportCalibration" href="/api/skillsets/calibration/export" download="lazeriq_tagger_calibration.json" class="btn-subtle btn-with-ic s-cal-btn">${uiIcon("upload", 13)}<span>${esc(tr("tagger.cal_export_btn"))}</span></a>
               <button type="button" id="btnResetCalibration" class="btn-ghost s-cal-btn" ${(settingsUI.calibration?.corrections_count ?? 0) === 0 ? "disabled" : ""}>${esc(tr("tagger.cal_reset_btn"))}</button>
             </div>
           </div>
@@ -4062,6 +4078,26 @@ function renderSettingsBody() {
         settingsUI.tagMsg = tr("settings.tagging_error");
       }
       renderSettingsBody();
+    });
+    document.getElementById("btnExportCalibration")?.addEventListener("click", async ev => {
+      if (!window.__LAZERIQ_DESKTOP__) return;
+      ev.preventDefault();
+      const btn = ev.currentTarget;
+      if (btn.dataset.busy === "1") return;
+      btn.dataset.busy = "1";
+      try {
+        const r = await fetch("/api/skillsets/calibration/export-native", { method: "POST" });
+        const res = await r.json().catch(() => ({}));
+        if (res.ok) {
+          showToast(tr("tagger.cal_export_ok", { file: res.filename || "lazeriq_tagger_calibration.json" }));
+        } else if (!res.cancelled) {
+          showToast(res.detail || tr("common.server_error"));
+        }
+      } catch {
+        showToast(tr("common.server_error"));
+      } finally {
+        btn.dataset.busy = "";
+      }
     });
     document.getElementById("btnResetCalibration")?.addEventListener("click", async () => {
       const btn = document.getElementById("btnResetCalibration");
@@ -4498,6 +4534,10 @@ function renderSettingsBody() {
             <span>${esc(tr("settings.svc_sys_auto"))}</span>
             <button class="sys-toggle ${auto.enabled ? "on" : ""}" id="tSysAuto"></button>
           </div>
+          <div class="s-row s-toggle-row">
+            <span>${esc(tr("settings.svc_close_to_tray"))}</span>
+            <button class="sys-toggle ${sv.close_to_tray !== false ? "on" : ""}" id="tCloseToTray"></button>
+          </div>
           <div class="s-row" style="margin-top:4px">
             <button id="sBtnRestart" class="btn-subtle btn-with-ic">${uiIcon("refresh", 13)}<span>${esc(tr("settings.svc_restart"))}</span></button>
             <button id="sBtnReanalyze" class="btn-ghost">${esc(tr("settings.svc_reanalyze", { count: (settingsUI.stats.analyzed_replays || 0).toLocaleString(loc) }))}</button>
@@ -4520,10 +4560,24 @@ function renderSettingsBody() {
       showToast(res.ok ? tr("live.toast_started") : (res.error || tr("live.toast_start_fail")));
       await refreshTosuInSettings();
     });
-    document.getElementById("sStopTosu")?.addEventListener("click", async () => {
+    document.getElementById("sStopTosu")?.addEventListener("click", async ev => {
       captureCurrentSettingsTabInputs();
-      await fetch("/api/tosu/stop", { method: "POST" });
-      showToast(tr("live.toast_stopped"));
+      const btn = ev.currentTarget;
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/tosu/stop", { method: "POST" });
+        const res = await r.json().catch(() => ({}));
+        if (res.status) settingsUI.tosu = res.status;
+        if (res.ok && !res.status?.running) {
+          showToast(tr("live.toast_stopped"));
+        } else {
+          showToast(res.error || tr("common.server_error"));
+        }
+      } catch {
+        showToast(tr("common.server_error"));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
       await refreshTosuInSettings();
     });
     document.getElementById("sGrantMem")?.addEventListener("click", async () => {
@@ -4570,10 +4624,17 @@ function renderSettingsBody() {
         showToast(res.error || tr("settings.autostart_err"));
       }
     });
+    document.getElementById("tCloseToTray")?.addEventListener("click", () => {
+      captureCurrentSettingsTabInputs();
+      d.service.close_to_tray = !(d.service.close_to_tray !== false);
+      renderSettingsBody();
+    });
     document.getElementById("sBtnRestart")?.addEventListener("click", async () => {
       showToast(tr("settings.svc_restarting"));
       await fetch("/api/system/restart", { method: "POST" }).catch(() => {});
-      setTimeout(() => window.location.reload(), 2400);
+      if (!window.__LAZERIQ_DESKTOP__) {
+        setTimeout(() => window.location.reload(), 2400);
+      }
     });
     document.getElementById("sBtnReanalyze")?.addEventListener("click", async () => {
       const btn = document.getElementById("sBtnReanalyze");
@@ -4774,6 +4835,7 @@ function switchTab(tab) {
   if (ANALYTICS_TABS.has(target)) state.lastAnalyticsTab = target;
 
   state.tab = target;
+  try { localStorage.setItem("lazeriq.lastTab", target); } catch {}
   hideChartTooltip();
 
   document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === target));
@@ -5176,8 +5238,46 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   ensureMascotAssets().then(() => updateOverviewIrisPose(state.lastFormItems));
   const qs = new URLSearchParams(window.location.search);
-  const initTab = qs.get("tab");
-  if (initTab && ["overview", "live", "coach", "farm", "similar", "trends", "sessions", "replays"].includes(initTab)) {
+  if (qs.get("desktop") === "1") {
+    window.__LAZERIQ_DESKTOP__ = true;
+    document.documentElement.dataset.desktop = "1";
+    try { sessionStorage.setItem("lazeriq.desktop", "1"); } catch {}
+    qs.delete("desktop");
+    const cleanSearch = qs.toString();
+    const cleanUrl = window.location.pathname + (cleanSearch ? `?${cleanSearch}` : "") + window.location.hash;
+    try { window.history.replaceState(null, "", cleanUrl); } catch {}
+  } else {
+    try {
+      if (sessionStorage.getItem("lazeriq.desktop") === "1") {
+        window.__LAZERIQ_DESKTOP__ = true;
+        document.documentElement.dataset.desktop = "1";
+      }
+    } catch {}
+  }
+  if (window.__LAZERIQ_DESKTOP__ && !window.__LAZERIQ_DESKTOP_BOUND__) {
+    window.__LAZERIQ_DESKTOP_BOUND__ = true;
+    window.addEventListener("contextmenu", ev => {
+      const target = ev.target;
+      const editable = target && (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable
+      );
+      const sel = window.getSelection ? String(window.getSelection() || "") : "";
+      if (!editable && !sel.trim()) {
+        ev.preventDefault();
+      }
+    });
+    window.addEventListener("keydown", ev => {
+      if (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+        ev.preventDefault();
+      }
+    }, true);
+  }
+  let savedTab = null;
+  try { savedTab = localStorage.getItem("lazeriq.lastTab"); } catch {}
+  const initTab = qs.get("tab") || savedTab;
+  if (initTab && initTab !== "overview" && ["overview", "live", "coach", "farm", "similar", "trends", "sessions", "replays"].includes(initTab)) {
     await loadOverview();
     switchTab(initTab);
   } else {

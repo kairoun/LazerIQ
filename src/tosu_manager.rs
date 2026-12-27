@@ -88,6 +88,8 @@ pub struct TosuManager {
     pub locales_dir: PathBuf,
     pub autostart: AutostartManager,
     proc_lock: Mutex<Option<Child>>,
+    #[cfg(windows)]
+    win_job: Mutex<Option<isize>>,
     install_state: Mutex<TosuInstallState>,
     on_progress: Mutex<Option<ProgressCallback>>,
 }
@@ -111,9 +113,31 @@ impl TosuManager {
             locales_dir,
             autostart,
             proc_lock: Mutex::new(None),
+            #[cfg(windows)]
+            win_job: Mutex::new(None),
             install_state: Mutex::new(TosuInstallState::default()),
             on_progress: Mutex::new(None),
         }
+    }
+
+    pub fn pid_file_path(&self) -> PathBuf {
+        self.data_dir.join("tosu.pid")
+    }
+
+    fn write_pid_file(&self, pid: u32) {
+        let _ = fs::create_dir_all(&self.data_dir);
+        let _ = fs::write(self.pid_file_path(), format!("{pid}\n"));
+    }
+
+    fn read_pid_file(&self) -> Option<u32> {
+        fs::read_to_string(self.pid_file_path())
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|&p| p > 0)
+    }
+
+    fn clear_pid_file(&self) {
+        let _ = fs::remove_file(self.pid_file_path());
     }
 
     pub fn set_on_progress(&self, cb: ProgressCallback) {
@@ -239,14 +263,20 @@ impl TosuManager {
     }
 
     pub fn is_managed_running(&self) -> bool {
-        let mut guard = self.proc_lock.lock();
-        let Some(child) = guard.as_mut() else {
-            return false;
-        };
-        match child.try_wait() {
-            Ok(None) => true,
-            _ => false,
+        {
+            let mut guard = self.proc_lock.lock();
+            if let Some(child) = guard.as_mut() {
+                if matches!(child.try_wait(), Ok(None)) {
+                    return true;
+                }
+            }
         }
+        if let Some(pid) = self.read_pid_file() {
+            if is_tosu_pid_alive(pid, self.find_binary().as_deref(), &self.tosu_dir, true) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn get_installed_version(&self) -> String {
@@ -694,10 +724,28 @@ impl TosuManager {
                 .stdout(Stdio::from(log_file))
                 .stderr(Stdio::from(log_err));
             configure_detached_command(&mut cmd);
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::process::CommandExt;
+                let parent_pid = std::process::id() as libc::pid_t;
+                // Best-effort kernel parent-death signal (active when binary has no AT_SECURE file caps).
+                unsafe {
+                    cmd.pre_exec(move || {
+                        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                        if libc::getppid() != parent_pid {
+                            libc::_exit(0);
+                        }
+                        Ok(())
+                    });
+                }
+            }
 
             match cmd.spawn() {
                 Ok(child) => {
                     let pid = child.id();
+                    #[cfg(windows)]
+                    self.attach_windows_kill_on_close_job(&child);
+                    self.write_pid_file(pid);
                     *guard = Some(child);
                     pid
                 }
@@ -730,27 +778,429 @@ impl TosuManager {
         json!({ "ok": true, "pid": spawned_pid, "note": "starting" })
     }
 
+    #[cfg(windows)]
+    fn attach_windows_kill_on_close_job(&self, child: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        let mut job_guard = self.win_job.lock();
+        let job_handle: HANDLE = if let Some(raw) = *job_guard {
+            raw as HANDLE
+        } else {
+            let h = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if h.is_null() {
+                return;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    h,
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            };
+            if ok == 0 {
+                unsafe {
+                    CloseHandle(h);
+                }
+                return;
+            }
+            *job_guard = Some(h as isize);
+            h
+        };
+
+        unsafe {
+            let _ = AssignProcessToJobObject(job_handle, child.as_raw_handle() as HANDLE);
+        }
+    }
+
+    /// Stop LAZERIQ-managed `tosu` (used on shutdown/restart: child handle, tracked `tosu.pid`,
+    /// or orphaned process running LAZERIQ's own `tosu` binary).
+    pub fn stop_tosu_managed(&self) -> Value {
+        self.stop_tosu_inner(false)
+    }
+
+    /// Explicitly stop `tosu` from UI / API (stops managed `tosu` AND any local user-owned `tosu`
+    /// still holding `tosu_port` so the Settings / Live "Stop" button always works reliably).
     pub fn stop_tosu(&self) -> Value {
-        let mut guard = self.proc_lock.lock();
-        if let Some(mut child) = guard.take() {
+        self.stop_tosu_inner(true)
+    }
+
+    fn stop_tosu_inner(&self, allow_any_local_tosu_on_port: bool) -> Value {
+        let mut handled_pids: Vec<u32> = Vec::new();
+
+        // 1. Direct Child handle spawned by this LAZERIQ instance
+        {
+            let mut guard = self.proc_lock.lock();
+            if let Some(mut child) = guard.take() {
+                let pid = child.id();
+                handled_pids.push(pid);
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = terminate_pid(pid, false);
+                    let deadline = Instant::now() + Duration::from_millis(2500);
+                    let mut exited = false;
+                    while Instant::now() < deadline {
+                        if !matches!(child.try_wait(), Ok(None)) {
+                            exited = true;
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                    if !exited {
+                        let _ = terminate_pid(pid, true);
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+        }
+
+        let managed_bin = self.find_binary();
+
+        // 2. Tracked PID from `<data_dir>/tosu.pid` (covers orphaned tosu from a previous crash/kill)
+        if let Some(pid) = self.read_pid_file() {
+            if !handled_pids.contains(&pid)
+                && is_tosu_pid_alive(pid, managed_bin.as_deref(), &self.tosu_dir, true)
+            {
+                terminate_and_wait_pid(pid);
+                handled_pids.push(pid);
+            }
+        }
+        self.clear_pid_file();
+
+        // 3. Managed binary process scan (covers LAZERIQ's `bin/tosu/tosu` even if orphaned before
+        //    PID tracking or before port bind) + optional fallback for any user-owned local `tosu`
+        //    still holding `tosu_port` on explicit UI Stop.
+        let port = self.get_tosu_port();
+        let mut target_pids = find_local_tosu_pids(
+            managed_bin.as_deref(),
+            &self.tosu_dir,
+            &self.project_root,
+            false,
+        );
+        if target_pids.is_empty() && allow_any_local_tosu_on_port && self.is_port_open(Some(port)) {
+            target_pids = find_local_tosu_pids(
+                managed_bin.as_deref(),
+                &self.tosu_dir,
+                &self.project_root,
+                true,
+            );
+        }
+        for pid in target_pids {
+            if !handled_pids.contains(&pid) {
+                terminate_and_wait_pid(pid);
+                handled_pids.push(pid);
+            }
+        }
+
+        // Wait briefly for the TCP socket to close so immediate UI status refresh sees running=false
+        let port_deadline = Instant::now() + Duration::from_millis(1200);
+        while Instant::now() < port_deadline && self.is_port_open(Some(port)) {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+
+        let still_running = self.is_managed_running()
+            || (allow_any_local_tosu_on_port && self.is_port_open(Some(port)));
+        if still_running {
+            json!({
+                "ok": false,
+                "error": "tosu is still running",
+            })
+        } else {
+            json!({ "ok": true })
+        }
+    }
+}
+
+impl Drop for TosuManager {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.proc_lock.lock().take() {
             if matches!(child.try_wait(), Ok(None)) {
                 let pid = child.id();
                 let _ = terminate_pid(pid, false);
-                let deadline = Instant::now() + Duration::from_secs(4);
-                let mut exited = false;
+                let deadline = Instant::now() + Duration::from_millis(1200);
                 while Instant::now() < deadline {
                     if !matches!(child.try_wait(), Ok(None)) {
-                        exited = true;
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(60));
                 }
-                if !exited {
+                if matches!(child.try_wait(), Ok(None)) {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
             }
+            self.clear_pid_file();
         }
-        json!({ "ok": true })
+        #[cfg(windows)]
+        {
+            if let Some(raw) = self.win_job.lock().take() {
+                unsafe {
+                    let _ = windows_sys::Win32::Foundation::CloseHandle(
+                        raw as windows_sys::Win32::Foundation::HANDLE,
+                    );
+                }
+            }
+        }
     }
+}
+
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(st) = fs::read_to_string(format!("/proc/{pid}/status")) {
+                if st.lines().any(|ln| ln.starts_with("State:\tZ") || ln.starts_with("State:\tX")) {
+                    return false;
+                }
+            }
+        }
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        if rc == 0 {
+            return true;
+        }
+        io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return false;
+            }
+            let mut code: u32 = 0;
+            let ok = GetExitCodeProcess(h, &mut code) != 0;
+            CloseHandle(h);
+            ok && code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
+    }
+}
+
+fn terminate_and_wait_pid(pid: u32) {
+    if !is_pid_alive(pid) {
+        return;
+    }
+    let _ = terminate_pid(pid, false);
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    while Instant::now() < deadline {
+        if !is_pid_alive(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    if is_pid_alive(pid) {
+        let _ = terminate_pid(pid, true);
+        let kill_deadline = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < kill_deadline && is_pid_alive(pid) {
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+}
+
+fn argv0_matches_tosu(
+    argv0: &str,
+    managed_bin: Option<&Path>,
+    tosu_dir: &Path,
+    project_root: &Path,
+    allow_any_tosu_basename: bool,
+) -> bool {
+    let trimmed = argv0.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let p = Path::new(trimmed);
+    let base = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_tosu_name = matches!(base.as_str(), "tosu" | "tosu-bin" | "tosu.exe");
+    if !is_tosu_name {
+        return false;
+    }
+    if allow_any_tosu_basename {
+        return true;
+    }
+
+    let canon = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if let Some(bin) = managed_bin {
+        let bin_canon = fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+        if p == bin || canon == bin_canon {
+            return true;
+        }
+    }
+    let tosu_dir_canon = fs::canonicalize(tosu_dir).unwrap_or_else(|_| tosu_dir.to_path_buf());
+    if p.starts_with(tosu_dir) || canon.starts_with(&tosu_dir_canon) {
+        return true;
+    }
+    let proj_bin_tosu = project_root.join("bin").join("tosu");
+    let proj_canon = fs::canonicalize(&proj_bin_tosu).unwrap_or(proj_bin_tosu);
+    if p.starts_with(&proj_canon) || canon.starts_with(&proj_canon) {
+        return true;
+    }
+    false
+}
+
+fn is_tosu_pid_alive(
+    pid: u32,
+    managed_bin: Option<&Path>,
+    tosu_dir: &Path,
+    allow_any_tosu_basename: bool,
+) -> bool {
+    if !is_pid_alive(pid) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) {
+            let argv0 = raw
+                .split(|&b| b == 0)
+                .next()
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .unwrap_or_default();
+            return argv0_matches_tosu(
+                &argv0,
+                managed_bin,
+                tosu_dir,
+                Path::new(""),
+                allow_any_tosu_basename,
+            );
+        }
+        false
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (managed_bin, tosu_dir, allow_any_tosu_basename);
+        true
+    }
+}
+
+fn find_local_tosu_pids(
+    managed_bin: Option<&Path>,
+    tosu_dir: &Path,
+    project_root: &Path,
+    allow_any_tosu_basename: bool,
+) -> Vec<u32> {
+    let self_pid = std::process::id();
+    let mut out = Vec::new();
+
+    #[cfg(target_os = "linux")]
+    {
+        let my_uid = unsafe { libc::getuid() };
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(pid) = name.parse::<u32>() else {
+                continue;
+            };
+            if pid == 0 || pid == self_pid {
+                continue;
+            }
+            // Only consider processes owned by the current user (read from /proc/<pid>/status).
+            let status_path = entry.path().join("status");
+            if let Ok(st) = fs::read_to_string(&status_path) {
+                let uid_ok = st.lines().find_map(|ln| {
+                    let rest = ln.strip_prefix("Uid:")?;
+                    let real_uid = rest.split_whitespace().next()?.parse::<u32>().ok()?;
+                    Some(real_uid == my_uid)
+                });
+                if uid_ok != Some(true) {
+                    continue;
+                }
+            }
+            // Note: /proc/<pid>/exe returns EACCES when tosu has cap_sys_ptrace=eip (AT_SECURE=1),
+            // whereas /proc/<pid>/cmdline remains readable for same-user processes.
+            let Ok(raw_cmd) = fs::read(entry.path().join("cmdline")) else {
+                continue;
+            };
+            let argv0 = raw_cmd
+                .split(|&b| b == 0)
+                .next()
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .unwrap_or_default();
+            if argv0_matches_tosu(
+                &argv0,
+                managed_bin,
+                tosu_dir,
+                project_root,
+                allow_any_tosu_basename,
+            ) {
+                out.push(pid);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(ps) = which::which("powershell")
+            .ok()
+            .or_else(|| which::which("pwsh").ok())
+        {
+            let mut cmd = Command::new(ps);
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='tosu.exe'\" | ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)\" }",
+            ]);
+            configure_hidden_command(&mut cmd);
+            if let Ok(res) = cmd.output() {
+                for line in String::from_utf8_lossy(&res.stdout).lines() {
+                    let Some((pid_s, exe_s)) = line.trim().split_once('|') else {
+                        continue;
+                    };
+                    let Ok(pid) = pid_s.trim().parse::<u32>() else {
+                        continue;
+                    };
+                    if pid == 0 || pid == self_pid {
+                        continue;
+                    }
+                    let exe_or_name = if exe_s.trim().is_empty() {
+                        "tosu.exe"
+                    } else {
+                        exe_s.trim()
+                    };
+                    if argv0_matches_tosu(
+                        exe_or_name,
+                        managed_bin,
+                        tosu_dir,
+                        project_root,
+                        allow_any_tosu_basename,
+                    ) {
+                        out.push(pid);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (self_pid, managed_bin, tosu_dir, project_root, allow_any_tosu_basename);
+    }
+
+    out
 }

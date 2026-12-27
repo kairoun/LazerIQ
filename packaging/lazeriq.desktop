@@ -7,4 +7,5 @@ Exec=AppRun
 Icon=lazeriq
 Terminal=false
 Categories=Game;Utility;
-StartupNotify=false
+StartupNotify=true
+StartupWMClass=lazeriq

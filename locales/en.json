@@ -516,6 +516,7 @@
   "tagger.saved_toast": "Tag saved & library adapted ({count} corrections active)",
   "tagger.cal_status": "Active calibration corrections: {count}",
   "tagger.cal_export_btn": "Export Calibration (.json)",
+  "tagger.cal_export_ok": "Calibration saved: {file}",
   "tagger.cal_reset_btn": "Reset Calibration",
   "tagger.cal_reset_confirm": "Confirm Reset?",
   "tagger.cal_reset_ok": "Calibration reset and stock tags restored",
@@ -597,6 +598,7 @@
   "settings.svc_tosu_port": "tosu WebSocket port",
   "settings.svc_tosu_auto": "Auto-start tosu with LAZERIQ",
   "settings.svc_sys_auto": "Start LAZERIQ on login",
+  "settings.svc_close_to_tray": "Minimize to tray on close (unload WebView)",
   "settings.svc_restart": "Restart Service",
   "settings.svc_restarting": "Restarting LAZERIQ...",
   "settings.svc_reanalyze": "Re-analyze all replays ({count})",
@@ -662,7 +664,7 @@
   "ob.step_finish_text": "Whenever you want to change language, import a .osk skin, tweak volume or AR/CS bounds, or replay this guide, open Settings in the top-right corner. Good luck and have fun setting new top plays!",
   "ob.step_finish_tip": "Iris tip: hit Refresh in the top bar after long sessions, or keep Live running so new replays sync automatically.",
 
-  "tray.open": "Open in Browser",
+  "tray.open": "Open LAZERIQ",
   "tray.restart": "Restart",
   "tray.quit": "Quit",
 

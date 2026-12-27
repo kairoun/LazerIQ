@@ -512,3 +512,87 @@ async fn test_beatmap_bg_thumbnail_resize_and_cache() {
     assert_eq!(decoded_raw.width(), 1920);
     assert_eq!(decoded_raw.height(), 1080);
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_tosu_stop_cleans_up_orphaned_and_pidfile_processes() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    use lazeriq::autostart::AutostartManager;
+    use lazeriq::tosu_manager::TosuManager;
+
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("proj");
+    let data_dir = tmp.path().join("data");
+    let tosu_dir = tmp.path().join("tosu_bin");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&tosu_dir).unwrap();
+
+    // Pick an unused high port so we never interfere with any real tosu on 24050
+    let settings_path = data_dir.join("settings.json");
+    let db_path = data_dir.join("osu_coach.db");
+    std::fs::write(
+        &settings_path,
+        r#"{"service":{"tosu_port":24991,"tosu_autostart":false}}"#,
+    )
+    .unwrap();
+
+    let fake_tosu = tosu_dir.join("tosu");
+    std::fs::write(&fake_tosu, "#!/usr/bin/env bash\nexec -a \"$0\" sleep 30\n").unwrap();
+    let mut perms = std::fs::metadata(&fake_tosu).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake_tosu, perms).unwrap();
+
+    let mut auto = AutostartManager::default();
+    auto.xdg_autostart_dir = data_dir.join("xdg");
+    auto.data_dir = data_dir.clone();
+
+    let mgr = TosuManager::new(
+        proj.clone(),
+        data_dir.clone(),
+        tosu_dir.clone(),
+        settings_path.clone(),
+        db_path.clone(),
+        lazeriq::config::project_root().join("locales"),
+        auto.clone(),
+    );
+
+    // 1. Spawn an ORPHANED process whose argv[0] is our managed `tosu` binary (proc_lock = None, no pidfile!)
+    let mut orphan = Command::new(&fake_tosu)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let orphan_pid = orphan.id();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(orphan.try_wait().unwrap().is_none());
+
+    // Simulate tracked PID file from a previous crashed LAZERIQ process
+    std::fs::write(mgr.pid_file_path(), format!("{orphan_pid}\n")).unwrap();
+    assert!(mgr.is_managed_running());
+
+    // Calling stop_tosu_managed() must terminate the orphaned process and remove tosu.pid
+    let res = mgr.stop_tosu_managed();
+    assert_eq!(res["ok"], true);
+    let _ = orphan.wait();
+    assert!(!mgr.pid_file_path().exists());
+    assert!(!mgr.is_managed_running());
+
+    // 2. Spawn another orphaned process WITHOUT a pidfile (e.g. upgraded from older LAZERIQ)
+    let mut orphan2 = Command::new(&fake_tosu)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(orphan2.try_wait().unwrap().is_none());
+
+    // stop_tosu() (Settings / Live UI button) must find it by managed binary path and terminate it cleanly
+    let res2 = mgr.stop_tosu();
+    assert_eq!(res2["ok"], true);
+    let _ = orphan2.wait();
+    assert!(!mgr.is_managed_running());
+}

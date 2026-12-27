@@ -200,7 +200,6 @@ mod linux_impl {
                     label: self.labels.restart.clone(),
                     activate: Box::new(|this: &mut Self| {
                         (this.callbacks.on_restart)();
-                        this.shutdown.notify_waiters();
                     }),
                     ..Default::default()
                 }
@@ -313,6 +312,7 @@ mod windows_impl {
 
                 let tray = match TrayIconBuilder::new()
                     .with_menu(Box::new(menu))
+                    .with_menu_on_left_click(false)
                     .with_tooltip(&labels.tooltip_body)
                     .with_icon(icon)
                     .build()
@@ -436,14 +436,7 @@ pub async fn start_tray(
         let notify_clone = Arc::clone(&shutdown);
         let cb_wrapped = Arc::new(TrayCallbacks {
             on_open: Arc::clone(&callbacks.on_open),
-            on_restart: {
-                let f = Arc::clone(&callbacks.on_restart);
-                let n = Arc::clone(&notify_clone);
-                Arc::new(move || {
-                    f();
-                    n.notify_waiters();
-                })
-            },
+            on_restart: Arc::clone(&callbacks.on_restart),
             on_quit: {
                 let f = Arc::clone(&callbacks.on_quit);
                 let n = Arc::clone(&notify_clone);
