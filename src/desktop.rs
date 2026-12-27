@@ -485,10 +485,91 @@ pub fn seed_chromium_app_profile(profile_dir: &Path) {
     }
 }
 
+/// Launch fallback tier for the Linux Chromium app-window host.
+/// - `Normal`: 100% standard official Chromium flags (`--ozone-platform-hint=auto`, native GPU).
+/// - `ForceX11`: automatic recovery if a Wayland compositor/GPU driver fails to map/paint surfaces.
+/// - `SoftwareGpu`: automatic recovery if hardware GPU rendering crashes on an exotic driver/VM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromiumLaunchTier {
+    Normal = 0,
+    ForceX11 = 1,
+    SoftwareGpu = 2,
+}
+
+/// Build portable, distro-safe Chromium `--app` CLI arguments.
+/// Deliberately avoids experimental/driver-specific flags (`--in-process-gpu`, `--use-angle`,
+/// `--disable-software-rasterizer`, internal Network/Audio in-process overrides) so rendering
+/// matches vanilla Chromium/Chrome/Brave/Edge across all Linux distros, GPUs, X11, and Wayland.
+pub fn build_chromium_app_args(
+    app_url: &str,
+    profile_dir: &Path,
+    tier: ChromiumLaunchTier,
+    explicit_devtools: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        format!("--app={app_url}"),
+        "--class=lazeriq".to_string(),
+        match tier {
+            ChromiumLaunchTier::ForceX11 => "--ozone-platform=x11".to_string(),
+            ChromiumLaunchTier::Normal | ChromiumLaunchTier::SoftwareGpu => {
+                "--ozone-platform-hint=auto".to_string()
+            }
+        },
+        format!("--user-data-dir={}", profile_dir.to_string_lossy()),
+        format!(
+            "--window-size={},{}",
+            DEFAULT_WIN_WIDTH as u32, DEFAULT_WIN_HEIGHT as u32
+        ),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "--autoplay-policy=no-user-gesture-required".to_string(),
+        "--force-dark-mode".to_string(),
+        "--disable-extensions".to_string(),
+        "--disable-component-extensions-with-background-pages".to_string(),
+        "--disable-sync".to_string(),
+        "--disable-default-apps".to_string(),
+        "--disable-component-update".to_string(),
+        "--disable-background-networking".to_string(),
+        "--renderer-process-limit=1".to_string(),
+        "--disk-cache-size=1".to_string(),
+        "--media-cache-size=1".to_string(),
+        "--disable-features=Translate,TranslateUI,AutofillServerCommunication,MediaRouter,OptimizationHints,SpareRendererForSitePerProcess,BackForwardCache".to_string(),
+    ];
+
+    if tier == ChromiumLaunchTier::SoftwareGpu {
+        args.push("--disable-gpu".to_string());
+    }
+    if explicit_devtools {
+        args.push("--auto-open-devtools-for-tabs".to_string());
+    }
+    args
+}
+
+/// Detect fatal GPU surface / context loss spam in `desktop_window.log` that would leave a
+/// Wayland/X11 window unmapped or permanently blank.
+pub fn has_fatal_gpu_surface_error(log_text: &str) -> bool {
+    let mut hits = 0usize;
+    for line in log_text.lines() {
+        if line.contains("Unable to initialize SkSurface")
+            || line.contains("Context lost during MakeCurrent")
+            || line.contains("Failed to make current since context is marked as lost")
+            || line.contains("GPU process isn't usable")
+            || line.contains("Exiting GPU process due to errors during initialization")
+        {
+            hits += 1;
+            if hits >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Run the Linux standalone Chromium app-window supervisor loop on the main thread.
 ///
 /// Gives native 144/240/360 Hz GPU rendering, zero blank-window NVIDIA bugs, crisp 1-to-1 UI with
-/// no browser chrome/tabs/translate popups, and zero GPU/WebKit overhead in `lazeriq` when closed to tray.
+/// no browser chrome/tabs/translate popups, automatic self-healing fallback if an exotic GPU/Wayland
+/// driver fails to initialize surfaces, and zero GPU/WebKit overhead in `lazeriq` when closed to tray.
 #[cfg(target_os = "linux")]
 pub fn run_linux_chromium_host(
     chromium_bin: PathBuf,
@@ -498,9 +579,16 @@ pub fn run_linux_chromium_host(
     explicit_devtools: bool,
 ) {
     use std::process::{Command, Stdio};
+    use std::sync::atomic::AtomicU8;
 
     let active_pid = Arc::new(Mutex::new(None::<u32>));
     let quitting = Arc::new(AtomicBool::new(false));
+    let initial_tier = if cfg.software_gl {
+        ChromiumLaunchTier::SoftwareGpu as u8
+    } else {
+        ChromiumLaunchTier::Normal as u8
+    };
+    let launch_tier = Arc::new(AtomicU8::new(initial_tier));
     let icons_rgba = vec![
         tray::load_tray_rgba(&cfg.frontend_dir, &cfg.project_root, 32),
         tray::load_tray_rgba(&cfg.frontend_dir, &cfg.project_root, 64),
@@ -508,120 +596,165 @@ pub fn run_linux_chromium_host(
 
     let spawn_window = |active_pid: &Arc<Mutex<Option<u32>>>,
                         quitting: &Arc<AtomicBool>,
+                        launch_tier: &Arc<AtomicU8>,
                         handle: &Arc<DesktopHandle>,
                         cfg: &DesktopConfig| {
         if let Some(pid) = *active_pid.lock() {
-            if Path::new(&format!("/proc/{pid}")).exists() {
-                if platform_utils::focus_lazeriq_window() {
-                    handle.set_window_visible(true);
-                    return;
-                }
+            let alive = fs::read_to_string(format!("/proc/{pid}/status"))
+                .map(|st| {
+                    !st.lines()
+                        .any(|ln| ln.starts_with("State:\tZ") || ln.starts_with("State:\tX"))
+                })
+                .unwrap_or(false);
+            if alive {
+                let _ = platform_utils::focus_lazeriq_window();
+                handle.set_window_visible(true);
+                return;
             } else {
                 *active_pid.lock() = None;
             }
         }
 
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY")
+            .filter(|v| !v.is_empty())
+            .is_some()
+            || std::env::var("XDG_SESSION_TYPE")
+                .map(|s| s.eq_ignore_ascii_case("wayland"))
+                .unwrap_or(false);
+        let has_x11_display = std::env::var_os("DISPLAY")
+            .filter(|v| !v.is_empty())
+            .is_some();
+
+        let tier = match launch_tier.load(Ordering::Relaxed) {
+            1 => ChromiumLaunchTier::ForceX11,
+            2 => ChromiumLaunchTier::SoftwareGpu,
+            _ => ChromiumLaunchTier::Normal,
+        };
+
         let profile_dir = cfg.data_dir.join("desktop_profile");
         seed_chromium_app_profile(&profile_dir);
 
+        let win_log_path = cfg.data_dir.join("desktop_window.log");
+        let stderr_stdio = fs::File::create(&win_log_path)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
+
         let app_url = format!("{}/?desktop=1", cfg.live_url.trim_end_matches('/'));
+        let args = build_chromium_app_args(&app_url, &profile_dir, tier, explicit_devtools);
+
         let mut cmd = Command::new(&chromium_bin);
-        cmd.arg(format!("--app={app_url}"))
-            .arg("--class=lazeriq")
-            .arg("--ozone-platform-hint=auto")
-            .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
-            .arg(format!(
-                "--window-size={},{}",
-                DEFAULT_WIN_WIDTH as u32, DEFAULT_WIN_HEIGHT as u32
-            ))
-            .arg("--no-first-run")
-            .arg("--no-default-browser-check")
-            .arg("--autoplay-policy=no-user-gesture-required")
-            .arg("--force-dark-mode")
-            // Strip browser bloat & consolidate helper processes (keeps full 144–360 Hz GPU rendering
-            // while cutting process count from ~10 down to 6 and Private_Dirty RAM by ~55–65%).
-            .arg("--in-process-gpu")
-            .arg("--disable-vulkan")
-            .arg("--disable-extensions")
-            .arg("--disable-component-extensions-with-background-pages")
-            .arg("--disable-sync")
-            .arg("--disable-default-apps")
-            .arg("--disable-component-update")
-            .arg("--disable-background-networking")
-            .arg("--disable-client-side-phishing-detection")
-            .arg("--disable-domain-reliability")
-            .arg("--disable-crash-reporter")
-            .arg("--disable-breakpad")
-            .arg("--disable-metrics")
-            .arg("--disable-metrics-reporting")
-            .arg("--no-pings")
-            .arg("--disable-speech-api")
-            .arg("--disable-notifications")
-            .arg("--disable-software-rasterizer")
-            .arg("--disable-gpu-shader-disk-cache")
-            .arg("--renderer-process-limit=1")
-            .arg("--num-raster-threads=1")
-            .arg("--disk-cache-size=1")
-            .arg("--media-cache-size=1")
-            .arg("--force-gpu-mem-available-mb=64")
-            .arg("--force-gpu-mem-discardable-limit-mb=32")
-            .arg("--js-flags=--optimize-for-size")
-            .arg("--enable-features=NetworkServiceInProcess2")
-            .arg("--disable-features=Translate,TranslateUI,AutofillServerCommunication,MediaRouter,OptimizationHints,SpareRendererForSitePerProcess,BackForwardCache,PaintHolding,Prerender2,InterestFeedContentSuggestions,Vulkan,UseSkiaGraphite,AudioServiceOutOfProcess,NetworkServiceOutOfProcess")
+        cmd.args(&args)
             .env_clear()
             .envs(platform_utils::clean_subprocess_env(None))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(stderr_stdio);
 
-        // On X11, ANGLE OpenGL avoids extra Vulkan/EGL staging pools (~50 MB lower Private_Dirty RAM
-        // while keeping full 240+ Hz rendering). On Wayland, let Ozone pick native EGL automatically.
-        let is_wayland = std::env::var_os("WAYLAND_DISPLAY")
-            .filter(|v| !v.is_empty())
-            .is_some();
-        if !is_wayland {
-            cmd.arg("--use-gl=angle").arg("--use-angle=gl");
-        }
-
-        if explicit_devtools {
-            cmd.arg("--auto-open-devtools-for-tabs");
-        }
-
+        let launched_at = Instant::now();
         match cmd.spawn() {
             Ok(mut child) => {
                 let pid = child.id();
                 *active_pid.lock() = Some(pid);
                 handle.set_window_visible(true);
                 info!(
-                    "LAZERIQ desktop window launched via {:?} (pid={}, native GPU refresh rate)",
-                    chromium_bin, pid
+                    "LAZERIQ desktop window launched via {:?} (pid={}, session={}, tier={:?})",
+                    chromium_bin,
+                    pid,
+                    if is_wayland && tier != ChromiumLaunchTier::ForceX11 {
+                        "wayland"
+                    } else {
+                        "x11"
+                    },
+                    tier
                 );
 
-                // Apply crisp LAZERIQ _NET_WM_ICON once the X11 window maps.
-                let icons_clone = icons_rgba.clone();
-                std::thread::Builder::new()
-                    .name("lazeriq-x11-icon".to_string())
-                    .spawn(move || {
-                        for _ in 0..30 {
-                            if platform_utils::set_lazeriq_x11_window_icon(&icons_clone) {
-                                break;
+                // Apply crisp LAZERIQ _NET_WM_ICON on X11 / XWayland (native Wayland uses lazeriq.desktop).
+                if !is_wayland || tier == ChromiumLaunchTier::ForceX11 {
+                    let icons_clone = icons_rgba.clone();
+                    std::thread::Builder::new()
+                        .name("lazeriq-x11-icon".to_string())
+                        .spawn(move || {
+                            for _ in 0..30 {
+                                if platform_utils::set_lazeriq_x11_window_icon(&icons_clone) {
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(120));
                             }
-                            std::thread::sleep(Duration::from_millis(120));
-                        }
-                    })
-                    .ok();
+                        })
+                        .ok();
+                }
 
-                // Monitor window exit -> unload to tray or quit cleanly.
+                let replaced_by_watchdog = Arc::new(AtomicBool::new(false));
+
+                // Self-healing GPU surface watchdog: if Chromium stays alive while spamming fatal
+                // SkSurface / MakeCurrent context-loss errors (preventing Wayland/X11 window mapping),
+                // automatically escalate to XWayland (tier 1) or software GPU (tier 2) and relaunch.
+                if tier != ChromiumLaunchTier::SoftwareGpu {
+                    let wd_pid_slot = Arc::clone(active_pid);
+                    let wd_quitting = Arc::clone(quitting);
+                    let wd_tier = Arc::clone(launch_tier);
+                    let wd_handle = Arc::clone(handle);
+                    let wd_replaced = Arc::clone(&replaced_by_watchdog);
+                    let wd_log = win_log_path.clone();
+                    std::thread::Builder::new()
+                        .name("lazeriq-gpu-watchdog".to_string())
+                        .spawn(move || {
+                            for delay_ms in [1800u64, 1800u64] {
+                                std::thread::sleep(Duration::from_millis(delay_ms));
+                                if wd_quitting.load(Ordering::Relaxed)
+                                    || *wd_pid_slot.lock() != Some(pid)
+                                {
+                                    return;
+                                }
+                                let txt = fs::read_to_string(&wd_log).unwrap_or_default();
+                                if has_fatal_gpu_surface_error(&txt) {
+                                    let next_tier = if tier == ChromiumLaunchTier::Normal
+                                        && is_wayland
+                                        && has_x11_display
+                                    {
+                                        ChromiumLaunchTier::ForceX11 as u8
+                                    } else {
+                                        ChromiumLaunchTier::SoftwareGpu as u8
+                                    };
+                                    tracing::warn!(
+                                        "Detected fatal GPU surface errors in {:?}; auto-recovering desktop window (tier {} -> {})",
+                                        wd_log,
+                                        tier as u8,
+                                        next_tier
+                                    );
+                                    wd_replaced.store(true, Ordering::SeqCst);
+                                    wd_tier.store(next_tier, Ordering::SeqCst);
+                                    {
+                                        let mut g = wd_pid_slot.lock();
+                                        if *g == Some(pid) {
+                                            *g = None;
+                                        }
+                                    }
+                                    platform_utils::terminate_pid(pid, false);
+                                    std::thread::sleep(Duration::from_millis(350));
+                                    wd_handle.show_window();
+                                    return;
+                                }
+                            }
+                        })
+                        .ok();
+                }
+
+                // Monitor window exit -> auto-recover on rapid crash, unload to tray, or quit cleanly.
                 let pid_slot = Arc::clone(active_pid);
                 let quitting_flag = Arc::clone(quitting);
                 let handle_wait = Arc::clone(handle);
+                let tier_wait = Arc::clone(launch_tier);
+                let replaced_wait = Arc::clone(&replaced_by_watchdog);
                 let tray_enabled = cfg.tray_enabled;
                 let close_check = Arc::clone(&cfg.close_to_tray_check);
                 let shutdown = Arc::clone(&cfg.shutdown_notify);
+                let fallback_url = cfg.live_url.clone();
                 std::thread::Builder::new()
                     .name("lazeriq-window-wait".to_string())
                     .spawn(move || {
-                        let _ = child.wait();
+                        let status = child.wait().ok();
+                        let elapsed = launched_at.elapsed();
                         {
                             let mut g = pid_slot.lock();
                             if *g == Some(pid) {
@@ -631,9 +764,44 @@ pub fn run_linux_chromium_host(
                         handle_wait.set_window_visible(false);
                         crate::trim_heap();
 
-                        if quitting_flag.load(Ordering::Relaxed) {
+                        if quitting_flag.load(Ordering::Relaxed)
+                            || replaced_wait.load(Ordering::SeqCst)
+                        {
                             return;
                         }
+
+                        // Rapid non-zero crash (< 2.5s) -> auto-recover to safer tier or OS browser.
+                        let crashed_fast = elapsed < Duration::from_millis(2500)
+                            && status.map(|s| !s.success()).unwrap_or(false);
+                        if crashed_fast {
+                            let cur_t = tier_wait.load(Ordering::Relaxed);
+                            if cur_t < ChromiumLaunchTier::SoftwareGpu as u8 {
+                                let next_t = if cur_t == ChromiumLaunchTier::Normal as u8
+                                    && is_wayland
+                                    && has_x11_display
+                                {
+                                    ChromiumLaunchTier::ForceX11 as u8
+                                } else {
+                                    ChromiumLaunchTier::SoftwareGpu as u8
+                                };
+                                tracing::warn!(
+                                    "Chromium app window exited unexpectedly after {}ms ({:?}); retrying in compatibility tier {}",
+                                    elapsed.as_millis(),
+                                    status,
+                                    next_t
+                                );
+                                tier_wait.store(next_t, Ordering::SeqCst);
+                                handle_wait.show_window();
+                                return;
+                            }
+                            error!(
+                                "Chromium app window failed even in software-GPU mode ({:?}); opening browser fallback",
+                                status
+                            );
+                            platform_utils::open_url_in_browser(&fallback_url);
+                            return;
+                        }
+
                         let close_to_tray = tray_enabled && close_check();
                         if close_to_tray {
                             info!("LAZERIQ window closed to tray; UI process exited (~25 MB idle RAM, 0% GPU)");
@@ -655,7 +823,7 @@ pub fn run_linux_chromium_host(
     };
 
     if !cfg.start_hidden {
-        spawn_window(&active_pid, &quitting, &handle, &cfg);
+        spawn_window(&active_pid, &quitting, &launch_tier, &handle, &cfg);
     } else {
         info!("LAZERIQ desktop running silently in tray (--headless); UI process idle until opened.");
     }
@@ -663,7 +831,7 @@ pub fn run_linux_chromium_host(
     while let Ok(ev) = rx.recv() {
         match ev {
             DesktopEvent::ShowWindow | DesktopEvent::RevealLoadedWindow => {
-                spawn_window(&active_pid, &quitting, &handle, &cfg);
+                spawn_window(&active_pid, &quitting, &launch_tier, &handle, &cfg);
             }
             DesktopEvent::UnloadToTray => {
                 if let Some(pid) = active_pid.lock().take() {
@@ -866,7 +1034,7 @@ fn create_window_slot(
             .with_theme(WryTheme::Dark)
             .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
             .with_additional_browser_args(
-                "--renderer-process-limit=1 --num-raster-threads=1 --disk-cache-size=1 --media-cache-size=1 --js-flags=--optimize-for-size --disable-features=SpareRendererForSitePerProcess,BackForwardCache,Translate,TranslateUI,MediaRouter,OptimizationHints",
+                "--renderer-process-limit=1 --disk-cache-size=1 --media-cache-size=1 --disable-features=SpareRendererForSitePerProcess,BackForwardCache,Translate,TranslateUI,MediaRouter,OptimizationHints",
             );
     }
 

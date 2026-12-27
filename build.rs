@@ -1,17 +1,57 @@
 use std::env;
-use std::path::Path;
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
+
+fn git_stdout(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+fn register_git_rerun_watches() {
+    let git_dir = git_stdout(&["rev-parse", "--git-dir"])
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".git"));
+    let common_dir = git_stdout(&["rev-parse", "--git-common-dir"])
+        .map(PathBuf::from)
+        .unwrap_or_else(|| git_dir.clone());
+
+    let head = git_dir.join("HEAD");
+    if head.exists() {
+        println!("cargo:rerun-if-changed={}", head.display());
+        if let Ok(head_txt) = fs::read_to_string(&head) {
+            if let Some(ref_rel) = head_txt.trim().strip_prefix("ref: ") {
+                let ref_path = common_dir.join(ref_rel.trim());
+                if ref_path.exists() {
+                    println!("cargo:rerun-if-changed={}", ref_path.display());
+                }
+            }
+        }
+    }
+
+    let tags_dir = common_dir.join("refs").join("tags");
+    if tags_dir.exists() {
+        println!("cargo:rerun-if-changed={}", tags_dir.display());
+    }
+    let packed_refs = common_dir.join("packed-refs");
+    if packed_refs.exists() {
+        println!("cargo:rerun-if-changed={}", packed_refs.display());
+    }
+}
 
 fn resolve_build_version() -> String {
     println!("cargo:rerun-if-env-changed=LAZERIQ_BUILD_VERSION");
-    if Path::new(".git/HEAD").exists() {
-        println!("cargo:rerun-if-changed=.git/HEAD");
-    }
-    if Path::new(".git/refs/tags").exists() {
-        println!("cargo:rerun-if-changed=.git/refs/tags");
-    }
+    register_git_rerun_watches();
 
-    // 1. Explicit release version passed by CI / packaging scripts (e.g. v1.2.1)
+    // 1. Explicit release version passed by CI / packaging scripts (e.g. v1.3.0)
     if let Ok(explicit) = env::var("LAZERIQ_BUILD_VERSION") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() && trimmed != "dev" {
@@ -19,20 +59,12 @@ fn resolve_build_version() -> String {
         }
     }
 
-    // 2. Exact Git tag on HEAD (e.g. when checking out or tagging v1.2.1)
-    if let Ok(out) = Command::new("git")
-        .args(["describe", "--tags", "--exact-match"])
-        .output()
-    {
-        if out.status.success() {
-            let tag = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !tag.is_empty() {
-                return tag;
-            }
-        }
+    // 2. Nearest reachable Git tag on HEAD (e.g. v1.3.0), even on commits ahead of the tag
+    if let Some(tag) = git_stdout(&["describe", "--tags", "--abbrev=0"]) {
+        return tag;
     }
 
-    // 3. Canonical version from Cargo.toml (prefixed with 'v' to match git tags)
+    // 3. Fallback to Cargo.toml version (prefixed with 'v' to match git tags)
     let pkg = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
     if pkg.starts_with('v') {
         pkg

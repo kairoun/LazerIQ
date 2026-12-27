@@ -7,8 +7,9 @@ use http_body_util::BodyExt;
 use lazeriq::api::{build_router, AppState};
 use lazeriq::cli::Cli;
 use lazeriq::desktop::{
-    clamp_window_state, is_local_app_url, load_window_state, resolve_linux_chromium_engine,
-    save_window_state_to_disk, seed_chromium_app_profile, DesktopEvent, DesktopHandle, MonitorRect,
+    build_chromium_app_args, clamp_window_state, has_fatal_gpu_surface_error, is_local_app_url,
+    load_window_state, resolve_linux_chromium_engine, save_window_state_to_disk,
+    seed_chromium_app_profile, ChromiumLaunchTier, DesktopEvent, DesktopHandle, MonitorRect,
     WindowState, DEFAULT_WIN_HEIGHT, DEFAULT_WIN_WIDTH, MIN_WIN_HEIGHT, MIN_WIN_WIDTH,
 };
 use lazeriq::launcher::{
@@ -296,4 +297,52 @@ async fn test_native_calibration_export_endpoint_requires_loopback() {
         .insert(axum::extract::ConnectInfo(remote_addr));
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn test_chromium_args_are_distro_safe_and_gpu_watchdog_detects_surface_loss() {
+    let prof = std::path::Path::new("/tmp/lazeriq_test_profile");
+    let normal = build_chromium_app_args(
+        "http://127.0.0.1:8765/?desktop=1",
+        prof,
+        ChromiumLaunchTier::Normal,
+        false,
+    );
+    let joined = normal.join(" ");
+    assert!(joined.contains("--ozone-platform-hint=auto"));
+    // Guard against risky GPU/IPC flags that break Wayland/Mesa/VM/Snap distros
+    assert!(!joined.contains("--in-process-gpu"));
+    assert!(!joined.contains("--use-angle"));
+    assert!(!joined.contains("--disable-software-rasterizer"));
+    assert!(!joined.contains("NetworkServiceInProcess"));
+    assert!(!joined.contains("--disable-gpu"));
+
+    let x11_tier = build_chromium_app_args(
+        "http://127.0.0.1:8765/?desktop=1",
+        prof,
+        ChromiumLaunchTier::ForceX11,
+        false,
+    );
+    assert!(x11_tier.iter().any(|a| a == "--ozone-platform=x11"));
+
+    let sw_tier = build_chromium_app_args(
+        "http://127.0.0.1:8765/?desktop=1",
+        prof,
+        ChromiumLaunchTier::SoftwareGpu,
+        false,
+    );
+    assert!(sw_tier.iter().any(|a| a == "--disable-gpu"));
+
+    // Benign D-Bus portal warnings must never trigger watchdog recovery
+    let benign_log = "\
+[1:1] ERROR:dbus/object_proxy.cc:572 Failed to call method: org.freedesktop.portal.Secret\n\
+[1:1] ERROR:dbus/object_proxy.cc:572 Failed to call method: org.freedesktop.portal.GlobalShortcuts\n";
+    assert!(!has_fatal_gpu_surface_error(benign_log));
+
+    // Repeated SkSurface / MakeCurrent context loss must trigger automatic safe recovery
+    let broken_log = "\
+[1:2] ERROR:shared_image_representation.cc:452 Unable to initialize SkSurface\n\
+[1:2] ERROR:raster_decoder.cc:1119 RasterDecoderImpl: Context lost during MakeCurrent.\n\
+[1:2] ERROR:shared_context_state.cc:1004 Failed to make current since context is marked as lost\n";
+    assert!(has_fatal_gpu_surface_error(broken_log));
 }

@@ -206,7 +206,10 @@ fn main() -> ExitCode {
             state.live_monitor.start();
             info!(
                 "LAZERIQ v{} (web/headless mode) listening on {} (DB: {:?}, Settings: {:?})",
-                state.app_version, live_url, state.db_path, state.settings_path
+                state.app_version.trim_start_matches('v'),
+                live_url,
+                state.db_path,
+                state.settings_path
             );
 
             let mut tray_handle = if !cli.no_tray {
@@ -344,7 +347,10 @@ fn main() -> ExitCode {
             state.live_monitor.start();
             info!(
                 "LAZERIQ v{} (desktop mode) listening on {} (DB: {:?}, Settings: {:?})",
-                state.app_version, live_url, state.db_path, state.settings_path
+                state.app_version.trim_start_matches('v'),
+                live_url,
+                state.db_path,
+                state.settings_path
             );
 
             if !cli.no_tray {
